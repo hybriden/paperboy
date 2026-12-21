@@ -5,6 +5,8 @@
   </picture>
 </h1>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-hybriden-paperboy-3de81765/badge.svg)](https://www.tensorblock.co/mcp/servers/github-hybriden-paperboy-3de81765)
+
 [![CI](https://github.com/hybriden/paperboy/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hybriden/paperboy/actions/workflows/ci.yml)
 [![Paperboy CMS MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/hybriden/paperboy/badges/score.svg)](https://glama.ai/mcp/servers/hybriden/paperboy)
 
