@@ -103,8 +103,8 @@ describe("AI routes — no provider key", () => {
         modelCalls++;
         return new Response(JSON.stringify({ content: [{ type: "text", text: "never" }] }), { status: 200, headers: { "content-type": "application/json" } });
       }
-      return realFetch(url as never, init as never);
-    }) as typeof fetch;
+      return realFetch(url, init);
+    });
     try {
       const r = await s.app.inject({ method: "POST", url: "/api/v1/ai/alt-text", headers: authHeaders(ed), payload: { documentId: up.json().documentId } });
       expect(r.statusCode, r.body).toBe(413);

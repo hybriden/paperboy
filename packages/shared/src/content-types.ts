@@ -1,5 +1,7 @@
 import { z } from "zod";
 import safe from "safe-regex";
+import { isSafeUrl } from "./url.js";
+import { scalarToString } from "./values.js";
 
 /**
  * The content model is *data-driven*: content types are defined as data in a
@@ -47,59 +49,6 @@ export const FieldValidation = z.object({
 });
 export type FieldValidation = z.infer<typeof FieldValidation>;
 
-/**
- * Schemes a stored link may use. Same rule the richtext renderer already enforces
- * (`rtSafeHref` in packages/client) — but that guard is unreachable for a STRUCTURED
- * link field, whose `href` used to be accepted and delivered verbatim. So
- * `javascript:` / `data:` survived the write and reached every consumer; React
- * happens to neutralise `javascript:` hrefs, but @paperboycms/client is published for
- * arbitrary frontends (Astro `set:html`, Vue, vanilla) where it is live stored XSS on
- * the customer's public site. Rejected at the WRITE chokepoint, not patched at render.
- */
-/**
- * Is this URL safe to store and deliver?
- *
- * The check is on the SCHEME, not a prefix allowlist. A schemeless value is a
- * relative URL ("about", "docs/x", "/path", "#anchor", "?q=1") and cannot execute
- * anything, so it is allowed — a prefix allowlist rejected plain relative links like
- * "x", which the richtext sanitizer's own fixture uses. Only an explicit
- * non-navigational scheme (javascript:, data:, vbscript:, file:, …) is dangerous.
- */
-const SAFE_URL_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:"]);
-
-/**
- * ASCII control characters (C0 + DEL). A URL containing one is never legitimate
- * authored content, and they defeat any scheme test because the HTML URL parser
- * normalises them AWAY before resolving:
- *
- *   - tab/LF/CR are stripped from ANYWHERE in a URL, so `java<TAB>script:` matches
- *     no scheme here (→ looks like a harmless relative URL) and then executes as
- *     `javascript:` in the browser.
- *   - leading C0 controls are also stripped, and JS `trim()` does not remove them,
- *     so `\x01javascript:` slipped past too.
- *
- * Rejecting the whole class beats enumerating the variants. Note SPACE is
- * deliberately NOT in here: the parser percent-encodes internal spaces rather
- * than removing them, so they cannot splice a scheme together, and real links
- * contain them.
- */
-function hasControlChar(raw: string): boolean {
-  for (let i = 0; i < raw.length; i++) {
-    const code = raw.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
-export function isSafeUrl(raw: string): boolean {
-  if (hasControlChar(raw)) return false;
-  const v = raw.trim();
-  if (v === "") return true; // cleared input, not a link
-  const scheme = /^([a-z][a-z0-9+.-]*:)/i.exec(v);
-  if (!scheme) return true; // relative / anchor / query — no scheme to abuse
-  return SAFE_URL_SCHEMES.has(scheme[1]!.toLowerCase());
-}
-
 /** ISO 8601: a date, optionally T time (seconds/ms/offset all optional) — covers
  *  a date input, a datetime-local input and a full-offset instant. */
 export const ISO_8601 = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -110,7 +59,7 @@ export const LinkValue = z.object({
     .string()
     .max(2000)
     .refine((h) => isSafeUrl(h), {
-      message:
+      error:
         'Link href must start with http://, https://, mailto:, tel:, "/" or "#" — other schemes (javascript:, data:) are rejected because they execute in the visitor\'s browser. Example: {"href":"https://example.com","text":"Example"}',
     })
     .default(""),
@@ -280,23 +229,23 @@ const ContentTypeDefShape = z
 const withTypeRules = <T extends z.ZodType<{ fields: Array<{ name: string; type: string; seoRole?: string; defaultValue?: boolean }> }>>(schema: T): T =>
   schema
     .refine((t) => t.fields.every((f) => f.defaultValue === undefined || f.type === "boolean"), {
-      message: 'defaultValue is only supported on boolean fields, e.g. { "type": "boolean", "defaultValue": true }.',
+      error: 'defaultValue is only supported on boolean fields, e.g. { "type": "boolean", "defaultValue": true }.',
       path: ["fields"],
     })
     // Field names must be unique within a type (else dataSchemaFor / delivery collide).
     .refine(
       (t) => new Set(t.fields.map((f) => f.name)).size === t.fields.length,
-      { message: "Field names must be unique within a content type", path: ["fields"] },
+      { error: "Field names must be unique within a content type", path: ["fields"] },
     )
     // At most ONE field per seoRole — a second "title"/"description"/… is
     // ambiguous for the seo contract. Self-teaching message (agent-API rule 2).
     .refine(
       (t) => {
-        const roles = t.fields.map((f) => f.seoRole).filter(Boolean) as string[];
+        const roles = t.fields.map((f) => f.seoRole).filter(Boolean);
         return new Set(roles).size === roles.length;
       },
       {
-        message:
+        error:
           "Each seoRole (title/description/image/datePublished/dateModified/author/keywords) may be used by at most one field — two fields claim the same role.",
         path: ["fields"],
       },
@@ -388,7 +337,7 @@ export const BlockInstance = z
     ref: z.string().nullable().default(null),
   })
   .refine((b) => (b.inline === null) !== (b.ref === null), {
-    message: "A block instance must be either inline or a shared reference, not both/neither.",
+    error: "A block instance must be either inline or a shared reference, not both/neither.",
   });
 export type BlockInstance = z.infer<typeof BlockInstance>;
 
@@ -418,8 +367,19 @@ export type ReferenceValue = z.infer<typeof ReferenceValue>;
  * only fences the top-level contract. */
 export const RichTextDoc = z
   .object({ type: z.literal("doc"), content: z.array(z.record(z.string(), z.unknown())) })
-  .passthrough();
+  .loose();
 export type RichTextDoc = z.infer<typeof RichTextDoc>;
+
+/**
+ * Resolve a BLOCK content type by name, so a content area's inline data can be
+ * coerced with the block's own field definitions.
+ */
+export type BlockTypeResolver = (name: string) => ContentTypeDef | undefined;
+
+/** How deep a content area may nest inline blocks. Coercion, schema validation
+ *  and the db layer's placement guard all read THIS constant, so the three
+ *  cannot disagree about what a legal document looks like. */
+export const MAX_INLINE_DEPTH = 10;
 
 /**
  * What an image/media field VALUE must look like: a nanoid-style asset
@@ -442,7 +402,7 @@ export function dataSchemaFor(
   type: ContentTypeDef,
   strict: boolean,
   blockTypes?: BlockTypeResolver,
-): z.ZodTypeAny {
+): z.ZodType {
   return dataSchemaAtDepth(type, strict, blockTypes, 0);
 }
 
@@ -468,7 +428,7 @@ function contentAreaSchemaFor(
   strict: boolean,
   blockTypes: BlockTypeResolver,
   depth: number,
-): z.ZodTypeAny {
+): z.ZodType {
   return ContentArea.superRefine((blocks, ctx) => {
     if (depth >= MAX_INLINE_DEPTH) return;
     blocks.forEach((b, i) => {
@@ -480,11 +440,11 @@ function contentAreaSchemaFor(
       // it here too would shadow that better error with a worse one.
       if (!def) return;
       const inner = dataSchemaAtDepth(def, strict, blockTypes, depth + 1);
-      const res = (inner as z.ZodObject<z.ZodRawShape>).strict().safeParse(b.inline);
+      const res = inner.strict().safeParse(b.inline);
       if (res.success) return;
       for (const issue of res.error.issues) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: [i, "inline", ...issue.path],
           message: `${def.name}.${issue.path.join(".") || "(block)"}: ${issue.message}`,
         });
@@ -493,76 +453,63 @@ function contentAreaSchemaFor(
   });
 }
 
-function dataSchemaAtDepth(
-  type: ContentTypeDef,
-  strict: boolean,
-  blockTypes: BlockTypeResolver | undefined,
-  depth: number,
-): z.ZodTypeAny {
-  const shape: Record<string, z.ZodTypeAny> = {};
-  for (const f of type.fields) {
-    let s: z.ZodTypeAny;
-    switch (f.type) {
-      case "text":
-        s = applyStringValidation(z.string(), f, strict);
-        break;
-      case "markdown":
-        s = applyStringValidation(z.string(), f, strict);
-        break;
-      case "richtext":
-        s = RichTextDoc; // a real TipTap doc, not just any object — see RichTextDoc
-        break;
-      case "boolean":
-        s = z.boolean();
-        break;
-      case "number":
-        s = applyNumberValidation(z.number(), f, strict);
-        break;
-      case "datetime": {
-        // Empty is allowed (an unset field). "next tuesday" and other free text
-        // are not: an invalid datetime silently poisons JSON-LD datePublished and
-        // string sorting. Applies in draft AND publish — a datetime is never
-        // validly half-written the way a required text field can be.
-        s = z.string().refine((v) => v === "" || ISO_8601.test(v), {
-          message: 'must be an ISO 8601 date/time (e.g. "2026-05-31T09:00" or "2026-05-31T09:00:00.000Z")',
-        });
-        break;
-      }
-      case "select": {
-        const values = f.options.map((o) => o.value);
-        // optionsFromContentTypes: the valid values are the INSTALLED content
-        // types (validated in the db layer against reality), so don't pin to a
-        // static option list here — a stale option must never gate.
-        const one: z.ZodTypeAny =
-          strict && values.length && !f.optionsFromContentTypes
-            ? z.string().refine((v) => values.includes(v), "Invalid option")
-            : z.string();
-        s = f.multiple ? z.array(one) : one;
-        break;
-      }
-      case "link":
-        s = LinkValue;
-        break;
-      case "image":
-      case "media":
-        // An asset reference is a documentId into the media library — never a
-        // URL or file path. A hotlinked URL used to persist with a success
-        // response and deliver nothing (Harmonix 2026-06-12); reject it with
-        // the fix spelled out instead (rules #1/#2). Applies in draft mode too:
-        // the incident write was a draft save.
-        s = z.string().regex(ASSET_DOCUMENT_ID, ASSET_DOCUMENT_ID_MESSAGE);
-        break;
-      case "reference":
-        s = ReferenceValue;
-        break;
-      case "contentArea":
-        s = blockTypes ? contentAreaSchemaFor(f, strict, blockTypes, depth) : ContentArea;
-        break;
+function fieldSchema(f: FieldDef, strict: boolean, blockTypes: BlockTypeResolver | undefined, depth: number): z.ZodType {
+  switch (f.type) {
+    case "text":
+      return applyStringValidation(z.string(), f, strict);
+    case "markdown":
+      return applyStringValidation(z.string(), f, strict);
+    case "richtext":
+      return RichTextDoc; // a real TipTap doc, not just any object — see RichTextDoc
+    case "boolean":
+      return z.boolean();
+    case "number":
+      return applyNumberValidation(z.number(), f, strict);
+    case "datetime": {
+      // Empty is allowed (an unset field). "next tuesday" and other free text
+      // are not: an invalid datetime silently poisons JSON-LD datePublished and
+      // string sorting. Applies in draft AND publish — a datetime is never
+      // validly half-written the way a required text field can be.
+      return z.string().refine((v) => v === "" || ISO_8601.test(v), {
+        error: 'must be an ISO 8601 date/time (e.g. "2026-05-31T09:00" or "2026-05-31T09:00:00.000Z")',
+      });
     }
+    case "select": {
+      const values = f.options.map((o) => o.value);
+      // optionsFromContentTypes: the valid values are the INSTALLED content
+      // types (validated in the db layer against reality), so don't pin to a
+      // static option list here — a stale option must never gate.
+      const one: z.ZodType =
+        strict && values.length && !f.optionsFromContentTypes
+          ? z.string().refine((v) => values.includes(v), "Invalid option")
+          : z.string();
+      return f.multiple ? z.array(one) : one;
+    }
+    case "link":
+      return LinkValue;
+    case "image":
+    case "media":
+      // An asset reference is a documentId into the media library — never a
+      // URL or file path. A hotlinked URL used to persist with a success
+      // response and deliver nothing (Harmonix 2026-06-12); reject it with
+      // the fix spelled out instead (rules #1/#2). Applies in draft mode too:
+      // the incident write was a draft save.
+      return z.string().regex(ASSET_DOCUMENT_ID, ASSET_DOCUMENT_ID_MESSAGE);
+    case "reference":
+      return ReferenceValue;
+    case "contentArea":
+      return blockTypes ? contentAreaSchemaFor(f, strict, blockTypes, depth) : ContentArea;
+  }
+}
+
+function dataSchemaAtDepth(type: ContentTypeDef, strict: boolean, blockTypes: BlockTypeResolver | undefined, depth: number) {
+  const shape: Record<string, z.ZodType> = {};
+  for (const f of type.fields) {
+    const s = fieldSchema(f, strict, blockTypes, depth);
     // Required only enforced in strict (publish) mode.
     shape[f.name] = strict && f.required ? s : s.optional().nullable();
   }
-  return z.object(shape).passthrough();
+  return z.object(shape).loose();
 }
 
 /**
@@ -646,25 +593,6 @@ export function slugifyValue(raw: string): string {
     .replace(/^-|-$/g, ""); // [^a-z0-9]+ already collapsed every run to one "-"
 }
 
-/* --------------------- tolerant input coercion (agents) ------------------- */
-// TipTap doc → Markdown / plain text. Agents reliably send rich docs for
-// markdown/text fields; the conversion must PRESERVE STRUCTURE. (The previous
-// flattener concatenated text nodes with no separators — "HeadingBody text…" —
-// destroying the content while reporting success, which sent a real agent into
-// a stuck retry loop.)
-type TtNode = { type?: string; text?: string; content?: TtNode[]; attrs?: Record<string, unknown>; marks?: { type: string; attrs?: Record<string, unknown> }[] };
-
-/**
- * Stringify a scalar value (e.g. a TipTap attr, typed `unknown` but only ever a
- * scalar at runtime). Objects/arrays/null collapse to "" rather than the useless
- * "[object Object]" — and the explicit narrowing satisfies no-base-to-string.
- */
-export function scalarToString(v: unknown): string {
-  if (typeof v === "string") return v;
-  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint") return String(v);
-  return "";
-}
-
 /** Locale-aware, case-insensitive, digit-numeric string ordering. Raw `<`/`>`
  *  compared by UTF-16 code point — "Banana" before "apple", æøå after z — on a
  *  project that handles æøå deliberately elsewhere. One collator, reused. */
@@ -698,739 +626,7 @@ export function sortByRule<T>(items: T[], rule: string, keyOf: (item: T, field: 
   });
 }
 
-function ttInline(nodes: TtNode[] | undefined, md: boolean): string {
-  return (nodes ?? [])
-    .map((n) => {
-      if (n.type === "hardBreak") return md ? "  \n" : "\n";
-      if (n.type === "image") return md ? `![${scalarToString(n.attrs?.alt)}](${scalarToString(n.attrs?.src)})` : scalarToString(n.attrs?.alt);
-      let t = typeof n.text === "string" ? n.text : ttInline(n.content, md);
-      if (md) {
-        for (const m of n.marks ?? []) {
-          if (m.type === "bold" || m.type === "strong") t = `**${t}**`;
-          else if (m.type === "italic" || m.type === "em") t = `*${t}*`;
-          else if (m.type === "code") t = `\`${t}\``;
-          else if (m.type === "strike") t = `~~${t}~~`;
-          else if (m.type === "link") t = `[${t}](${scalarToString(m.attrs?.href) || "#"})`;
-        }
-      }
-      return t;
-    })
-    .join("");
-}
-
-function ttBlocks(nodes: TtNode[] | undefined, md: boolean): string[] {
-  const out: string[] = [];
-  for (const n of nodes ?? []) {
-    switch (n.type) {
-      case "heading": {
-        const level = Number(n.attrs?.level);
-        const lvl = Math.min(Math.max(Number.isFinite(level) ? level : 2, 1), 6);
-        out.push(md ? `${"#".repeat(lvl)} ${ttInline(n.content, md)}` : ttInline(n.content, md));
-        break;
-      }
-      case "paragraph":
-        out.push(ttInline(n.content, md));
-        break;
-      case "bulletList":
-      case "orderedList": {
-        const lines = (n.content ?? []).map((li, i) => {
-          const inner = ttBlocks(li.content, md).join(md ? "\n  " : "\n");
-          return n.type === "orderedList" ? `${i + 1}. ${inner}` : md ? `- ${inner}` : `• ${inner}`;
-        });
-        out.push(lines.join("\n"));
-        break;
-      }
-      case "blockquote":
-        out.push(ttBlocks(n.content, md).join("\n\n").split("\n").map((l) => (md ? `> ${l}` : l)).join("\n"));
-        break;
-      case "codeBlock":
-        out.push(md ? `\`\`\`\n${ttInline(n.content, false)}\n\`\`\`` : ttInline(n.content, false));
-        break;
-      case "horizontalRule":
-        if (md) out.push("---");
-        break;
-      case "image":
-        out.push(md ? `![${scalarToString(n.attrs?.alt)}](${scalarToString(n.attrs?.src)})` : scalarToString(n.attrs?.alt));
-        break;
-      default:
-        // Unknown wrapper: descend; bare inline content becomes its own block.
-        if (Array.isArray(n.content)) out.push(...ttBlocks(n.content, md));
-        else if (typeof n.text === "string" && n.text) out.push(n.text);
-    }
-  }
-  return out.filter((b) => b.trim() !== "");
-}
-
-/** TipTap doc → Markdown (structure preserved: headings, lists, marks, links). */
-function tiptapToMarkdown(doc: unknown): string {
-  const d = doc as TtNode;
-  return ttBlocks(Array.isArray(d?.content) ? d.content : [d as TtNode], true).join("\n\n").trim();
-}
-
-/** TipTap doc → plain text, blocks separated (single-line `text` fields). */
-export function tiptapToPlainText(doc: unknown): string {
-  const d = doc as TtNode;
-  return ttBlocks(Array.isArray(d?.content) ? d.content : [d as TtNode], false).join("\n").trim();
-}
-/**
- * Parse inline Markdown (code, links, bold, italic) into TipTap text nodes
- * with marks. Pragmatic, single-level: unmatched/over-nested markers fall
- * through as literal text. Precedence: code span → link → bold → italic.
- */
-function mdInline(text: string): Array<Record<string, unknown>> {
-  const nodes: Array<Record<string, unknown>> = [];
-  const pushText = (t: string, marks?: Array<Record<string, unknown>>) => {
-    if (!t) return;
-    nodes.push(marks && marks.length ? { type: "text", text: t, marks } : { type: "text", text: t });
-  };
-  const re = MD_PATTERNS.inline;
-  let rest = text;
-  while (rest.length) {
-    const m = re.exec(rest);
-    if (!m) {
-      pushText(rest);
-      break;
-    }
-    if (m.index > 0) pushText(rest.slice(0, m.index));
-    const tok = m[0];
-    if (m[1]) {
-      pushText(tok.slice(1, -1), [{ type: "code" }]);
-    } else if (m[2]) {
-      const lm = MD_PATTERNS.link.exec(tok)!;
-      pushText(lm[1]!, [{ type: "link", attrs: { href: lm[2] } }]);
-    } else if (m[3]) {
-      pushText(tok.replace(MD_PATTERNS.boldOpen, "").replace(MD_PATTERNS.boldClose, ""), [{ type: "bold" }]);
-    } else if (m[4]) {
-      pushText(tok.replace(MD_PATTERNS.italicOpen, "").replace(MD_PATTERNS.italicClose, ""), [{ type: "italic" }]);
-    }
-    rest = rest.slice(m.index + tok.length);
-  }
-  return nodes;
-}
-
-/**
- * Every regex the Markdown parser runs on agent-supplied text, in one place so a
- * test can hold each of them to safe-regex (no nested quantifiers). They run per
- * line on every Markdown string written to a richtext field, by any Author or
- * MCP token, so one backtracking pattern here is a one-request event-loop
- * freeze: `/^(\s*[-*_]\s*){3,}$/` doubled its runtime per "- " and took 1.3 s
- * at 27 markers.
- */
-export const MD_PATTERNS = {
-  newline: /\r\n?/g,
-  blockStart: /^(#{1,6}\s|```|>\s?|\s*[-*+]\s+|\s*\d+\.\s+)/,
-  whitespace: /\s+/g,
-  /** Tested against the line with ALL whitespace removed: one marker kind, ≥3 of it (CommonMark). */
-  thematicBreak: /^(?:-{3,}|\*{3,}|_{3,})$/,
-  heading: /^(#{1,6})\s+(.*)$/,
-  quote: /^>\s?/,
-  bullet: /^\s*[-*+]\s+/,
-  ordered: /^\s*\d+\.\s+/,
-  // Inline precedence: code span → link → bold → italic. Underscore emphasis
-  // needs a non-word boundary on both sides (CommonMark's intraword rule), or
-  // `snake_case_name` is parsed as snake + *case* + name.
-  inline: /(`[^`]+`)|(\[[^\]]+\]\([^)\s]+\))|(\*\*[^*]+\*\*|(?<!\w)__[^_]+__(?!\w))|(\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))/,
-  link: /\[([^\]]+)\]\(([^)\s]+)\)/,
-  boldOpen: /^(\*\*|__)/,
-  boldClose: /(\*\*|__)$/,
-  italicOpen: /^[*_]/,
-  italicClose: /[*_]$/,
-} as const;
-
-const isThematicBreak = (line: string): boolean => MD_PATTERNS.thematicBreak.test(line.replace(MD_PATTERNS.whitespace, ""));
-
-/**
- * Markdown → TipTap doc, constrained to the richtext editor schema (StarterKit
- * heading 2/3 + lists/quote/code + Link). Agents send Markdown to richtext
- * fields (set_field is a plain string); wrapping it as literal plaintext
- * rendered "#", "**", "-" verbatim (2026-06-07). Pragmatic — common Markdown,
- * not full CommonMark — and the sanitizer normalises whatever this produces.
- */
-function markdownToTiptapDoc(src: string): unknown {
-  const lines = String(src).replace(MD_PATTERNS.newline, "\n").split("\n");
-  const out: Array<Record<string, unknown>> = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i]!;
-    if (line.trim() === "") {
-      i++;
-      continue;
-    }
-    if (line.trim().startsWith('```')) {
-      i++;
-      const buf: string[] = [];
-      while (i < lines.length && !lines[i]!.trim().startsWith('```')) buf.push(lines[i++]!);
-      i++; // closing fence
-      out.push({ type: "codeBlock", content: buf.length ? [{ type: "text", text: buf.join("\n") }] : [] });
-      continue;
-    }
-    if (isThematicBreak(line)) {
-      out.push({ type: "horizontalRule" });
-      i++;
-      continue;
-    }
-    const h = MD_PATTERNS.heading.exec(line);
-    if (h) {
-      out.push({ type: "heading", attrs: { level: clampHeadingLevel(h[1]!.length) }, content: mdInline(h[2]!.trim()) });
-      i++;
-      continue;
-    }
-    if (MD_PATTERNS.quote.test(line)) {
-      const buf: string[] = [];
-      while (i < lines.length && MD_PATTERNS.quote.test(lines[i]!)) buf.push(lines[i++]!.replace(MD_PATTERNS.quote, ""));
-      out.push({ type: "blockquote", content: [{ type: "paragraph", content: mdInline(buf.join("\n")) }] });
-      continue;
-    }
-    if (MD_PATTERNS.bullet.test(line)) {
-      const items: Array<Record<string, unknown>> = [];
-      while (i < lines.length && MD_PATTERNS.bullet.test(lines[i]!)) {
-        items.push({ type: "listItem", content: [{ type: "paragraph", content: mdInline(lines[i++]!.replace(MD_PATTERNS.bullet, "")) }] });
-      }
-      out.push({ type: "bulletList", content: items });
-      continue;
-    }
-    if (MD_PATTERNS.ordered.test(line)) {
-      const items: Array<Record<string, unknown>> = [];
-      while (i < lines.length && MD_PATTERNS.ordered.test(lines[i]!)) {
-        items.push({ type: "listItem", content: [{ type: "paragraph", content: mdInline(lines[i++]!.replace(MD_PATTERNS.ordered, "")) }] });
-      }
-      out.push({ type: "orderedList", content: items });
-      continue;
-    }
-    // Paragraph: gather consecutive lines until a blank line or a block start.
-    const buf = [line];
-    i++;
-    while (i < lines.length && lines[i]!.trim() !== "" && !MD_PATTERNS.blockStart.test(lines[i]!) && !isThematicBreak(lines[i]!)) {
-      buf.push(lines[i++]!);
-    }
-    out.push({ type: "paragraph", content: mdInline(buf.join("\n")) });
-  }
-  return { type: "doc", content: out.length ? out : [{ type: "paragraph", content: [] }] };
-}
-function looksLikeTiptapDoc(v: unknown): boolean {
-  if (!v || typeof v !== "object") return false;
-  const o = v as Record<string, unknown>;
-  return o.type === "doc" || Array.isArray(o.content);
-}
-/* ---------------------- richtext (TipTap) sanitization -------------------- */
-// The admin RichTextEditor is StarterKit (heading 2/3) + Link. ProseMirror
-// hard-rejects ANY doc containing a node/mark type outside that schema, an
-// empty text node, or content violating a node's content model — and TipTap
-// then falls back to an EMPTY editor: one bad node blanks the whole document
-// in the admin while delivery still renders it (and the next save from that
-// editor would wipe the field). Agent-written docs reliably contain such nodes
-// ({type:"separator"}, {text:""}, snake_case PM names), so every richtext
-// write is normalized to the editor's schema here. Real incidents: an MCP
-// write with `{"text":""}` and another with `{"type":"separator"}` each
-// blanked the editor for the whole page.
-const RICHTEXT_NODES = new Set([
-  "doc", "paragraph", "text", "heading", "blockquote", "bulletList",
-  "orderedList", "listItem", "codeBlock", "horizontalRule", "hardBreak",
-  "image", // block-level <img> (drag a media asset into the editor)
-]);
-const RICHTEXT_MARKS = new Set(["bold", "italic", "strike", "code", "underline", "link"]);
-// Unknown-but-unambiguous spellings agents produce → the canonical type.
-const NODE_ALIASES: Record<string, string> = {
-  separator: "horizontalRule", divider: "horizontalRule", hr: "horizontalRule",
-  horizontal_rule: "horizontalRule", bullet_list: "bulletList", ordered_list: "orderedList",
-  list_item: "listItem", code_block: "codeBlock", hard_break: "hardBreak", break: "hardBreak",
-  img: "image", picture: "image",
-};
-const MARK_ALIASES: Record<string, string> = {
-  strong: "bold", b: "bold", em: "italic", i: "italic",
-  strikethrough: "strike", s: "strike", u: "underline", a: "link", hyperlink: "link",
-};
-/**
- * Attrs the admin editor itself emits, per node type (StarterKit heading 2/3,
- * codeBlock `language`, orderedList `start`/`type`; the AssetImage extension's
- * `width` + `data-document-id` on top of Image's own). Attrs are stored and
- * DELIVERED verbatim to every frontend, so anything outside this list — style,
- * class, event handlers, srcset — is dropped rather than passed through.
- */
-const NODE_ATTRS: Record<string, ReadonlySet<string>> = {
-  heading: new Set(["level"]),
-  codeBlock: new Set(["language"]),
-  orderedList: new Set(["start", "type"]),
-  image: new Set(["src", "alt", "title", "width", "height", "data-document-id"]),
-};
-const LINK_ATTRS: ReadonlySet<string> = new Set(["href", "target", "rel", "title"]);
-const LINK_TARGETS = new Set(["_blank", "_self"]);
-/** The editor's configured heading levels (StarterKit `heading: { levels: [2, 3] }`). */
-const HEADING_LEVEL = { min: 2, max: 3 };
-const INLINE_NODES = new Set(["text", "hardBreak"]);
-const VOID_NODES = new Set(["horizontalRule", "hardBreak", "image"]);
-/** Parents whose content model is inline-only / block-only / listItem-only. */
-const INLINE_PARENTS = new Set(["paragraph", "heading"]);
-const BLOCK_PARENTS = new Set(["doc", "blockquote", "listItem"]);
-const LIST_PARENTS = new Set(["bulletList", "orderedList"]);
-
-type RtNode = Record<string, unknown>;
-
-const clampHeadingLevel = (level: unknown): number =>
-  typeof level === "number" && Number.isFinite(level) ? Math.min(Math.max(Math.round(level), HEADING_LEVEL.min), HEADING_LEVEL.max) : HEADING_LEVEL.min;
-
-const isScalar = (v: unknown): boolean => v === null || ["string", "number", "boolean"].includes(typeof v);
-
-/** The allowlisted, scalar-valued subset of `attrs`; undefined when nothing survives. */
-function keepAttrs(attrs: unknown, allowed: ReadonlySet<string> | undefined): RtNode | undefined {
-  if (!allowed || !attrs || typeof attrs !== "object" || Array.isArray(attrs)) return undefined;
-  const out: RtNode = {};
-  for (const [k, v] of Object.entries(attrs as RtNode)) if (allowed.has(k) && isScalar(v)) out[k] = v;
-  return Object.keys(out).length ? out : undefined;
-}
-
-/** Reduce a node's attrs to what the editor emits for its type (see NODE_ATTRS). */
-function sanitizeAttrsInPlace(node: RtNode): void {
-  const attrs = keepAttrs(node.attrs, NODE_ATTRS[node.type as string]);
-  if (node.type === "heading") node.attrs = { ...attrs, level: clampHeadingLevel(attrs?.level) };
-  else if (attrs) node.attrs = attrs;
-  else delete node.attrs;
-}
-
-function linkAttrs(attrs: unknown): RtNode | undefined {
-  const kept = keepAttrs(attrs, LINK_ATTRS);
-  if (kept && "target" in kept && kept.target !== null && !LINK_TARGETS.has(kept.target as string)) delete kept.target;
-  return kept;
-}
-
-/**
- * Sanitize a node's marks IN PLACE: drop non-objects, alias types, keep only allowed
- * mark types, drop a `link` whose href isn't safe, and keep only a link's own attrs.
- *
- * An empty result KEEPS the empty array — that is the pinned contract ("unknown marks
- * dropped, array kept"), and both call sites must agree on it or hoisting an image
- * breaks the sanitizer's fixpoint.
- *
- * There is exactly ONE of these on purpose. The per-node walk and the image-hoist path
- * each had their own copy, and when the href check was added to only one, an image
- * lifted out of an invalid container kept an unfiltered `javascript:` link mark — the
- * hole the check exists to close. The fixpoint property test (sanitize∘sanitize ===
- * sanitize) is what surfaced the divergence.
- */
-function sanitizeMarksInPlace(node: RtNode): void {
-  if (!Array.isArray(node.marks)) return;
-  const marks = (node.marks as RtNode[])
-    .filter((m) => m && typeof m === "object")
-    .map((m) => ({ type: MARK_ALIASES[m.type as string] ?? m.type, attrs: m.attrs }))
-    .filter((m) => RICHTEXT_MARKS.has(m.type as string))
-    .flatMap((m): RtNode[] => {
-      if (m.type !== "link") return [{ type: m.type }];
-      const attrs = linkAttrs(m.attrs);
-      const href = attrs?.href;
-      return typeof href === "string" && isSafeUrl(href) ? [{ type: "link", attrs }] : [];
-    });
-  node.marks = marks;
-}
-
-/** Collect the inline (text/hardBreak) descendants of arbitrarily-nested nodes. */
-function inlineDescendants(nodes: RtNode[]): RtNode[] {
-  const out: RtNode[] = [];
-  for (const n of nodes) {
-    if (INLINE_NODES.has(n.type as string)) out.push(n);
-    else if (Array.isArray(n.content)) out.push(...inlineDescendants(n.content as RtNode[]));
-  }
-  return out;
-}
-
-/** True when an image node carries a usable src (PM requires the attribute). */
-function validImage(n: RtNode): boolean {
-  const src = (n.attrs as RtNode | undefined)?.src;
-  // Scheme-checked, not merely non-empty: an image node used to accept any string,
-  // so `src: "javascript:…"` / `data:text/html;…` survived the write chokepoint and
-  // was delivered verbatim by the PUBLIC Delivery API.
-  return typeof src === "string" && src !== "" && isSafeUrl(src);
-}
-
-/** Collect valid image descendants of RAW (pre-sanitize) nodes, aliased. */
-function collectImages(children: unknown): RtNode[] {
-  if (!Array.isArray(children)) return [];
-  const out: RtNode[] = [];
-  for (const raw of children) {
-    if (!raw || typeof raw !== "object") continue;
-    const n = raw as RtNode;
-    const t = NODE_ALIASES[(n.type as string) ?? ""] ?? n.type;
-    if (t === "image") {
-      if (validImage(n)) {
-        const img: RtNode = { ...n, type: "image" };
-        delete img.content;
-        // Same helpers as the per-node pass — a hoisted image must be byte-identical
-        // to what re-sanitizing would produce (fixpoint), marks and attrs included.
-        sanitizeMarksInPlace(img);
-        sanitizeAttrsInPlace(img);
-        out.push(img);
-      }
-    } else {
-      out.push(...collectImages(n.content));
-    }
-  }
-  return out;
-}
-
-/** The keys a TipTap/ProseMirror node carries; everything else is dropped. */
-const RT_NODE_KEYS = new Set(["type", "text", "attrs", "marks", "content"]);
-
-/** Sanitize a node list against the parent's content model. Returns a clean list. */
-function sanitizeRichTextNodes(children: unknown, parentType: string): RtNode[] {
-  if (!Array.isArray(children)) return [];
-  // Pass 1 — per node: alias types, drop unknown marks, strip empty text nodes,
-  // recurse, and salvage the children of unknown node types (drop the husk;
-  // ONE unknown husk would otherwise blank the entire document in the editor).
-  const nodes: RtNode[] = [];
-  for (const raw of children) {
-    if (!raw || typeof raw !== "object") continue;
-    // Rebuild from the TipTap node shape only: any other key (`html`, `onclick`,
-    // `raw`…) would otherwise ride through to the public delivery output.
-    // (Input key order is kept, as the old spread did, so sanitizing twice is
-    // byte-identical.)
-    const node: RtNode = {};
-    for (const [key, value] of Object.entries(raw as RtNode)) {
-      if (RT_NODE_KEYS.has(key)) node[key] = value;
-    }
-    const rawType = typeof node.type === "string" ? node.type : "";
-    const type = NODE_ALIASES[rawType] ?? rawType;
-    node.type = type;
-    sanitizeMarksInPlace(node);
-    sanitizeAttrsInPlace(node);
-    if (type === "text") {
-      // PM forbids empty text nodes; a text node never has content.
-      if (typeof node.text !== "string" || node.text === "") continue;
-      delete node.content;
-      nodes.push(node);
-      continue;
-    }
-    if (type === "image") {
-      // PM requires the src attribute; a srcless image invalidates the doc.
-      if (!validImage(node)) continue;
-      delete node.content;
-      nodes.push(node);
-      continue;
-    }
-    if (VOID_NODES.has(type)) delete node.content;
-    else node.content = sanitizeRichTextNodes(node.content, type);
-    if (RICHTEXT_NODES.has(type)) {
-      nodes.push(node);
-      // Images can't live inside inline-only parents (paragraph/heading) and
-      // would be silently dropped by the content-model pass — hoist them out
-      // as block-level siblings instead.
-      if (INLINE_PARENTS.has(type)) nodes.push(...collectImages((raw as RtNode).content));
-    } else {
-      // Unknown type: hoist its (already-sanitized) children into this position.
-      const inner = (node.content as RtNode[] | undefined) ?? [];
-      if (typeof node.text === "string" && node.text !== "") {
-        nodes.push({ type: "text", text: node.text, ...(node.marks ? { marks: node.marks } : {}) });
-      } else if (inner.length && inner.every((c) => INLINE_NODES.has(c.type as string))) {
-        nodes.push({ type: "paragraph", content: inner });
-      } else {
-        nodes.push(...inner);
-      }
-    }
-  }
-  // Pass 2 — shape to the parent's content model (a structure violation also
-  // makes PM reject the whole doc, e.g. a paragraph inside a paragraph).
-  if (parentType === "codeBlock") {
-    // code blocks allow text only, without marks
-    return inlineDescendants(nodes)
-      .filter((n) => n.type === "text")
-      .map((n) => ({ type: "text", text: n.text }));
-  }
-  if (INLINE_PARENTS.has(parentType)) {
-    // inline content only: flatten any block child to its inline descendants
-    return nodes.flatMap((n) => (INLINE_NODES.has(n.type as string) ? [n] : inlineDescendants([n])));
-  }
-  if (LIST_PARENTS.has(parentType)) {
-    // listItem children only: wrap loose blocks / inline runs. Empty containers
-    // are dropped BEFORE wrapping (a listItem holding only an empty blockquote
-    // is PM-invalid — found by the property suite's fixpoint check).
-    const items: RtNode[] = [];
-    for (const n of nodes) {
-      if (isEmptyContainer(n)) continue;
-      if (n.type === "listItem") items.push(n);
-      else if (INLINE_NODES.has(n.type as string)) items.push({ type: "listItem", content: [{ type: "paragraph", content: [n] }] });
-      else items.push({ type: "listItem", content: [n] });
-    }
-    return items.filter((i) => (i.content as RtNode[]).length > 0);
-  }
-  if (BLOCK_PARENTS.has(parentType)) {
-    // block content only: group consecutive loose inline nodes into paragraphs,
-    // drop block containers that ended up empty (PM requires block+), and wrap
-    // loose listItems in a list (a bare listItem under doc/blockquote is
-    // PM-invalid — found by the property suite's fixpoint check). Consecutive
-    // loose items merge into one bulletList.
-    const out: RtNode[] = [];
-    let run: RtNode[] = [];
-    const flush = () => {
-      if (run.length) out.push({ type: "paragraph", content: run });
-      run = [];
-    };
-    for (const n of nodes) {
-      if (INLINE_NODES.has(n.type as string)) run.push(n);
-      else {
-        flush();
-        if (isEmptyContainer(n)) continue;
-        if (n.type === "listItem") {
-          const prev = out[out.length - 1];
-          if (prev && prev.type === "bulletList") (prev.content as RtNode[]).push(n);
-          else out.push({ type: "bulletList", content: [n] });
-        } else {
-          out.push(n);
-        }
-      }
-    }
-    flush();
-    return out;
-  }
-  return nodes;
-}
-
-/** A block container PM rejects when empty (block+ content model). */
-function isEmptyContainer(n: RtNode): boolean {
-  return (
-    (n.type === "blockquote" || n.type === "listItem" || LIST_PARENTS.has(n.type as string)) &&
-    !(n.content as RtNode[] | undefined)?.length
-  );
-}
-
-/** Normalize a TipTap doc to the shape the admin editor can actually load. */
-function sanitizeRichTextDoc(doc: unknown): unknown {
-  const content = sanitizeRichTextNodes((doc as RtNode).content, "doc");
-  // The fallback paragraph carries content: [] like every sanitized paragraph,
-  // so sanitize(sanitize(x)) === sanitize(x) exactly (single-pass fixpoint).
-  // Only type + content: any other doc-level key is dropped like a node's.
-  return { type: "doc", content: content.length ? content : [{ type: "paragraph", content: [] }] };
-}
-
-/** Looks like a BCP-47-ish locale code ("en", "nb", "en-US", "nb-NO"). */
-const LOCALE_KEY = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
-/**
- * Short keys that MATCH the locale regex but are payload vocabulary, never
- * locales. Without this, {url: "/x.png"} on an image field was locale-unwrapped
- * into a bare string that persisted as a (bogus) documentId — found by the
- * property suite; real garbage-in-success-out.
- */
-const NOT_LOCALE_KEYS = new Set(["url", "uri", "src", "alt", "ref", "rel", "img", "tag", "val", "raw"]);
-
-/**
- * Single-key wrapper objects agents invent around a plain string. Observed
- * verbatim in a 2026-06-04 production run (three rejects in a row):
- * {type:'text', text:'X'} → {text:'X'} → {raw:'X'}. The inner string is
- * unambiguous — unwrap it. Only an optional `type` tag (string) may accompany
- * the single carrier key; anything else is NOT meaning-preserving and falls
- * through to the validation error.
- */
-const TEXT_CARRIER_KEYS = new Set(["text", "value", "raw", "content", "markdown"]);
-const LINK_KEYS = Object.keys(LinkValue.shape);
-function hasLinkKey(value: unknown): boolean {
-  return !!value && typeof value === "object" && !Array.isArray(value) && LINK_KEYS.some((k) => k in value);
-}
-function unwrapTextCarrier(value: unknown): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const obj = value as Record<string, unknown>;
-  if ("type" in obj && typeof obj.type !== "string") return value;
-  const carriers = Object.keys(obj).filter((k) => k !== "type");
-  if (carriers.length !== 1) return value;
-  const k = carriers[0]!;
-  return TEXT_CARRIER_KEYS.has(k) && typeof obj[k] === "string" ? obj[k] : value;
-}
-
-/**
- * Be liberal in what we accept (Postel's law) for the field-shape mistakes an
- * LLM agent reliably makes — coerced BEFORE validation. Conservative: only
- * unambiguous fixes; genuinely broken input still falls through to the helpful
- * validation error rather than being silently mangled.
- *  - any field wrapped as { <fieldName>: inner }  → inner  (self-keyed wrap)
- *  - any field wrapped as { <locale>: inner }     → inner  (locale-map wrap —
- *    the locale is selected by the request's locale param, never by the value;
- *    a real MCP agent burned 12 attempts on this one)
- *  - text/markdown/select/datetime/image given a single-key carrier → the
- *    inner string ({text}, {type:'text',text}, {value}, {type:'select',value},
- *    {raw}, {content}, {markdown})
- *  - text given a TipTap doc                      → plain text (blocks separated)
- *  - markdown given a TipTap doc                  → real Markdown (structure kept)
- *  - richtext given a plain string                → wrapped into a doc
- *  - richtext docs outside the editor schema      → normalized (see sanitizeRichTextDoc)
- *  - contentArea given a single block object      → wrapped in an array
- *  - image/media given a resolved asset object    → its documentId string
- */
-export function coerceFieldValue(f: FieldDef, value: unknown, locale?: string, knownLocales?: readonly string[]): unknown {
-  if (value == null) return value;
-  if (typeof value === "object" && !Array.isArray(value)) {
-    const obj = value as Record<string, unknown>;
-    const keys = Object.keys(obj);
-    if (keys.length === 1 && keys[0] === f.name) value = obj[f.name];
-  }
-  // Locale-map unwrap: {en: "..."} (agents copy the localized mental model into
-  // the value). Unambiguous when every key IS one of the instance's locales; the
-  // shape heuristic is only for callers with no locale list — it cannot tell
-  // {id: "abc"} from {en: "abc"}, and `no` is a real locale, so no denylist can.
-  const isLocaleKey = (k: string): boolean => (knownLocales ? knownLocales.includes(k) : LOCALE_KEY.test(k) && !NOT_LOCALE_KEYS.has(k));
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const obj = value as Record<string, unknown>;
-    const keys = Object.keys(obj);
-    if (keys.length > 0 && keys.every(isLocaleKey)) {
-      const picked = locale && locale in obj ? obj[locale] : keys.length === 1 ? obj[keys[0]!] : undefined;
-      if (picked !== undefined) value = picked;
-    }
-  }
-  switch (f.type) {
-    case "text": {
-      const v = unwrapTextCarrier(value);
-      return looksLikeTiptapDoc(v) ? tiptapToPlainText(v) : v;
-    }
-    case "markdown": {
-      const v = unwrapTextCarrier(value);
-      // Structure-preserving: headings/lists/marks become Markdown syntax.
-      return looksLikeTiptapDoc(v) ? tiptapToMarkdown(v) : v;
-    }
-    case "richtext": {
-      // A string is Markdown (agents send set_field strings) — parse its
-      // structure into TipTap, don't wrap it as literal plaintext.
-      const doc = typeof value === "string" ? markdownToTiptapDoc(value) : value;
-      return looksLikeTiptapDoc(doc) ? sanitizeRichTextDoc(doc) : doc;
-    }
-    case "contentArea":
-      return value && typeof value === "object" && !Array.isArray(value) && "blockType" in (value as object) ? [value] : value;
-    case "select": {
-      // Same carrier family on scalar fields — a real agent sent
-      // {type:'select', value:'article'} / {type:'datetime', value:'…Z'} and
-      // looped 8× on the reject (2026-06-07 13:0x run).
-      let v = unwrapTextCarrier(value);
-      if (!f.slugifyValues) return v;
-      // Tag-style normalization (opt-in on the field): every surface writes the
-      // same canonical slug, so "AI"/"ai"/"llama.cpp" can't fragment. A COMMA
-      // string on a multiple field is the legacy/agent spelling of the array
-      // ("ai, llama.cpp") — split it; slugs can never contain commas, so this
-      // is unambiguous here (and only here: genuine option lists keep commas).
-      if (f.multiple && typeof v === "string") v = v.split(",");
-      if (Array.isArray(v)) {
-        // A number is a tag too (2024 → "2024"). Anything else non-string stays
-        // put for validation to reject — dropping it would be a silent data loss.
-        const slugs = v
-          .map((x) => (typeof x === "string" || typeof x === "number" ? slugifyValue(String(x)) : x))
-          .filter((x) => x !== "");
-        return [...new Set(slugs)];
-      }
-      return typeof v === "string" ? slugifyValue(v) : v;
-    }
-    case "datetime":
-      return unwrapTextCarrier(value);
-    case "image":
-    case "media": {
-      // {type:'image', value:'<assetId>'} — same run, same carrier family.
-      const unwrapped = unwrapTextCarrier(value);
-      // Agents also copy the RESOLVED read shape ({documentId, url, alt}) back
-      // into a write — the write format is the asset documentId string.
-      const id =
-        unwrapped && typeof unwrapped === "object" ? (unwrapped as { documentId?: unknown }).documentId : undefined;
-      const v = typeof id === "string" && id ? id : unwrapped;
-      // "" is the cleared-input / failed-template artifact, never a reference —
-      // normalize to null ("no image") instead of persisting an empty pseudo-id
-      // with a success response (Harmonix 2026-06-12).
-      return v === "" ? null : v;
-    }
-    case "link": {
-      // A bare string is the destination. This is what makes retyping a
-      // URL-shaped TEXT field to `link` safe: the stored strings coerce on the
-      // next write instead of failing validation, and an agent that sends
-      // "https://…" for a link field gets the obvious meaning rather than a
-      // rejection. Meaning-preserving, so it belongs here (rule #3).
-      //
-      // An object that already carries a LinkValue key ({text:"Read more"}) IS a
-      // partial link — `text` is its label, not a carrier for the destination.
-      const unwrapped = hasLinkKey(value) ? value : unwrapTextCarrier(value);
-      if (typeof unwrapped === "string") {
-        const trimmed = unwrapped.trim();
-        return trimmed === "" ? null : { href: trimmed };
-      }
-      if (unwrapped && typeof unwrapped === "object" && !Array.isArray(unwrapped)) {
-        const o = { ...(unwrapped as Record<string, unknown>) };
-        // `url` is the name every other system uses for this key (and what
-        // agents reach for); accept it rather than dropping the destination.
-        if (typeof o.url === "string" && typeof o.href !== "string") {
-          o.href = o.url;
-          delete o.url;
-        }
-        // A resolved internal link read back into a write carries both; the
-        // documentId is the authority, so don't let a stale href override it.
-        if (typeof o.documentId === "string" && o.documentId) o.href = "";
-        return o;
-      }
-      return unwrapped;
-    }
-    default:
-      return value;
-  }
-}
-
-/**
- * Resolve a BLOCK content type by name, so a content area's inline data can be
- * coerced with the block's own field definitions.
- */
-export type BlockTypeResolver = (name: string) => ContentTypeDef | undefined;
-
-/** How deep a content area may nest inline blocks. Coercion, schema validation
- *  and the db layer's placement guard all read THIS constant, so the three
- *  cannot disagree about what a legal document looks like. */
-export const MAX_INLINE_DEPTH = 10;
-
-/**
- * Coerce one inline block's data with its OWN type definition. Only `inline` is
- * touched; the envelope (key/blockType/display/shared/ref) is structural and passes
- * through untouched. An unknown blockType is left alone rather than guessed at —
- * coercing against the wrong schema would be exactly the meaning-destroying
- * transform rule #1 forbids.
- */
-interface CoerceScope {
-  locale: string | undefined;
-  blockTypes: BlockTypeResolver | undefined;
-  /** The instance's locale codes; without them the locale-map unwrap falls back to a key-shape heuristic. */
-  knownLocales: readonly string[] | undefined;
-}
-
-function coerceInlineBlock(value: unknown, scope: CoerceScope, depth: number): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const b = value as Record<string, unknown>;
-  const inline = b.inline;
-  if (!inline || typeof inline !== "object" || Array.isArray(inline)) return value;
-  const def = typeof b.blockType === "string" ? scope.blockTypes?.(b.blockType) : undefined;
-  if (!def) return value;
-  return { ...b, inline: coerceDataAtDepth(def, inline as Record<string, unknown>, scope, depth) };
-}
-
-function coerceDataAtDepth(type: ContentTypeDef, data: Record<string, unknown>, scope: CoerceScope, depth: number): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...data };
-  for (const f of type.fields) {
-    if (!(f.name in out)) continue;
-    out[f.name] = coerceFieldValue(f, out[f.name], scope.locale, scope.knownLocales);
-    // Recurse into content areas so the chokepoint covers the WHOLE document, not
-    // just its first level. Without this, a block's richtext field kept raw
-    // Markdown (persisted, 200 OK, then rendered blank) while the identical
-    // top-level field was correctly parsed — see shared-coerce-blocks.test.ts.
-    if (f.type === "contentArea" && scope.blockTypes && depth < MAX_INLINE_DEPTH && Array.isArray(out[f.name])) {
-      out[f.name] = (out[f.name] as unknown[]).map((b) => coerceInlineBlock(b, scope, depth + 1));
-    }
-  }
-  return out;
-}
-
-/**
- * The tolerant-coercion chokepoint (agent-API rule #3): every write path funnels
- * through here so an agent mistake is absorbed in ONE place, or rejected.
- *
- * Pass `blockTypes` to also coerce content-area INLINE block data, and
- * `knownLocales` so only a REAL locale key is unwrapped. Both are optional only
- * so pure callers keep compiling; every real write path should supply both.
- */
-export function coerceData(
-  type: ContentTypeDef,
-  data: Record<string, unknown>,
-  locale?: string,
-  blockTypes?: BlockTypeResolver,
-  knownLocales?: readonly string[],
-): Record<string, unknown> {
-  return coerceDataAtDepth(type, data, { locale, blockTypes, knownLocales }, 0);
-}
-
-function applyStringValidation(base: z.ZodString, f: FieldDef, strict: boolean): z.ZodTypeAny {
+function applyStringValidation(base: z.ZodString, f: FieldDef, strict: boolean): z.ZodType {
   if (!strict || !f.validation) return base;
   let s = base;
   if (f.validation.minLength != null) s = s.min(f.validation.minLength);
@@ -1448,7 +644,7 @@ function applyStringValidation(base: z.ZodString, f: FieldDef, strict: boolean):
   return s;
 }
 
-function applyNumberValidation(base: z.ZodNumber, f: FieldDef, strict: boolean): z.ZodTypeAny {
+function applyNumberValidation(base: z.ZodNumber, f: FieldDef, strict: boolean): z.ZodType {
   if (!strict || !f.validation) return base;
   let s = base;
   if (f.validation.min != null) s = s.min(f.validation.min);

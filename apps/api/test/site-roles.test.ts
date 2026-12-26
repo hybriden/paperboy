@@ -17,7 +17,7 @@ describe("per-site roles", () => {
   const PW = "SiteAdmin!Passw0rd";
 
   const as = (ctx: AuthCtx, site?: string) => (site ? { ...authHeaders(ctx), "x-paperboy-site": site } : authHeaders(ctx));
-  const userId = async (email: string) => ((await raw.sql`SELECT id FROM users WHERE email=${email}`) as Array<{ id: string }>)[0]!.id;
+  const userId = async (email: string) => ((await raw.sql`SELECT id FROM users WHERE email=${email}`) as Array<{ id: string }>)[0].id;
 
   beforeAll(async () => {
     s = await setupApi();
@@ -51,13 +51,13 @@ describe("per-site roles", () => {
   });
 
   it("a one-site Admin lands in their site and sees only it", async () => {
-    const res = (await s.app.inject({ method: "GET", url: "/api/v1/manage/sites", headers: as(siteAdmin) })).json() as { sites: Array<{ id: string }>; activeSiteId: string };
+    const res = (await s.app.inject({ method: "GET", url: "/api/v1/manage/sites", headers: as(siteAdmin) })).json<{ sites: Array<{ id: string }>; activeSiteId: string }>();
     expect(res.sites.map((x) => x.id)).toEqual([bId]);
     expect(res.activeSiteId).toBe(bId);
     // Asking for another site falls back to their own, never opens it.
-    const asked = (await s.app.inject({ method: "GET", url: "/api/v1/manage/sites", headers: as(siteAdmin, "site_default") })).json() as { activeSiteId: string };
+    const asked = (await s.app.inject({ method: "GET", url: "/api/v1/manage/sites", headers: as(siteAdmin, "site_default") })).json<{ activeSiteId: string }>();
     expect(asked.activeSiteId).toBe(bId);
-    const me = (await s.app.inject({ method: "GET", url: "/api/v1/auth/me", headers: as(siteAdmin) })).json() as { user: { roles: string[]; permissions: string[] } };
+    const me = (await s.app.inject({ method: "GET", url: "/api/v1/auth/me", headers: as(siteAdmin) })).json<{ user: { roles: string[]; permissions: string[] } }>();
     expect(me.user.roles).toEqual(["Admin"]);
     expect(me.user.permissions).toContain("siteuser.manage");
     expect(me.user.permissions).not.toContain("user.manage");
@@ -102,7 +102,7 @@ describe("per-site roles", () => {
     expect(withPw.statusCode).toBe(409);
 
     // Their list is this site's members, showing only what they hold here.
-    const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: h })).json() as Array<{ email: string; siteRoles: Array<{ siteId: string }> }>;
+    const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: h })).json<Array<{ email: string; siteRoles: Array<{ siteId: string }> }>>();
     expect(list.map((u) => u.email).sort()).toEqual(["b-admin@paperboy.test", "b-editor@paperboy.test", "viewer@paperboy.test"]);
     expect(list.every((u) => u.siteRoles.every((g) => g.siteId === bId))).toBe(true);
 
@@ -113,7 +113,7 @@ describe("per-site roles", () => {
   it("changes only this site's roles, never another site's or the account", async () => {
     const h = as(siteAdmin);
     const viewerId = await userId("viewer@paperboy.test");
-    const { name } = ((await raw.sql`SELECT name FROM users WHERE id=${viewerId}`) as Array<{ name: string }>)[0]!;
+    const { name } = ((await raw.sql`SELECT name FROM users WHERE id=${viewerId}`) as Array<{ name: string }>)[0];
     // The edit form sends the unchanged name and email back: not an account change.
     const ok = await s.app.inject({ method: "PUT", url: `/api/v1/manage/users/${viewerId}`, headers: h, payload: { name, email: "viewer@paperboy.test", roles: ["Editor"] } });
     expect(ok.statusCode, ok.body).toBe(200);
@@ -139,11 +139,11 @@ describe("per-site roles", () => {
   it("reads their own site's audit log; instance actions and other sites stay hidden", async () => {
     await audit(s.app.db, { siteId: "site_default", action: "deliverykey.create", detail: { marker: "default-site" } });
     await audit(s.app.db, { siteId: bId, action: "site.create", detail: { marker: "instance" } }); // an instance action is filed under no site
-    const rows = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=500", headers: as(siteAdmin) })).json() as Array<{ action: string; detail: { marker?: string } | null }>;
+    const rows = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=500", headers: as(siteAdmin) })).json<Array<{ action: string; detail: { marker?: string } | null }>>();
     expect(rows.length).toBeGreaterThan(0); // their own preview-url change, user changes
     expect(rows.some((r) => r.action === "site.preview_url")).toBe(true);
     expect(rows.some((r) => r.detail?.marker)).toBe(false);
-    const all = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=500", headers: as(admin) })).json() as Array<{ detail: { marker?: string } | null }>;
+    const all = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=500", headers: as(admin) })).json<Array<{ detail: { marker?: string } | null }>>();
     expect(all.filter((r) => r.detail?.marker).length).toBe(2);
   });
 
@@ -157,7 +157,7 @@ describe("per-site roles", () => {
     const before = (await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id IS NULL`) as Array<{ n: number }>;
     const del = await s.app.inject({ method: "DELETE", url: `/api/v1/manage/sites/${bId}?confirm=brand-b`, headers: as(admin) });
     expect(del.statusCode, del.body).toBe(200);
-    expect(((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id = ${bId}`) as Array<{ n: number }>)[0]!.n).toBe(0);
-    expect(((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id IS NULL`) as Array<{ n: number }>)[0]!.n).toBe(before[0]!.n);
+    expect(((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id = ${bId}`) as Array<{ n: number }>)[0].n).toBe(0);
+    expect(((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id IS NULL`) as Array<{ n: number }>)[0].n).toBe(before[0].n);
   });
 });

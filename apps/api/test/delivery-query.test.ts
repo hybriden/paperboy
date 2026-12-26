@@ -7,6 +7,8 @@ import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } fro
  * be findable under the public key, even as a match signal).
  */
 
+const byCodeUnit = (a: string, b: string): number => Number(a > b) - Number(a < b);
+
 describe("Delivery: list pagination/sorting/filters + full-text search", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -62,11 +64,11 @@ describe("Delivery: list pagination/sorting/filters + full-text search", () => {
   it("sorts by data.<field> descending and by name ascending", async () => {
     const byDate = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=BlogPost&sort=-data.publishDate&limit=3", headers: pub });
     const dates = (byDate.json().items as Array<{ data: { publishDate?: string } }>).map((i) => i.data.publishDate).filter(Boolean);
-    expect(dates).toEqual([...dates].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).reverse());
+    expect(dates).toEqual([...dates].sort(byCodeUnit).reverse());
 
     const byName = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=BlogPost&sort=name", headers: pub });
     const names = (byName.json().items as Array<{ name: string }>).map((i) => i.name);
-    expect(names).toEqual([...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+    expect(names).toEqual([...names].sort(byCodeUnit));
   });
 
   it("rejects an invalid sort key (422)", async () => {

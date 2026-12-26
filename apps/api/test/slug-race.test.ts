@@ -16,7 +16,7 @@ describe("createContent — concurrent same-name siblings get distinct slugs", (
   beforeAll(async () => {
     s = await setupApi();
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     ctx = await getAccessContext(s.app.db, users.find((u) => u.email === "admin@paperboy.test")!.id);
   });
   afterAll(async () => {
@@ -90,6 +90,6 @@ describe("sibling slug uniqueness holds under concurrent saves and moves", () =>
     expect(codes.filter((c) => c === 200)).toHaveLength(1);
     expect(codes.filter((c) => c === 409)).toHaveLength(N - 1);
     const tree = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/tree?parentId=${target}`, headers: { cookie: ed.cookie } });
-    expect((tree.json() as Array<{ documentId: string }>).map((n) => n.documentId)).toHaveLength(1);
+    expect(tree.json<Array<{ documentId: string }>>().map((n) => n.documentId)).toHaveLength(1);
   });
 });

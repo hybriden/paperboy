@@ -1,4 +1,4 @@
-import { scalarToString } from "./content-types.js";
+import { scalarToString } from "./values.js";
 
 /**
  * Form notification email, the pure half: header safety, addresses and the

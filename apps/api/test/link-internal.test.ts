@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
+import { SCRIPT_URL } from "./script-url.js";
 
 /**
  * An INTERNAL link stores the target's documentId and delivery resolves the
@@ -93,7 +94,7 @@ describe("internal links resolve, and follow the page", () => {
       url: `/api/v1/delivery/content/${id}`,
       headers: { authorization: `Bearer ${key}` },
     });
-    return { status: r.statusCode, body: r.json() as { data?: Record<string, unknown> } };
+    return { status: r.statusCode, body: r.json<{ data?: Record<string, unknown> }>() };
   };
 
   /** The delivered `cta` value, whatever shape it came back as. */
@@ -177,7 +178,7 @@ describe("internal links resolve, and follow the page", () => {
 
   it("still refuses a scheme that would execute in the visitor's browser", async () => {
     const host = await page(TYPE, "Host with a hostile link");
-    const res = await setCta(host, { href: "javascript:alert(1)" });
+    const res = await setCta(host, { href: SCRIPT_URL });
     expect(res.statusCode).toBe(422);
   });
 

@@ -31,10 +31,10 @@ describe("applyExperiments", () => {
     data: { mainArea: [{ blockType: "CardBlock", data: { title: "A" } }], heading: "Hi" },
     experiments: [{ id: 5, area: "mainArea", goal: "form", arms: [{ key: "a", weight: 50 }, { key: "b", weight: 50, blocks: [{ blockType: "CardBlock", data: { title: "B" } }] }] }],
   } as unknown as DeliveryContent;
-  const titleOf = (i: DeliveryContent) => ((i.data.mainArea as Array<{ data: { title: string } }>)[0]!.data.title);
+  const titleOf = (i: DeliveryContent) => ((i.data.mainArea as Array<{ data: { title: string } }>)[0].data.title);
 
   it("swaps in the visitor's version and returns its exposure", () => {
-    const visitor = Array.from({ length: 50 }, (_, i) => `v${i}`).find((v) => clientAssign(5, v, item.experiments![0]!.arms) === "b")!;
+    const visitor = Array.from({ length: 50 }, (_, i) => `v${i}`).find((v) => clientAssign(5, v, item.experiments![0].arms) === "b")!;
     const out = applyExperiments(item, { visitorKey: visitor });
     expect(titleOf(out.item)).toBe("B");
     expect(out.item.data.heading).toBe("Hi");
@@ -98,6 +98,6 @@ describe("end to end: deliver, apply, report, read the result", () => {
     const page = (await prev.getById(pageId, { locale: "en", populate: 1 }))!;
     expect(page.experiments?.[0]?.status).toBe("running");
     const forced = applyExperiments(page, { force: `${experimentId}:b` });
-    expect((forced.item.data.mainArea as Array<{ data: { title: string } }>)[0]!.data.title).toBe("Challenger");
+    expect((forced.item.data.mainArea as Array<{ data: { title: string } }>)[0].data.title).toBe("Challenger");
   });
 });

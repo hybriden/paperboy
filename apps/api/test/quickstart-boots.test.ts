@@ -21,6 +21,11 @@ import { loadEnv } from "../src/env.js";
  */
 const REPO = resolve(import.meta.dirname, "../../..");
 
+function runSetup(cwd: string): void {
+  // oxlint-disable-next-line node-security/no-path-resolved-command -- a test running this repo's own setup.sh with fixed arguments; where sh lives differs per OS (Git Bash on Windows), so there is no absolute path to name
+  execFileSync("sh", ["scripts/setup.sh"], { cwd, stdio: "pipe" });
+}
+
 /** Parse the KEY=value lines of a generated .env (no quoting/escaping is emitted). */
 function parseEnvFile(text: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -42,7 +47,7 @@ describe("documented quickstart produces a bootable configuration", () => {
     dir = mkdtempSync(join(tmpdir(), "paperboy-setup-"));
     mkdirSync(join(dir, "scripts"));
     copyFileSync(join(REPO, "scripts/setup.sh"), join(dir, "scripts/setup.sh"));
-    execFileSync("sh", ["scripts/setup.sh"], { cwd: dir, stdio: "pipe" });
+    runSetup(dir);
     generated = parseEnvFile(readFileSync(join(dir, ".env"), "utf8"));
   });
 
@@ -67,7 +72,7 @@ describe("documented quickstart produces a bootable configuration", () => {
     for (const key of ["SESSION_SECRET", "CSRF_SECRET", "MFA_SECRET", "PREVIEW_SECRET"]) {
       expect(generated[key], `${key} missing from generated .env`).toBeTruthy();
       expect(generated[key]).not.toMatch(/change-me|please-override/i);
-      expect(generated[key]!.length).toBeGreaterThanOrEqual(16);
+      expect(generated[key].length).toBeGreaterThanOrEqual(16);
     }
   });
 
@@ -81,8 +86,8 @@ describe("documented quickstart produces a bootable configuration", () => {
         MFA_SECRET: generated.MFA_SECRET,
         // The generated .env targets localhost, where a Secure cookie would be
         // dropped — so it opts into the documented insecure-cookie escape hatch.
-        COOKIE_SECURE: generated.COOKIE_SECURE as "false",
-        ALLOW_INSECURE_COOKIES: generated.ALLOW_INSECURE_COOKIES as "true",
+        COOKIE_SECURE: generated.COOKIE_SECURE,
+        ALLOW_INSECURE_COOKIES: generated.ALLOW_INSECURE_COOKIES,
       }),
     ).not.toThrow();
   });
@@ -103,7 +108,7 @@ describe("documented quickstart produces a bootable configuration", () => {
     try {
       mkdirSync(join(other, "scripts"));
       copyFileSync(join(REPO, "scripts/setup.sh"), join(other, "scripts/setup.sh"));
-      execFileSync("sh", ["scripts/setup.sh"], { cwd: other, stdio: "pipe" });
+      runSetup(other);
       const second = parseEnvFile(readFileSync(join(other, ".env"), "utf8"));
       expect(second.SESSION_SECRET).not.toBe(generated.SESSION_SECRET);
       expect(second.SEED_ADMIN_PASSWORD).not.toBe(generated.SEED_ADMIN_PASSWORD);
@@ -114,7 +119,7 @@ describe("documented quickstart produces a bootable configuration", () => {
 
   it("never overwrites an existing .env", () => {
     const before = readFileSync(join(dir, ".env"), "utf8");
-    execFileSync("sh", ["scripts/setup.sh"], { cwd: dir, stdio: "pipe" });
+    runSetup(dir);
     expect(readFileSync(join(dir, ".env"), "utf8")).toBe(before);
   });
 });

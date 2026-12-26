@@ -18,7 +18,7 @@ describe("in-product agent update_content merges by default (M6)", () => {
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     const adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     ctx = await getAccessContext(s.app.db, adminId);
     docId = (await createContent(s.app.db, ctx, { type: "ArticlePage", locale: "en", name: "Brief", parentId: null })).documentId;

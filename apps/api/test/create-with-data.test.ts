@@ -39,9 +39,9 @@ describe("POST /manage/content with initial data", () => {
     // the shell, not by a second update call (which left a second row and, on a
     // 422, an orphan shell).
     const audit = await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?documentId=${res.json().documentId}`, headers: { cookie: admin.cookie } });
-    const rows = audit.json() as Array<{ action: string; detail?: { withData?: boolean } }>;
+    const rows = audit.json<Array<{ action: string; detail?: { withData?: boolean } }>>();
     expect(rows.map((a) => a.action)).toEqual(["content.create"]);
-    expect(rows[0]!.detail?.withData).toBe(true);
+    expect(rows[0].detail?.withData).toBe(true);
   });
 
   it("refuses invalid data exactly like PUT would (a URL in an image field → 422 naming the field)", async () => {
@@ -57,7 +57,7 @@ describe("POST /manage/content with initial data", () => {
     const tree = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: authHeaders(ed) });
     expect(tree.statusCode).toBe(200);
     expect(JSON.stringify(tree.json())).not.toContain("Orphan probe");
-    const pages = (await s.app.inject({ method: "GET", url: "/api/v1/manage/pages", headers: authHeaders(ed) })).json() as Array<{ name: string }>;
+    const pages = (await s.app.inject({ method: "GET", url: "/api/v1/manage/pages", headers: authHeaders(ed) })).json<Array<{ name: string }>>();
     expect(pages.some((p) => p.name === "Orphan probe")).toBe(false);
   });
 

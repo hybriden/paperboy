@@ -7,7 +7,7 @@ import { z } from "zod";
 import { AI_RESULT_PROVIDERS, AI_TASKS, AiUnavailableError, aiAssist, aiImageAltText, aiTranslateBatch } from "@paperboy/shared";
 import { AppError, getAssetRow, resolveAiRuntimeConfig, resolveDefaultLocale } from "@paperboy/db";
 import { runContentAgent } from "../agent.js";
-import { requireAuth, requireCsrf, requirePermission } from "../security.js";
+import { accessCtxOf, requireAuth, requireCsrf, requirePermission } from "../security.js";
 import { MAX_INPUT_PIXELS } from "./media.js";
 
 /**
@@ -86,7 +86,7 @@ export async function registerAiRoutes(appBase: FastifyInstance): Promise<void> 
       if (!cfg.apiKey) {
         return reply.code(409).send({ error: "ai_unavailable", message: new AiUnavailableError().message });
       }
-      const row = await getAssetRow(app.db, req.body.documentId, req.accessCtx!.siteId);
+      const row = await getAssetRow(app.db, req.body.documentId, accessCtxOf(req).siteId);
       if (!row) return reply.code(404).send({ error: "not_found", message: "Asset not found" });
       if (!row.mime.startsWith("image/") || row.mime === "image/svg+xml") {
         return reply.code(400).send({ error: "not_an_image", message: `Alt text needs a raster image; this asset is ${row.mime}.` });
@@ -142,7 +142,7 @@ export async function registerAiRoutes(appBase: FastifyInstance): Promise<void> 
           // Bound model spend: the per-item (20k) × per-batch (100) limits otherwise
           // allow ~2M chars of model input per call. Cap the TOTAL (S3-L2).
           .refine((b) => b.texts.reduce((n, t) => n + t.length, 0) <= 200_000, {
-            message: "Total text to translate exceeds 200000 characters — split into smaller batches",
+            error: "Total text to translate exceeds 200000 characters — split into smaller batches",
             path: ["texts"],
           }),
         response: {
@@ -210,7 +210,7 @@ export async function registerAiRoutes(appBase: FastifyInstance): Promise<void> 
           // versions record created_via='agent' and carry the needs-review flag.
           {
             db: app.db,
-            ctx: { ...req.accessCtx!, via: "agent" },
+            ctx: { ...accessCtxOf(req), via: "agent" },
             cfg,
             emit: send,
             signal: abort.signal,
@@ -219,7 +219,7 @@ export async function registerAiRoutes(appBase: FastifyInstance): Promise<void> 
           req.body.brief,
           {
             parentId: req.body.parentId ?? null,
-            locale: req.body.locale ?? (await resolveDefaultLocale(app.db, req.accessCtx!.siteId)),
+            locale: req.body.locale ?? (await resolveDefaultLocale(app.db, accessCtxOf(req).siteId)),
           },
         );
       } catch (err) {

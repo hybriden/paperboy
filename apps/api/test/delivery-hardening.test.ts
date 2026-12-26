@@ -116,7 +116,7 @@ describe("delivery hardening (P2)", () => {
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${homeId}/publish?locale=nb`, headers: authHeaders(admin) });
 
     const res = await s.app.inject({ method: "GET", url: "/api/v1/delivery/pages", headers: pub });
-    const pages = (res.json() as { pages: Array<{ name: string; locale: string; noIndex: boolean }> }).pages;
+    const pages = res.json<{ pages: Array<{ name: string; locale: string; noIndex: boolean }> }>().pages;
     const enRow = pages.find((p) => p.locale === "en" && p.name === "Home");
     const nbRow = pages.find((p) => p.locale === "nb" && p.name === "Hjem");
     expect(enRow?.noIndex).toBe(true);

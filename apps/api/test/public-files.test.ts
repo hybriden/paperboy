@@ -25,7 +25,7 @@ describe("public files (robots/sitemap/llms/security) + /delivery/pages", () => 
   it("/delivery/pages: published inventory with urlPath per genuine locale variant; drafts stay out", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/delivery/pages", headers: pub });
     expect(res.statusCode).toBe(200);
-    const { pages } = res.json() as { pages: Array<{ name: string; locale: string; urlPath: string; noIndex: boolean; lastmod: string; description?: string }> };
+    const { pages } = res.json<{ pages: Array<{ name: string; locale: string; urlPath: string; noIndex: boolean; lastmod: string; description?: string }> }>();
 
     // Home exists in BOTH locales with its own slugs (no fallback duplicates).
     expect(pages).toContainEqual(expect.objectContaining({ name: "Home", locale: "en", urlPath: "/home", noIndex: false }));
@@ -42,7 +42,7 @@ describe("public files (robots/sitemap/llms/security) + /delivery/pages", () => 
 
     // Preview perspective sees the draft too (same chokepoint, other key).
     const preview = await s.app.inject({ method: "GET", url: "/api/v1/delivery/pages", headers: prev });
-    const previewPages = (preview.json() as { pages: Array<{ name: string }> }).pages;
+    const previewPages = preview.json<{ pages: Array<{ name: string }> }>().pages;
     expect(previewPages.some((p) => p.name.includes("Secret"))).toBe(true);
 
     // No key → 401, like every delivery read.
@@ -81,7 +81,7 @@ describe("public files (robots/sitemap/llms/security) + /delivery/pages", () => 
     // Mark one published page noIndex — it must drop from the sitemap but stay
     // in /pages (flagged), since /pages is the raw inventory.
     const posts = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=BlogPost", headers: pub });
-    const target = (posts.json() as { items: Array<{ documentId: string; urlPath: string }> }).items[0]!;
+    const target = posts.json<{ items: Array<{ documentId: string; urlPath: string }> }>().items[0];
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${target.documentId}?locale=en`,
@@ -101,7 +101,7 @@ describe("public files (robots/sitemap/llms/security) + /delivery/pages", () => 
     expect(res.body).not.toContain(target.urlPath);
     // …but the inventory still lists it, flagged.
     const inv = await s.app.inject({ method: "GET", url: "/api/v1/delivery/pages", headers: pub });
-    const row = (inv.json() as { pages: Array<{ documentId: string; locale: string; noIndex: boolean }> }).pages.find(
+    const row = inv.json<{ pages: Array<{ documentId: string; locale: string; noIndex: boolean }> }>().pages.find(
       (p) => p.documentId === target.documentId && p.locale === "en",
     );
     expect(row?.noIndex).toBe(true);
@@ -172,7 +172,7 @@ describe("public files (robots/sitemap/llms/security) + /delivery/pages", () => 
     expect(res.body).toContain("Policy: https://www.example.com/security");
     expect(res.body).toContain("Preferred-Languages: en, no");
     expect(res.body).toContain("Canonical: https://www.example.com/.well-known/security.txt");
-    const expires = /Expires: (.+)/.exec(res.body)![1]!;
+    const expires = /Expires: (.+)/.exec(res.body)![1];
     const ms = new Date(expires).getTime() - Date.now();
     expect(ms).toBeGreaterThan(0);
     expect(ms).toBeLessThan(366 * 24 * 60 * 60 * 1000); // RFC 9116: < 1 year
@@ -184,12 +184,12 @@ describe("public files (robots/sitemap/llms/security) + /delivery/pages", () => 
     expect(denied.statusCode).toBe(403);
 
     const audit = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?action=site.public_files&limit=10", headers: { cookie: admin.cookie } });
-    expect((audit.json() as Array<{ action: string }>).length).toBeGreaterThan(0);
+    expect(audit.json<Array<{ action: string }>>().length).toBeGreaterThan(0);
   });
 
   it("the config round-trips through /manage/sites for the admin panel", async () => {
     const sites = await s.app.inject({ method: "GET", url: "/api/v1/manage/sites", headers: { cookie: admin.cookie } });
-    const def = (sites.json() as { sites: Array<{ id: string; canonicalBaseUrl: string | null; seoFiles: Record<string, string> }> }).sites.find(
+    const def = sites.json<{ sites: Array<{ id: string; canonicalBaseUrl: string | null; seoFiles: Record<string, string> }> }>().sites.find(
       (x) => x.id === "site_default",
     )!;
     expect(def.canonicalBaseUrl).toBe("https://www.example.com");

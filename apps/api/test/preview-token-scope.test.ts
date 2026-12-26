@@ -13,7 +13,7 @@ import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
  * So a section-scoped Author, whose management reads correctly 403 outside their
  * sections, could mint a token, lift `?pbt=` out of the preview iframe's URL, and
  * read every unpublished draft in the site. That is precisely the escalation
- * `needDelivery` blocks for the MCP `delivery_*` tools (apps/mcp/src/server.ts) —
+ * `needDelivery` blocks for the MCP `delivery_*` tools (apps/mcp/src/session.ts) —
  * the same rule has to hold on the HTTP surface.
  */
 describe("GET /manage/preview-token — scope", () => {
@@ -57,7 +57,7 @@ describe("GET /manage/preview-token — scope", () => {
 
   // NOTE: the successful-mint audit row can't be asserted here — this suite runs
   // without PREVIEW_SECRET, so no mint ever succeeds. The audit call sits directly
-  // before the return in the handler (routes/manage.ts) and is covered by review,
+  // before the return in the handler (routes/manage/preview-token.ts) and is covered by review,
   // not by this file. Asserting a shape that proves nothing would be worse.
 });
 

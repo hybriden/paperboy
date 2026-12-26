@@ -19,10 +19,15 @@ import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 
+function requestUrl(input: string | URL | Request): string {
+  if (typeof input === "string") return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
 /** Stand in for Unsplash: photo lookup → JSON, download-tracking → ok, CDN → PNG bytes. */
 function mockUnsplashFetch(): typeof globalThis.fetch {
   return (async (input: string | URL | Request): Promise<Response> => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const url = requestUrl(input);
     if (url.includes("/download")) return new Response("ok", { status: 200 }); // tracking ping (best-effort)
     if (url.startsWith("https://api.unsplash.com/photos/")) {
       const id = decodeURIComponent(url.split("/photos/")[1].split(/[?/]/)[0]);
@@ -42,7 +47,7 @@ function mockUnsplashFetch(): typeof globalThis.fetch {
     }
     if (url.startsWith("https://images.unsplash.com/")) return new Response(PNG, { status: 200, headers: { "content-type": "image/png" } });
     throw new Error(`unexpected fetch in test: ${url}`);
-  }) as typeof globalThis.fetch;
+  });
 }
 
 describe("Stock import is idempotent per provider photo (no duplicate assets)", () => {
@@ -73,7 +78,7 @@ describe("Stock import is idempotent per provider photo (no duplicate assets)", 
 
   const stockAssets = async (providerId: string) => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/assets", headers: authHeaders(admin) });
-    return (res.json() as Array<{ documentId: string; sourceMeta: { providerId?: string } | null }>).filter(
+    return res.json<Array<{ documentId: string; sourceMeta: { providerId?: string } | null }>>().filter(
       (a) => a.sourceMeta?.providerId === providerId,
     );
   };
@@ -109,7 +114,7 @@ describe("Stock import is idempotent per provider photo (no duplicate assets)", 
 
     // Persisted on the asset, not just echoed back.
     const listed = await s.app.inject({ method: "GET", url: "/api/v1/manage/assets", headers: authHeaders(admin) });
-    const row = (listed.json() as Array<{ documentId: string; alt: string }>).find((a) => a.documentId === first.json().documentId);
+    const row = listed.json<Array<{ documentId: string; alt: string }>>().find((a) => a.documentId === first.json().documentId);
     expect(row?.alt).toBe(authored);
   });
 

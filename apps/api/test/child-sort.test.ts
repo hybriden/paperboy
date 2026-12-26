@@ -47,7 +47,7 @@ describe("Container childSort: tree + delivery follow the declared rule", () => 
   async function treeOrder(parentId: string): Promise<string[]> {
     const res = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/tree?parentId=${parentId}`, headers: { cookie: ed.cookie } });
     expect(res.statusCode).toBe(200);
-    return (res.json() as Array<{ name: string }>).map((n) => n.name);
+    return res.json<Array<{ name: string }>>().map((n) => n.name);
   }
 
   it("new children APPEND: creation order is the tree order, sortIndex strictly increases", async () => {
@@ -59,7 +59,7 @@ describe("Container childSort: tree + delivery follow the declared rule", () => 
 
     const detail = async (name: string) => {
       const tree = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/tree?parentId=${parent}`, headers: { cookie: ed.cookie } });
-      return (tree.json() as Array<{ name: string; sortIndex: number }>).find((n) => n.name === name)!.sortIndex;
+      return tree.json<Array<{ name: string; sortIndex: number }>>().find((n) => n.name === name)!.sortIndex;
     };
     const [a, b, c] = [await detail("First"), await detail("Second"), await detail("Third")];
     expect(a).toBeLessThan(b);
@@ -87,7 +87,7 @@ describe("Container childSort: tree + delivery follow the declared rule", () => 
 
   it("the tree exposes each node's childSort (seeded Blog declares -data.publishDate)", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie: ed.cookie } });
-    const blog = (res.json() as Array<{ documentId: string; childSort: string }>).find((n) => n.documentId === s.ids.blogId);
+    const blog = res.json<Array<{ documentId: string; childSort: string }>>().find((n) => n.documentId === s.ids.blogId);
     expect(blog?.childSort).toBe("-data.publishDate");
   });
 

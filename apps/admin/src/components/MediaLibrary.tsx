@@ -3,6 +3,8 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Asset, StockSearchResult } from "@paperboy/shared";
 import { DRAG_MIME } from "@paperboycms/preview/protocol";
 import { api } from "../lib/api.js";
+import { parseDragPayload } from "../lib/drag-payload.js";
+import { errorMessage } from "../lib/narrow.js";
 import { Icon } from "../lib/icons.js";
 import { useAiEnabled } from "../lib/useAiStatus.js";
 import { FolderNav } from "./FolderNav.js";
@@ -39,7 +41,7 @@ function UploadButton({ onUploaded, label = "Upload", folderId }: { onUploaded?:
       toast.success("Image uploaded", asset.filename);
       onUploaded?.(asset);
     },
-    onError: (e) => toast.error("Upload failed", (e as Error).message),
+    onError: (e) => toast.error("Upload failed", (e).message),
   });
   return (
     <>
@@ -92,7 +94,7 @@ export function MediaTab() {
   const move = useMutation({
     mutationFn: (v: { id: string; folderId: string | null }) => api.setAssetFolder(v.id, v.folderId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["assets"] }),
-    onError: (e) => toast.error("Couldn’t move image", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t move image", (e).message),
   });
   const saveAlt = useMutation({
     mutationFn: (v: { id: string; alt: string }) => api.updateAssetAlt(v.id, v.alt),
@@ -102,7 +104,7 @@ export function MediaTab() {
       setEditing(null);
       toast.success("Alt text saved");
     },
-    onError: (e) => toast.error("Couldn’t save alt text", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save alt text", (e).message),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteAsset(id),
@@ -112,7 +114,7 @@ export function MediaTab() {
       setEditing(null);
       toast.success("Image deleted");
     },
-    onError: (e) => toast.error("Couldn’t delete", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
   // Vision: the server looks at the ACTUAL IMAGE (downscaled) — a filename can't
   // describe a picture, so without a configured key the button is simply off.
@@ -123,7 +125,7 @@ export function MediaTab() {
       setAlt(r.result);
       toast.success("Alt text suggested", "Generated from the image — review, then save.");
     },
-    onError: (e) => toast.error("Couldn’t describe the image", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t describe the image", (e).message),
   });
 
   // Only the images in the current folder (null = root/unfiled).
@@ -272,7 +274,7 @@ function StockTab({ onPick, cols = "grid-cols-3" }: { onPick: (a: Asset) => void
       toast.success("Image imported", asset.sourceMeta ? `Photo by ${asset.sourceMeta.credit} on ${asset.sourceMeta.providerName}` : asset.filename);
       onPick(asset);
     },
-    onError: (e) => toast.error("Import failed", (e as Error).message),
+    onError: (e) => toast.error("Import failed", (e).message),
     onSettled: () => setImporting(null),
   });
 
@@ -289,7 +291,7 @@ function StockTab({ onPick, cols = "grid-cols-3" }: { onPick: (a: Asset) => void
       {search.isLoading && <div className={`grid ${cols} gap-2`}>{[0, 1, 2, 3].map((i) => <div key={i} className="aspect-square animate-pulse rounded bg-line/50" />)}</div>}
       {search.isError && (
         // Unconfigured/key errors are self-teaching (they point at Settings → Stock images).
-        <p className="py-8 text-center text-sm text-muted">{(search.error as Error).message}</p>
+        <p className="py-8 text-center text-sm text-muted">{(search.error).message}</p>
       )}
       {!search.isError && debounced.trim().length <= 1 && <p className="py-8 text-center text-sm text-muted">Type to search stock photos.</p>}
       {search.data?.length === 0 && <p className="py-8 text-center text-sm text-muted">No results for “{debounced}”.</p>}
@@ -339,16 +341,14 @@ export function ImageField({ id, value, disabled, onChange }: { id: string; valu
     // import a stock photo, drag it into an image field, end up with two).
     const raw = e.dataTransfer.getData(DRAG_MIME);
     if (raw) {
-      try {
-        const p = JSON.parse(raw) as { kind?: string; documentId?: string };
-        if ((p.kind === "media" || p.kind === "image") && p.documentId) {
-          e.preventDefault();
-          e.stopPropagation(); // handled here — don't let the content area also act on it
-          onChange(p.documentId);
-        }
-        // Block/page payloads fall through on purpose: dropping a shared block
-        // over an image field should still reach the content area.
-      } catch { /* ignore */ }
+      const p = parseDragPayload(raw);
+      if ((p?.kind === "media" || p?.kind === "image") && p.documentId) {
+        e.preventDefault();
+        e.stopPropagation(); // handled here — don't let the content area also act on it
+        onChange(p.documentId);
+      }
+      // Block/page payloads fall through on purpose: dropping a shared block
+      // over an image field should still reach the content area.
       return;
     }
 
@@ -368,7 +368,7 @@ export function ImageField({ id, value, disabled, onChange }: { id: string; valu
           void qc.invalidateQueries({ queryKey: ["assets"] });
           onChange(asset.documentId);
         },
-        (err: unknown) => toast.error("Upload failed", (err as Error).message),
+        (err: unknown) => toast.error("Upload failed", errorMessage(err)),
       );
     }
   };

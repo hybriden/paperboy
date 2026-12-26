@@ -15,6 +15,13 @@ import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } fro
  * a CONVENTIONAL name (summary) — the convention fallback must not read it; a
  * private field on a shared BLOCK reached via reference + inline content-area.
  */
+function privateValue(fieldType: string, leakText: string): string | number {
+  if (fieldType === "number") return 918273645123;
+  if (fieldType === "datetime") return "2029-12-31T23:59:59.000Z";
+  if (fieldType === "select") return "x"; // constrained to its options; not a distinguishable secret
+  return leakText;
+}
+
 describe("delivery no-leak (generative + exhaustive)", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -171,11 +178,7 @@ describe("delivery no-leak (generative + exhaustive)", () => {
           const sentinels: string[] = [];
           for (const f of fields.slice(1)) {
             if (f.delivery === "private") {
-              const v =
-                f.type === "number" ? 918273645123
-                : f.type === "datetime" ? "2029-12-31T23:59:59.000Z"
-                : f.type === "select" ? "x" // constrained to its options; not a distinguishable secret
-                : `LEAK_${typeName}_${f.name}`;
+              const v = privateValue(f.type, `LEAK_${typeName}_${f.name}`);
               data[f.name] = v;
               if (f.type !== "select") sentinels.push(String(v));
             } else if (f.type === "text" || f.type === "markdown") {

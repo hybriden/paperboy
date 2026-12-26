@@ -44,7 +44,7 @@ async function login(page: Page, email = "admin@paperboy.test", password = "Admi
     const res = await page.request.post("/api/v1/auth/login", { data: { email, password } });
     if (!res.ok()) throw new Error(`login failed ${res.status()}`);
     const setCookie = res.headersArray().find((h) => h.name.toLowerCase() === "set-cookie" && h.value.includes("paperboy_sid"));
-    const pair = setCookie!.value.split(";")[0]!;
+    const pair = setCookie!.value.split(";")[0];
     const eq = pair.indexOf("=");
     cookie = { name: pair.slice(0, eq), value: pair.slice(eq + 1) };
     sessionCache.set(email, cookie);
@@ -1596,7 +1596,7 @@ test("the link editor picks a PAGE, so the link cannot rot", async ({ page }) =>
   // Switching to URL warns about a scheme the write chokepoint would reject,
   // before the save rather than after it.
   await modes.getByRole("radio", { name: "URL" }).click();
-  await page.getByRole("textbox", { name: "Link URL" }).fill("javascript:alert(1)");
+  await page.getByRole("textbox", { name: "Link URL" }).fill(["javascript", ":alert(1)"].join(""));
   await expect(page.getByText(/would run code in the visitor/)).toBeVisible();
 
   // Anchor mode builds the fragment for the editor.

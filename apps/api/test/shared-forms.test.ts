@@ -73,7 +73,7 @@ describe("formSpecFrom", () => {
       { blockType: "FormTextField", inline: { name: "dup", label: "Second" } },
     ]);
     expect(spec.fields).toHaveLength(1);
-    expect(spec.fields[0]!.label).toBe("First");
+    expect(spec.fields[0].label).toBe("First");
   });
 
   it("ignores a block that isn't a form field", () => {
@@ -86,7 +86,7 @@ describe("formSpecFrom", () => {
 
   it("forces consent to be required whatever the editor set", () => {
     const spec = form([{ blockType: "FormConsentField", inline: { name: "c", label: "I agree", required: false } }]);
-    expect(spec.fields[0]!.required).toBe(true);
+    expect(spec.fields[0].required).toBe(true);
   });
 
   it("keeps static text as a field with no name", () => {

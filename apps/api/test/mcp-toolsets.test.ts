@@ -156,13 +156,13 @@ describe("MCP toolsets", () => {
 
     it("an old tool name says what replaced it", async () => {
       for (const [old, now] of [["list_trash", "list_content"], ["list_locales", "list_sites"], ["import_stock_image", "upload_asset"], ["delete_form_submission", "erase_form_submissions"]]) {
-        const res = await c.call(old!);
+        const res = await c.call(old);
         expect(res.isError, old).toBe(true);
         expect(res.text, old).toContain(`merged into ${now}`);
       }
       // Renamed to the verb_noun pattern the rest of the surface uses.
       for (const [old, now] of [["publish", "publish_content"], ["unpublish", "unpublish_content"], ["ai_assist", "assist_writing"]]) {
-        const res = await c.call(old!, { documentId: "x" });
+        const res = await c.call(old, { documentId: "x" });
         expect(res.isError, old).toBe(true);
         expect(res.text, old).toContain(`renamed to ${now}`);
       }

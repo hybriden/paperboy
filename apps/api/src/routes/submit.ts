@@ -61,6 +61,8 @@ const SubmitBody = z.object({
   experiments: z.array(z.object({ id: z.number().int().positive(), arm: z.enum(EXPERIMENT_ARMS) })).max(10).optional(),
 });
 
+const FormParams = z.object({ documentId: z.string() });
+
 const SubmitOk = z.object({
   ok: z.literal(true),
   submissionId: z.string(),
@@ -82,6 +84,7 @@ const SubmitInvalid = z.object({
  *  each status the handler can actually return. */
 const SubmitError = z.object({ error: z.string(), message: z.string() });
 
+const TurnstileResult = z.object({ success: z.unknown() });
 const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 /**
@@ -106,8 +109,7 @@ async function verifyTurnstile(
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return false;
-    const json = (await res.json()) as { success?: boolean };
-    return json.success === true;
+    return TurnstileResult.parse(await res.json()).success === true;
   } catch {
     return false;
   }
@@ -126,6 +128,71 @@ function allowedOrigins(site: { canonicalBaseUrl?: string | null; previewBaseUrl
     }
   }
   return out;
+}
+
+function presentedKey(req: FastifyRequest): string {
+  const auth = req.headers.authorization;
+  if (auth?.startsWith("Bearer ")) return auth.slice(7).trim();
+  const key = req.headers["x-api-key"];
+  return typeof key === "string" ? key : "";
+}
+
+const headerText = (value: string | string[] | undefined): string | undefined => (typeof value === "string" ? value : undefined);
+
+// Multi-select answers arrive as arrays, so their elements count too.
+function textLength(value: unknown): number {
+  if (typeof value === "string") return value.length;
+  return Array.isArray(value) ? value.reduce<number>((n, x) => n + textLength(x), 0) : 0;
+}
+
+type PublishedForm = NonNullable<Awaited<ReturnType<typeof loadPublishedForm>>>;
+type AcceptedSubmission = Extract<Awaited<ReturnType<typeof submitForm>>, { ok: true }>;
+
+async function afterSubmission(
+  app: FastifyInstance,
+  s: { siteId: string; formId: string; form: PublishedForm; result: AcceptedSubmission; mail: MailConfig | null; experiments: z.infer<typeof SubmitBody>["experiments"]; ip: string },
+): Promise<void> {
+  const { siteId, formId, form, result, mail } = s;
+  if (s.experiments?.length) await recordFormConversions(app.db, siteId, s.experiments);
+  await audit(app.db, {
+    siteId,
+    action: "form.submitted",
+    documentId: formId,
+    detail: { submissionId: result.submissionId, locale: form.locale },
+    // Only when the form opted in — same gate as form_submission.meta. An
+    // IP is personal data; a form with "store IP" off must leave none,
+    // including in the audit trail a data-subject erasure cannot reach.
+    ip: form.settings.captureMetadata ? s.ip : undefined,
+  });
+  // The notification email is already queued (in the submission's own
+  // transaction); try it now, and leave anything that fails to the ticker.
+  // Never awaited: a mail error must not fail or delay the visitor's 202.
+  if (result.mailQueued && mail) {
+    void sendDueMail(app.db, mail, { submissionId: result.submissionId }).catch((err: unknown) =>
+      app.log.error({ err }, "form email attempt failed"),
+    );
+  }
+  // Integrations ride the signed webhook pipe, independently of the email.
+  if (form.settings.notifyWebhooks) {
+    void dispatchWebhooks(app.db, {
+      event: "form.submitted",
+      formId,
+      formName: form.name,
+      submissionId: result.submissionId,
+      siteId,
+      locale: form.locale,
+      at: new Date().toISOString(),
+      notifyEmail: form.settings.notifyEmail || undefined,
+      // The VALIDATED answers, not the raw body — a receiver should never
+      // see input the server rejected or normalised away. Sending them at
+      // all is the editor's explicit choice ("Send to integrations"),
+      // because this carries visitor personal data off the instance.
+      values: result.values,
+      fields: form.spec.fields
+        .filter((f) => f.kind !== "static" && f.name)
+        .map((f) => ({ name: f.name, label: f.label, kind: f.kind })),
+    }).catch((err: unknown) => app.log.error({ err }, "form.submitted webhook dispatch failed"));
+  }
 }
 
 export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<void> {
@@ -165,11 +232,7 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
     async (req, reply) => {
       // Deliberately NOT req.user / req.session: this path has no ambient
       // authority. The only credential is the delivery key.
-      const auth = req.headers.authorization;
-      let key = "";
-      if (auth?.startsWith("Bearer ")) key = auth.slice(7).trim();
-      else if (typeof req.headers["x-api-key"] === "string") key = req.headers["x-api-key"];
-      const resolved = await verifyDeliveryKey(app.db, key);
+      const resolved = await verifyDeliveryKey(app.db, presentedKey(req));
       if (!resolved) return reply.code(401).send({ error: "unauthorized", message: "Invalid or missing API key" });
 
       const { documentId } = req.params;
@@ -211,9 +274,6 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
 
       // Total answer size, so a form without per-field limits can't be used as
       // free storage. Field-level limits are enforced by the compiled schema.
-      // Multi-select answers arrive as arrays, so their elements count too.
-      const textLength = (v: unknown): number =>
-        typeof v === "string" ? v.length : Array.isArray(v) ? v.reduce<number>((n, x) => n + textLength(x), 0) : 0;
       const totalLength = Object.values(body.values).reduce<number>((n, v) => n + textLength(v), 0);
       if (totalLength > MAX_ANSWER_LENGTH * 20) {
         return reply.code(413).send({ error: "payload_too_large", message: "The submission is too large." });
@@ -239,11 +299,8 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
         }
       }
 
-      const idempotencyKey =
-        typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].slice(0, 120) : undefined;
-
       // Resolved only if the form sends email (it reads and decrypts settings).
-      let mail: MailConfig | null = null;
+      const resolvedMail: { config: MailConfig | null } = { config: null };
       const result = await submitForm(app.db, {
         siteId: resolved.siteId,
         formId: documentId,
@@ -251,12 +308,15 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
         values: body.values,
         meta: {
           ip: req.ip,
-          userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined,
-          referer: typeof req.headers.referer === "string" ? req.headers.referer : undefined,
+          userAgent: headerText(req.headers["user-agent"]),
+          referer: headerText(req.headers.referer),
         },
-        idempotencyKey,
+        idempotencyKey: headerText(req.headers["idempotency-key"])?.slice(0, 120),
         defaultRetentionDays: app.formConfig.retentionDays,
-        mail: async () => (mail = (await resolveMailRuntimeConfig(app.db, app.mailEnv)).config),
+        mail: async () => {
+          resolvedMail.config = (await resolveMailRuntimeConfig(app.db, app.mailEnv)).config;
+          return resolvedMail.config;
+        },
       });
 
       if (!result.ok) {
@@ -264,46 +324,15 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
       }
 
       if (!result.replayed) {
-        if (body.experiments?.length) await recordFormConversions(app.db, resolved.siteId, body.experiments);
-        await audit(app.db, {
+        await afterSubmission(app, {
           siteId: resolved.siteId,
-          action: "form.submitted",
-          documentId,
-          detail: { submissionId: result.submissionId, locale: form.locale },
-          // Only when the form opted in — same gate as form_submission.meta. An
-          // IP is personal data; a form with "store IP" off must leave none,
-          // including in the audit trail a data-subject erasure cannot reach.
-          ip: form.settings.captureMetadata ? req.ip : undefined,
+          formId: documentId,
+          form,
+          result,
+          mail: resolvedMail.config,
+          experiments: body.experiments,
+          ip: req.ip,
         });
-        // The notification email is already queued (in the submission's own
-        // transaction); try it now, and leave anything that fails to the ticker.
-        // Never awaited: a mail error must not fail or delay the visitor's 202.
-        if (result.mailQueued && mail) {
-          void sendDueMail(app.db, mail, { submissionId: result.submissionId }).catch((err: unknown) =>
-            app.log.error({ err }, "form email attempt failed"),
-          );
-        }
-        // Integrations ride the signed webhook pipe, independently of the email.
-        if (form.settings.notifyWebhooks) {
-          void dispatchWebhooks(app.db, {
-            event: "form.submitted",
-            formId: documentId,
-            formName: form.name,
-            submissionId: result.submissionId,
-            siteId: resolved.siteId,
-            locale: form.locale,
-            at: new Date().toISOString(),
-            notifyEmail: form.settings.notifyEmail || undefined,
-            // The VALIDATED answers, not the raw body — a receiver should never
-            // see input the server rejected or normalised away. Sending them at
-            // all is the editor's explicit choice ("Send to integrations"),
-            // because this carries visitor personal data off the instance.
-            values: result.values,
-            fields: form.spec.fields
-              .filter((f) => f.kind !== "static" && f.name)
-              .map((f) => ({ name: f.name, label: f.label, kind: f.kind })),
-          }).catch((err: unknown) => app.log.error({ err }, "form.submitted webhook dispatch failed"));
-        }
       }
 
       return reply.code(202).send({
@@ -322,7 +351,7 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
   // preflight carries NO credential (browsers strip Authorization), so the site
   // — and with it the grantable origins — comes from the form's own id.
   app.options("/forms/:documentId/submissions", { schema: { hide: true }, config: { cors: false } }, async (req, reply) => {
-    const siteId = await formSiteId(app.db, (req.params as { documentId: string }).documentId);
+    const siteId = await formSiteId(app.db, FormParams.parse(req.params).documentId);
     const site = siteId ? await getSiteById(app.db, siteId) : null;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
     // An unknown form grants nothing — the browser then blocks the real request,

@@ -68,8 +68,6 @@ export function EditView() {
   // working. Preview room is not worth breaking a core flow to get; the pin is
   // there for anyone who wants the trade.
   const [assetsPinned, toggleAssets] = usePinned("pb-pin-assets", true);
-  // Persisted workspace split, one layout per pin config (was PanelGroup autoSaveId pre-v4).
-  const workspaceLayout = useDefaultLayout({ id: `paperboy-workspace-${treePinned ? "t" : "x"}${assetsPinned ? "a" : "x"}` });
 
   const select = (id: string) => navigate(editPath(id, locale));
 
@@ -95,37 +93,53 @@ export function EditView() {
     />
   );
 
+  const editor = documentId ? (
+    <Editor
+      key={documentId + locale}
+      documentId={documentId}
+      locale={locale}
+      setLocale={setLocale}
+      locales={locales.data ?? []}
+      types={types.data ?? []}
+      user={user}
+      onName={setCrumb}
+      mobile={isMobile}
+      widePreview={!isMobile && !assetsPinned}
+    />
+  ) : null;
+
   // Phones can't fit the resizable multi-pane workspace, so show one thing at a
   // time: the page list (tree) until a document is picked, then the editor with
   // a back link. No assets pane / no live preview — simple edit-only flow.
   if (isMobile) {
-    return documentId ? (
-      <div className="flex h-full flex-col">
-        <button
-          onClick={() => navigate("/edit")}
-          className="flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 py-2.5 text-sm font-medium text-accent-700"
-        >
-          <Icon.ChevronDown width={16} height={16} className="rotate-90" />
-          All pages
-        </button>
-        <div className="min-h-0 flex-1">
-          <Editor
-            key={documentId + locale}
-            documentId={documentId}
-            locale={locale}
-            setLocale={setLocale}
-            locales={locales.data ?? []}
-            types={types.data ?? []}
-            user={user}
-            onName={setCrumb}
-            mobile
-          />
-        </div>
-      </div>
-    ) : (
-      <div className="flex h-full flex-col bg-panel">{tree}</div>
-    );
+    return <MobileWorkspace tree={tree} editor={editor} onBack={() => void navigate("/edit")} />;
   }
+
+  return (
+    <Workspace
+      tree={tree}
+      assets={assets}
+      treePinned={treePinned}
+      assetsPinned={assetsPinned}
+      toggleTree={toggleTree}
+      toggleAssets={toggleAssets}
+    >
+      {editor ?? <NoDocument opening={site.isLoading || Boolean(site.data?.startPageId)} onClearCrumb={() => setCrumb(null)} />}
+    </Workspace>
+  );
+}
+
+function Workspace({ tree, assets, treePinned, assetsPinned, toggleTree, toggleAssets, children }: {
+  tree: React.ReactNode;
+  assets: React.ReactNode;
+  treePinned: boolean;
+  assetsPinned: boolean;
+  toggleTree: () => void;
+  toggleAssets: () => void;
+  children: React.ReactNode;
+}) {
+  // Persisted workspace split, one layout per pin config (was PanelGroup autoSaveId pre-v4).
+  const workspaceLayout = useDefaultLayout({ id: `paperboy-workspace-${treePinned ? "t" : "x"}${assetsPinned ? "a" : "x"}` });
 
   return (
     // Resizable workspace — drag the dividers to give the editor/preview more room.
@@ -155,24 +169,7 @@ export function EditView() {
           </>
         )}
         <Panel id="editor" minSize="30" className="min-w-0">
-          {documentId ? (
-            <Editor
-              key={documentId + locale}
-              documentId={documentId}
-              locale={locale}
-              setLocale={setLocale}
-              locales={locales.data ?? []}
-              types={types.data ?? []}
-              user={user}
-              onName={setCrumb}
-              widePreview={!assetsPinned}
-            />
-          ) : site.isLoading || site.data?.startPageId ? (
-            // Resolving / about to redirect to the start page — no Welcome flash.
-            <div className="grid h-full place-items-center text-muted">Loading…</div>
-          ) : (
-            <Welcome onClearCrumb={() => setCrumb(null)} />
-          )}
+          {children}
         </Panel>
         {assetsPinned && (
           <>
@@ -190,6 +187,31 @@ export function EditView() {
       )}
     </div>
   );
+}
+
+/** The page list until a document is picked, then its editor with a way back. */
+function MobileWorkspace({ tree, editor, onBack }: { tree: React.ReactNode; editor: React.ReactNode; onBack: () => void }) {
+  if (!editor) return <div className="flex h-full flex-col bg-panel">{tree}</div>;
+  return (
+    <div className="flex h-full flex-col">
+      <button
+        onClick={onBack}
+        className="flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 py-2.5 text-sm font-medium text-accent-700"
+      >
+        <Icon.ChevronDown width={16} height={16} className="rotate-90" />
+        All pages
+      </button>
+      <div className="min-h-0 flex-1">
+        {editor}
+      </div>
+    </div>
+  );
+}
+
+function NoDocument({ opening, onClearCrumb }: { opening: boolean; onClearCrumb: () => void }) {
+  // Resolving / about to redirect to the start page — no Welcome flash.
+  if (opening) return <div className="grid h-full place-items-center text-muted">Loading…</div>;
+  return <Welcome onClearCrumb={onClearCrumb} />;
 }
 
 function Welcome({ onClearCrumb }: { onClearCrumb: () => void }) {

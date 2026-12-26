@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Renderer } from "../components/Renderer";
 import { experimentView, mayRememberVisitor, visitorCookieAction, visitorKey } from "./ab";
 
-const jar = (c: Record<string, string>) => ({ get: (n: string) => (n in c ? { value: c[n]! } : undefined) });
+const jar = (c: Record<string, string>) => ({ get: (n: string) => (n in c ? { value: c[n] } : undefined) });
 const consentEnv = { PAPERBOY_AB_MODE: "consent" };
 
 describe("visitor key", () => {

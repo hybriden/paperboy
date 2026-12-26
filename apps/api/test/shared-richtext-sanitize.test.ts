@@ -4,7 +4,7 @@ import { type FieldDef, coerceFieldValue } from "@paperboy/shared";
 
 /**
  * Pure unit + property tests for the richtext (TipTap) sanitizer in
- * packages/shared/src/content-types.ts.
+ * packages/shared/src/richtext.ts.
  *
  * The sanitizer (`sanitizeRichTextDoc` / `sanitizeRichTextNodes`) is NOT
  * exported — it is reached through the exported `coerceFieldValue` with a
@@ -43,19 +43,19 @@ describe("richtext sanitizer: unknown node types are husked, not blanked", () =>
     });
     // The whole doc is NOT blanked: the salvaged paragraph survives.
     expect(types(out.content)).toEqual(["paragraph"]);
-    expect((out.content[0]!.content as Array<{ text: string }>)[0]!.text).toBe("in");
+    expect((out.content[0].content as Array<{ text: string }>)[0].text).toBe("in");
   });
 
   it("wraps an unknown wrapper whose children are inline-only into a paragraph", () => {
     const out = san({ type: "doc", content: [{ type: "callout", content: [{ type: "text", text: "bare" }] }] });
     expect(types(out.content)).toEqual(["paragraph"]);
-    expect((out.content[0]!.content as Array<{ text: string }>)[0]!.text).toBe("bare");
+    expect((out.content[0].content as Array<{ text: string }>)[0].text).toBe("bare");
   });
 
   it("an unknown node carrying a `text` prop becomes a text node (then grouped into a paragraph)", () => {
     const out = san({ type: "doc", content: [{ type: "weird", text: "direct" }] });
     expect(types(out.content)).toEqual(["paragraph"]);
-    expect((out.content[0]!.content as Array<{ text: string }>)[0]!.text).toBe("direct");
+    expect((out.content[0].content as Array<{ text: string }>)[0].text).toBe("direct");
   });
 
   it("a single unknown node does not blank the rest of the document", () => {
@@ -68,7 +68,7 @@ describe("richtext sanitizer: unknown node types are husked, not blanked", () =>
       ],
     });
     expect(types(out.content)).toEqual(["horizontalRule", "paragraph", "paragraph"]);
-    expect((out.content[2]!.content as Array<{ text: string }>)[0]!.text).toBe("after");
+    expect((out.content[2].content as Array<{ text: string }>)[0].text).toBe("after");
   });
 });
 
@@ -78,9 +78,9 @@ describe("richtext sanitizer: text nodes", () => {
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text: "" }, { type: "text", text: "keep" }] }],
     });
-    const para = out.content[0]!.content as Array<{ type: string; text: string }>;
+    const para = out.content[0].content as Array<{ type: string; text: string }>;
     expect(para).toHaveLength(1);
-    expect(para[0]!.text).toBe("keep");
+    expect(para[0].text).toBe("keep");
   });
 
   it("drops a text node whose `text` is not a string", () => {
@@ -89,9 +89,9 @@ describe("richtext sanitizer: text nodes", () => {
       // a non-string text is invalid for PM and is dropped
       content: [{ type: "paragraph", content: [{ type: "text", text: 123 }, { type: "text", text: "ok" }] }],
     });
-    const para = out.content[0]!.content as Array<{ type: string; text: string }>;
+    const para = out.content[0].content as Array<{ type: string; text: string }>;
     expect(para).toHaveLength(1);
-    expect(para[0]!.text).toBe("ok");
+    expect(para[0].text).toBe("ok");
   });
 
   it("strips the `content` array off a text node (PM text nodes are leaves)", () => {
@@ -99,7 +99,7 @@ describe("richtext sanitizer: text nodes", () => {
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text: "x", content: [{ type: "text", text: "nested" }] }] }],
     });
-    const node = (out.content[0]!.content as Array<Record<string, unknown>>)[0]!;
+    const node = (out.content[0].content as Array<Record<string, unknown>>)[0];
     expect(node.text).toBe("x");
     expect(node.content).toBeUndefined();
   });
@@ -114,8 +114,8 @@ describe("richtext sanitizer: snake_case / aliased node names normalized", () =>
       ],
     });
     expect(types(out.content)).toEqual(["bulletList"]);
-    const li = out.content[0]!.content as Array<{ type: string }>;
-    expect(li[0]!.type).toBe("listItem");
+    const li = out.content[0].content as Array<{ type: string }>;
+    expect(li[0].type).toBe("listItem");
   });
 
   it("ordered_list / code_block / horizontal_rule / hard_break aliases", () => {
@@ -126,8 +126,8 @@ describe("richtext sanitizer: snake_case / aliased node names normalized", () =>
         { type: "horizontal_rule" },
       ],
     });
-    expect(out.content[0]!.type).toBe("orderedList");
-    expect(out.content[1]!.type).toBe("horizontalRule");
+    expect(out.content[0].type).toBe("orderedList");
+    expect(out.content[1].type).toBe("horizontalRule");
   });
 
   it("img / picture → image", () => {
@@ -136,8 +136,8 @@ describe("richtext sanitizer: snake_case / aliased node names normalized", () =>
       content: [{ type: "img", attrs: { src: "/a.png" } }, { type: "picture", attrs: { src: "/b.png" } }],
     });
     expect(types(out.content)).toEqual(["image", "image"]);
-    expect((out.content[0]!.attrs as { src: string }).src).toBe("/a.png");
-    expect((out.content[1]!.attrs as { src: string }).src).toBe("/b.png");
+    expect((out.content[0].attrs as { src: string }).src).toBe("/a.png");
+    expect((out.content[1].attrs as { src: string }).src).toBe("/b.png");
   });
 });
 
@@ -156,7 +156,7 @@ describe("richtext sanitizer: images", () => {
   it("keeps a block-level image with a valid src", () => {
     const out = san({ type: "doc", content: [{ type: "image", attrs: { src: "/uploads/a.png", alt: "A" } }] });
     expect(types(out.content)).toEqual(["image"]);
-    expect(out.content[0]!.content).toBeUndefined(); // void node — no content
+    expect(out.content[0].content).toBeUndefined(); // void node — no content
   });
 
   it("hoists an image out of a paragraph to a block-level sibling right after it", () => {
@@ -166,8 +166,8 @@ describe("richtext sanitizer: images", () => {
     });
     expect(types(out.content)).toEqual(["paragraph", "image"]);
     // the image is gone from inside the paragraph (inline-only content model)
-    expect(types(out.content[0]!.content as Array<{ type: string }>)).toEqual(["text"]);
-    expect((out.content[1]!.attrs as { src: string }).src).toBe("/uploads/b.png");
+    expect(types(out.content[0].content as Array<{ type: string }>)).toEqual(["text"]);
+    expect((out.content[1].attrs as { src: string }).src).toBe("/uploads/b.png");
   });
 });
 
@@ -177,7 +177,7 @@ describe("richtext sanitizer: marks", () => {
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text: "a", marks: [{ type: "highlight" }] }] }],
     });
-    const node = (out.content[0]!.content as Array<{ marks: unknown[] }>)[0]!;
+    const node = (out.content[0].content as Array<{ marks: unknown[] }>)[0];
     expect(node.marks).toEqual([]);
   });
 
@@ -186,7 +186,7 @@ describe("richtext sanitizer: marks", () => {
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text: "a", marks: [{ type: "strong" }, { type: "em" }, { type: "u" }] }] }],
     });
-    const node = (out.content[0]!.content as Array<{ marks: Array<{ type: string }> }>)[0]!;
+    const node = (out.content[0].content as Array<{ marks: Array<{ type: string }> }>)[0];
     expect(node.marks.map((m) => m.type)).toEqual(["bold", "italic", "underline"]);
   });
 
@@ -206,7 +206,7 @@ describe("richtext sanitizer: marks", () => {
         },
       ],
     });
-    const node = (out.content[0]!.content as Array<{ marks: Array<{ type: string }> }>)[0]!;
+    const node = (out.content[0].content as Array<{ marks: Array<{ type: string }> }>)[0];
     expect(node.marks.map((m) => m.type)).toEqual(["bold", "italic", "strike", "code", "underline", "link"]);
   });
 });
@@ -217,10 +217,10 @@ describe("richtext sanitizer: codeBlock children flattened to plain text without
       type: "doc",
       content: [{ type: "codeBlock", content: [{ type: "text", text: "const x = 1", marks: [{ type: "bold" }] }] }],
     });
-    expect(out.content[0]!.type).toBe("codeBlock");
-    const inner = out.content[0]!.content as Array<Record<string, unknown>>;
+    expect(out.content[0].type).toBe("codeBlock");
+    const inner = out.content[0].content as Array<Record<string, unknown>>;
     expect(inner).toEqual([{ type: "text", text: "const x = 1" }]);
-    expect(inner[0]!.marks).toBeUndefined();
+    expect(inner[0].marks).toBeUndefined();
   });
 
   it("flattens nested block descendants inside a code block to their text", () => {
@@ -228,7 +228,7 @@ describe("richtext sanitizer: codeBlock children flattened to plain text without
       type: "doc",
       content: [{ type: "codeBlock", content: [{ type: "paragraph", content: [{ type: "text", text: "deep" }] }] }],
     });
-    const inner = out.content[0]!.content as Array<Record<string, unknown>>;
+    const inner = out.content[0].content as Array<Record<string, unknown>>;
     expect(inner).toEqual([{ type: "text", text: "deep" }]);
   });
 });
@@ -236,12 +236,12 @@ describe("richtext sanitizer: codeBlock children flattened to plain text without
 describe("richtext sanitizer: listItem shaping (loose inline runs wrapped)", () => {
   it("wraps a loose inline run inside a list into a listItem>paragraph", () => {
     const out = san({ type: "doc", content: [{ type: "bulletList", content: [{ type: "text", text: "loose" }] }] });
-    expect(out.content[0]!.type).toBe("bulletList");
-    const li = (out.content[0]!.content as Array<Record<string, unknown>>)[0]!;
+    expect(out.content[0].type).toBe("bulletList");
+    const li = (out.content[0].content as Array<Record<string, unknown>>)[0];
     expect(li.type).toBe("listItem");
-    const para = (li.content as Array<Record<string, unknown>>)[0]!;
+    const para = (li.content as Array<Record<string, unknown>>)[0];
     expect(para.type).toBe("paragraph");
-    expect((para.content as Array<{ text: string }>)[0]!.text).toBe("loose");
+    expect((para.content as Array<{ text: string }>)[0].text).toBe("loose");
   });
 
   it("wraps a loose block child inside a list into a listItem", () => {
@@ -249,9 +249,9 @@ describe("richtext sanitizer: listItem shaping (loose inline runs wrapped)", () 
       type: "doc",
       content: [{ type: "bulletList", content: [{ type: "paragraph", content: [{ type: "text", text: "p" }] }] }],
     });
-    const li = (out.content[0]!.content as Array<Record<string, unknown>>)[0]!;
+    const li = (out.content[0].content as Array<Record<string, unknown>>)[0];
     expect(li.type).toBe("listItem");
-    expect((li.content as Array<{ type: string }>)[0]!.type).toBe("paragraph");
+    expect((li.content as Array<{ type: string }>)[0].type).toBe("paragraph");
   });
 
   it("leaves an already-correct listItem untouched (shape-wise)", () => {
@@ -259,9 +259,9 @@ describe("richtext sanitizer: listItem shaping (loose inline runs wrapped)", () 
       type: "doc",
       content: [{ type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "ok" }] }] }] }],
     });
-    const li = (out.content[0]!.content as Array<Record<string, unknown>>)[0]!;
+    const li = (out.content[0].content as Array<Record<string, unknown>>)[0];
     expect(li.type).toBe("listItem");
-    expect((li.content as Array<{ type: string }>)[0]!.type).toBe("paragraph");
+    expect((li.content as Array<{ type: string }>)[0].type).toBe("paragraph");
   });
 });
 
@@ -272,8 +272,8 @@ describe("richtext sanitizer: content-model structural fixes", () => {
       content: [{ type: "paragraph", content: [{ type: "paragraph", content: [{ type: "text", text: "nested" }] }] }],
     });
     expect(types(out.content)).toEqual(["paragraph"]);
-    expect(types(out.content[0]!.content as Array<{ type: string }>)).toEqual(["text"]);
-    expect((out.content[0]!.content as Array<{ text: string }>)[0]!.text).toBe("nested");
+    expect(types(out.content[0].content as Array<{ type: string }>)).toEqual(["text"]);
+    expect((out.content[0].content as Array<{ text: string }>)[0].text).toBe("nested");
   });
 
   it("empty doc → a single empty paragraph (PM requires block+)", () => {
@@ -289,7 +289,7 @@ describe("richtext sanitizer: content-model structural fixes", () => {
   it("a node whose content is not an array → treated as empty", () => {
     const out = san({ type: "doc", content: [{ type: "paragraph", content: "notarray" }] });
     expect(types(out.content)).toEqual(["paragraph"]);
-    expect(out.content[0]!.content).toEqual([]);
+    expect(out.content[0].content).toEqual([]);
   });
 
   // Was "preserves unrelated top-level doc keys": that pass-through is how
@@ -322,9 +322,9 @@ describe("richtext sanitizer: attrs are allowlisted per node / mark", () => {
       ],
     });
     expect(out.content[0]).not.toHaveProperty("attrs");
-    const text = (out.content[0]!.content as Array<{ marks: Array<{ attrs: Record<string, unknown> }> }>)[0]!;
-    expect(text.marks[0]!.attrs).toEqual({ href: "https://a.test", target: "_blank", rel: "noopener", title: "T" });
-    expect(out.content[1]!.attrs).toEqual({ src: "/uploads/a.png", alt: "A", title: "t", width: 50, height: null, "data-document-id": "asset_1" });
+    const text = (out.content[0].content as Array<{ marks: Array<{ attrs: Record<string, unknown> }> }>)[0];
+    expect(text.marks[0].attrs).toEqual({ href: "https://a.test", target: "_blank", rel: "noopener", title: "T" });
+    expect(out.content[1].attrs).toEqual({ src: "/uploads/a.png", alt: "A", title: "t", width: 50, height: null, "data-document-id": "asset_1" });
   });
 
   it("keeps the editor's own attrs: heading level, codeBlock language, orderedList start/type", () => {
@@ -336,9 +336,9 @@ describe("richtext sanitizer: attrs are allowlisted per node / mark", () => {
         { type: "orderedList", attrs: { start: 4, type: null }, content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "i" }] }] }] },
       ],
     });
-    expect(out.content[0]!.attrs).toEqual({ level: 3 });
-    expect(out.content[1]!.attrs).toEqual({ language: "ts" });
-    expect(out.content[2]!.attrs).toEqual({ start: 4, type: null });
+    expect(out.content[0].attrs).toEqual({ level: 3 });
+    expect(out.content[1].attrs).toEqual({ language: "ts" });
+    expect(out.content[2].attrs).toEqual({ start: 4, type: null });
   });
 
   it("clamps heading level to the editor's configured 2..3 and drops a non-numeric level", () => {
@@ -355,8 +355,8 @@ describe("richtext sanitizer: attrs are allowlisted per node / mark", () => {
 
   it("a link mark target other than _blank/_self is dropped (no javascript-shaped targets)", () => {
     const out = san({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "x", marks: [{ type: "link", attrs: { href: "/p", target: "top" } }] }] }] });
-    const text = (out.content[0]!.content as Array<{ marks: Array<{ attrs: Record<string, unknown> }> }>)[0]!;
-    expect(text.marks[0]!.attrs).toEqual({ href: "/p" });
+    const text = (out.content[0].content as Array<{ marks: Array<{ attrs: Record<string, unknown> }> }>)[0];
+    expect(text.marks[0].attrs).toEqual({ href: "/p" });
   });
 });
 
@@ -455,7 +455,7 @@ describe("richtext sanitizer: property — never throws, fixpoint (idempotent)",
 
     // A loose listItem WITH real content gets wrapped in a bulletList.
     const wrapped = san({ type: "doc", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "hi" }] }] }] }) as { content: Array<{ type: string }> };
-    expect(wrapped.content[0]!.type).toBe("bulletList");
+    expect(wrapped.content[0].type).toBe("bulletList");
     expect(san(wrapped)).toEqual(wrapped);
   });
 });

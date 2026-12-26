@@ -60,7 +60,7 @@ describe("deleteAsset keeps the row when the files can't be removed", () => {
 
   it("a failed file removal leaves the asset in place (retryable), not orphaned bytes", async () => {
     const [admin] = await s.app.db.select().from(schemaTables.users).where(eq(schemaTables.users.email, "admin@paperboy.test"));
-    const ctx = await getAccessContext(s.app.db, admin!.id);
+    const ctx = await getAccessContext(s.app.db, admin.id);
     const documentId = `asset_erase_${Date.now()}`;
     await s.app.db.insert(schemaTables.asset).values({ documentId, filename: "x.png", mime: "image/png", size: 1, url: "/api/v1/media/erase-me.png", siteId: ctx.siteId });
 

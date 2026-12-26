@@ -8,6 +8,7 @@ import {
 } from "@paperboy/shared";
 import type { Database, Queryable } from "./client.js";
 import { AppError, Errors } from "./errors.js";
+import { must } from "./narrow.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { contentType, typeTemplate } from "./schema.js";
 import { applyContentTypeUpdate, createContentType, getContentType } from "./content.js";
@@ -38,7 +39,10 @@ function mergeWithBuiltins(stored: ContentTypeDef[]): ContentTypeDef[] {
   const builtins = BUILTIN_TYPE_TEMPLATES.filter((t) => !storedNames.has(t.name)).map((t) =>
     parseStoredContentTypeDef(t),
   );
-  return [...stored, ...builtins].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return [...stored, ...builtins].sort((a, b) => {
+    if (a.name === b.name) return 0;
+    return a.name < b.name ? -1 : 1;
+  });
 }
 
 export async function listTypeTemplates(db: Queryable): Promise<ContentTypeDef[]> {
@@ -240,8 +244,7 @@ async function instantiateReferencedBlocks(
       }
     }
   };
-  while (queue.length) {
-    const name = queue.shift()!;
+  for (let name = queue.shift(); name !== undefined; name = queue.shift()) {
     const already = await db.select({ id: contentType.id }).from(contentType).where(eq(contentType.name, name)).limit(1);
     if (already[0]) {
       existing.push(name);
@@ -283,7 +286,7 @@ export async function exportTypeTemplates(db: Database, names?: string[]): Promi
       `Type template(s) ${unknown.join(", ")} (available: ${all.map((t) => t.name).join(", ")})`,
     );
   }
-  return names.map((n) => byName.get(n)!);
+  return names.map((n) => must(byName.get(n), `type template '${n}'`));
 }
 
 export interface ImportResult {
@@ -328,7 +331,7 @@ export async function importTypeTemplates(
       }
     } catch (e) {
       // e.g. kind mismatch on overwrite — keep importing the rest, report why.
-      result.skipped.push({ name: def.name, reason: (e as Error).message });
+      result.skipped.push({ name: def.name, reason: e instanceof Error ? e.message : String(e) });
     }
   }
   return result;
@@ -342,7 +345,7 @@ function ContentTypeDefOrReject(def: unknown, templateName: string): ContentType
   } catch (e) {
     throw Errors.badRequest(
       `asName is not a valid content type name for template '${templateName}' — ` +
-        `must match ^[A-Z][a-zA-Z0-9]*$ (PascalCase, no spaces). Example: "CaseStudy" (underlying: ${(e as Error).message})`,
+        `must match ^[A-Z][a-zA-Z0-9]*$ (PascalCase, no spaces). Example: "CaseStudy" (underlying: ${e instanceof Error ? e.message : String(e)})`,
     );
   }
 }

@@ -14,7 +14,7 @@ import { RedirectOut } from "@paperboy/shared";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { requireAuth, requireCsrf, requirePermission } from "../security.js";
+import { accessCtxOf, requireAuth, requireCsrf, requirePermission, userOf } from "../security.js";
 
 /**
  * Settings → Redirects (management side), for the ACTIVE site. Reads need
@@ -47,15 +47,15 @@ export async function registerRedirectRoutes(appBase: FastifyInstance): Promise<
       preHandler: [requirePermission("content.read")],
       schema: { tags: ["manage"], summary: "List redirect rules (active site)", querystring: z.object({ targetDocumentId: z.string().max(64).optional() }), response: { 200: z.array(RedirectOut) } },
     },
-    async (req) => listRedirects(app.db, req.accessCtx!, { targetDocumentId: req.query.targetDocumentId }),
+    async (req) => listRedirects(app.db, accessCtxOf(req), { targetDocumentId: req.query.targetDocumentId }),
   );
 
   app.post(
     "/redirects",
     { preHandler: [requireCsrf, requirePermission("content.publish")], schema: { tags: ["manage"], summary: "Create a redirect rule", body: RedirectBody, response: { 200: WriteOut } } },
     async (req) => {
-      const out = await createRedirect(app.db, req.accessCtx!, req.body);
-      await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: req.user!.id, action: "redirect.create", ip: req.ip, detail: { id: out.redirect.id, source: out.redirect.source, status: out.redirect.status } });
+      const out = await createRedirect(app.db, accessCtxOf(req), req.body);
+      await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: userOf(req).id, action: "redirect.create", ip: req.ip, detail: { id: out.redirect.id, source: out.redirect.source, status: out.redirect.status } });
       return out;
     },
   );
@@ -67,8 +67,8 @@ export async function registerRedirectRoutes(appBase: FastifyInstance): Promise<
       schema: { tags: ["manage"], summary: "Update a redirect rule", params: z.object({ id: z.coerce.number().int() }), body: RedirectBody.partial(), response: { 200: WriteOut } },
     },
     async (req) => {
-      const out = await updateRedirect(app.db, req.accessCtx!, req.params.id, req.body);
-      await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: req.user!.id, action: "redirect.update", ip: req.ip, detail: { id: req.params.id, ...req.body } });
+      const out = await updateRedirect(app.db, accessCtxOf(req), req.params.id, req.body);
+      await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: userOf(req).id, action: "redirect.update", ip: req.ip, detail: { id: req.params.id, ...req.body } });
       return out;
     },
   );
@@ -80,8 +80,8 @@ export async function registerRedirectRoutes(appBase: FastifyInstance): Promise<
       schema: { tags: ["manage"], summary: "Delete redirect rules", body: z.object({ ids: z.array(z.number().int()).min(1).max(5000) }), response: { 200: z.object({ deleted: z.number() }) } },
     },
     async (req) => {
-      const deleted = await deleteRedirects(app.db, req.accessCtx!, req.body.ids);
-      await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: req.user!.id, action: "redirect.delete", ip: req.ip, detail: { ids: req.body.ids, deleted } });
+      const deleted = await deleteRedirects(app.db, accessCtxOf(req), req.body.ids);
+      await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: userOf(req).id, action: "redirect.delete", ip: req.ip, detail: { ids: req.body.ids, deleted } });
       return { deleted };
     },
   );
@@ -111,14 +111,14 @@ export async function registerRedirectRoutes(appBase: FastifyInstance): Promise<
         },
       },
     },
-    async (req) => testRedirect(app.db, req.accessCtx!, req.query.url),
+    async (req) => testRedirect(app.db, accessCtxOf(req), req.query.url),
   );
 
   app.get(
     "/redirects.csv",
     { preHandler: [requirePermission("content.read")], schema: { tags: ["manage"], summary: "Export redirect rules as CSV", response: { 200: z.string() } } },
     async (req, reply) => {
-      const csv = await exportRedirectsCsv(app.db, req.accessCtx!);
+      const csv = await exportRedirectsCsv(app.db, accessCtxOf(req));
       reply.header("content-type", "text/csv; charset=utf-8");
       reply.header("content-disposition", 'attachment; filename="redirects.csv"');
       return csv;
@@ -144,9 +144,9 @@ export async function registerRedirectRoutes(appBase: FastifyInstance): Promise<
       },
     },
     async (req) => {
-      const out = await importRedirects(app.db, req.accessCtx!, req.body.csv, { dryRun: req.body.dryRun });
+      const out = await importRedirects(app.db, accessCtxOf(req), req.body.csv, { dryRun: req.body.dryRun });
       if (!req.body.dryRun) {
-        await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: req.user!.id, action: "redirect.import", ip: req.ip, detail: { created: out.created, updated: out.updated, errors: out.errors } });
+        await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: userOf(req).id, action: "redirect.import", ip: req.ip, detail: { created: out.created, updated: out.updated, errors: out.errors } });
       }
       return out;
     },
@@ -162,7 +162,7 @@ export async function registerRedirectRoutes(appBase: FastifyInstance): Promise<
         response: { 200: z.array(z.object({ path: z.string(), hits: z.number(), firstSeen: z.string(), lastSeen: z.string(), coveredBy: z.number().nullable() })) },
       },
     },
-    async (req) => listNotFound(app.db, req.accessCtx!),
+    async (req) => listNotFound(app.db, accessCtxOf(req)),
   );
 
   app.post(
@@ -171,6 +171,6 @@ export async function registerRedirectRoutes(appBase: FastifyInstance): Promise<
       preHandler: [requireCsrf, requirePermission("content.publish")],
       schema: { tags: ["manage"], summary: "Dismiss 404 paths", body: z.object({ paths: z.array(z.string().max(2000)).min(1).max(2000) }), response: { 200: z.object({ deleted: z.number() }) } },
     },
-    async (req) => ({ deleted: await deleteNotFound(app.db, req.accessCtx!, req.body.paths) }),
+    async (req) => ({ deleted: await deleteNotFound(app.db, accessCtxOf(req), req.body.paths) }),
   );
 }

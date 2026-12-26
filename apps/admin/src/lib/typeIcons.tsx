@@ -23,10 +23,9 @@ const listeners = new Set<() => void>();
 // Duotone-only subset (regenerate with scripts/gen-ph-duotone.mjs) — 1/6 the
 // size of the full all-weights collection.
 void import("./ph-duotone.json").then((mod) => {
-  const collection = (mod as { default?: unknown }).default ?? mod;
-  addCollection(collection as Parameters<typeof addCollection>[0]);
-  const icons = (collection as { icons: Record<string, unknown> }).icons;
-  phosphorNames = Object.keys(icons)
+  const collection = mod.default;
+  addCollection(collection);
+  phosphorNames = Object.keys(collection.icons)
     .filter((n) => n.endsWith("-duotone"))
     .map((n) => n.slice(0, -"-duotone".length))
     .sort();

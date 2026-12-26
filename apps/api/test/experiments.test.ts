@@ -215,7 +215,7 @@ describe("A/B experiments", () => {
 
   it("an agent's experiment waits for a human when agent review is on", async () => {
     const id = await page("Agent page");
-    const users = (await manage(admin, "GET", "/users")).json() as Array<{ id: string; email: string }>;
+    const users = (await manage(admin, "GET", "/users")).json<Array<{ id: string; email: string }>>();
     const adminCtx = await getAccessContext(s.app.db, users.find((u) => u.email === "admin@paperboy.test")!.id);
     await setAgentReviewRequired(s.app.db, adminCtx, true);
     try {

@@ -94,14 +94,14 @@ describe("Stock images: config (encrypted, write-only), search, import", () => {
   it("search maps provider photos to normalized results with UTM-tagged attribution", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/stock/search?q=fjord", headers: { cookie: admin.cookie } });
     expect(res.statusCode).toBe(200);
-    const [hit] = res.json() as Array<Record<string, unknown>>;
+    const [hit] = res.json<Array<Record<string, unknown>>>();
     expect(hit).toMatchObject({
       id: "abc123",
       description: "Misty fjord at dawn",
       credit: "Jane Doe",
     });
-    expect(hit!.creditUrl).toBe("https://unsplash.com/@janedoe?utm_source=paperboy&utm_medium=referral");
-    expect(hit!.sourceUrl).toBe("https://unsplash.com/photos/abc123?utm_source=paperboy&utm_medium=referral");
+    expect(hit.creditUrl).toBe("https://unsplash.com/@janedoe?utm_source=paperboy&utm_medium=referral");
+    expect(hit.sourceUrl).toBe("https://unsplash.com/photos/abc123?utm_source=paperboy&utm_medium=referral");
   });
 
   it("import downloads the photo into the asset library with alt + sourceMeta, fires download tracking, audits", async () => {
@@ -121,7 +121,7 @@ describe("Stock images: config (encrypted, write-only), search, import", () => {
 
     // Audit trail, like the upload route.
     const audit = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?action=asset.import", headers: authHeaders(admin) });
-    const rows = audit.json() as Array<{ action: string; documentId: string }>;
+    const rows = audit.json<Array<{ action: string; documentId: string }>>();
     expect(rows.some((r) => r.documentId === asset.documentId)).toBe(true);
   });
 

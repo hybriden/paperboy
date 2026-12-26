@@ -1,3 +1,4 @@
+import type { SessionUser } from "@paperboy/shared";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Icon } from "../lib/icons.js";
@@ -13,7 +14,14 @@ export interface ShellOutlet {
   setCrumb: (text: string | null) => void;
 }
 
-const RAIL = [
+interface RailItem {
+  to: string;
+  icon: (typeof Icon)[keyof typeof Icon];
+  label: string;
+  permission?: SessionUser["permissions"][number];
+}
+
+const RAIL: RailItem[] = [
   { to: "/dashboard", icon: Icon.Dashboard, label: "Dashboard" },
   { to: "/edit", icon: Icon.Edit, label: "Content" },
   { to: "/submissions", icon: Icon.Inbox, label: "Forms", permission: "submission.read" },
@@ -23,7 +31,7 @@ const RAIL = [
 
 function useRail() {
   const { user } = useUser();
-  return RAIL.filter((it) => !it.permission || user.permissions.includes(it.permission as never));
+  return RAIL.filter((it) => !it.permission || user.permissions.includes(it.permission));
 }
 
 export function Shell() {
@@ -129,6 +137,8 @@ function TopBar({
   );
 }
 
+const THEME_ICON = { light: Icon.Sun, dark: Icon.Moon, system: Icon.Monitor };
+
 function ThemeToggle() {
   const { choice, resolved, setChoice } = useTheme();
   const Cur = resolved === "dark" ? Icon.Moon : Icon.Sun;
@@ -142,7 +152,7 @@ function ThemeToggle() {
       <MenuContent>
         <MenuLabel>Appearance</MenuLabel>
         {(["light", "dark", "system"] as const).map((c) => {
-          const I = c === "light" ? Icon.Sun : c === "dark" ? Icon.Moon : Icon.Monitor;
+          const I = THEME_ICON[c];
           return (
             <MenuItem key={c} onSelect={() => setChoice(c)}>
               <I width={15} height={15} className="text-muted" />

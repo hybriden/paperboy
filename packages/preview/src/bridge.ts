@@ -17,7 +17,19 @@
  * It injects its own minimal styles, so consumers ship NO bridge CSS. Returns a
  * teardown function (removes listeners, injected nodes, body class).
  */
-import { ATTR, DRAG_MIME, PROTOCOL_VERSION, parsePreviewMessage, type PreviewBlockPathStep, type Rect } from "./protocol.js";
+import {
+  ATTR,
+  DRAG_MIME,
+  PROTOCOL_VERSION,
+  parsePreviewMessage,
+  type DragAtMessage,
+  type DropAtMessage,
+  type FocusMessage,
+  type PatchMessage,
+  type PreviewBlockPathStep,
+  type Rect,
+  type RectMessage,
+} from "./protocol.js";
 
 export interface PreviewBridgeOptions {
   /** Window to post messages to. Default: the parent window. */
@@ -72,6 +84,22 @@ function parentOrigins(input: string | string[] | undefined): string[] | null {
   return out.length ? out : null;
 }
 
+function outboundOrigins(allowed: string[] | null, ancestor: string | undefined): string[] {
+  if (!allowed) return ["*"];
+  return ancestor && allowed.includes(ancestor) ? [ancestor] : allowed;
+}
+
+function closestElement(target: EventTarget | null | undefined, selector: string): HTMLElement | null {
+  return target != null && isElement(target) ? target.closest<HTMLElement>(selector) : null;
+}
+
+const isElement = (target: EventTarget): target is Element => "closest" in target;
+
+interface CaretSource {
+  caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  caretRangeFromPoint?: (x: number, y: number) => Range | null;
+}
+
 /** One live bridge per document. A second init returns the first one's teardown
  *  instead of stacking styles, chrome and listeners (every click would post
  *  paperboy:edit twice). The style node is the liveness check: once it is gone
@@ -87,7 +115,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
     if (prior.style.isConnected) return prior.teardown;
     prior.teardown();
   }
-  const win = doc.defaultView ?? (globalThis as unknown as Window);
+  const win = doc.defaultView ?? window;
   const target = options.target ?? win.parent;
   const accent = options.accent ?? "#0077BC";
   const showBadge = options.badge ?? true;
@@ -97,7 +125,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
   // list, the parent's own origin when the browser reports it (not Firefox),
   // else every listed origin; postMessage drops a mismatch.
   const ancestor = options.target ? undefined : win.location?.ancestorOrigins?.[0];
-  const postOrigins = !allowed ? ["*"] : ancestor && allowed.includes(ancestor) ? [ancestor] : allowed;
+  const postOrigins = outboundOrigins(allowed, ancestor);
   const post = (message: unknown): void => {
     for (const origin of postOrigins) target?.postMessage(message, origin);
   };
@@ -153,8 +181,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
 
   let tracked: HTMLElement | null = null; // last-clicked element (rect updates follow it)
 
-  const editableFrom = (t: EventTarget | null): HTMLElement | null =>
-    (t as HTMLElement | null)?.closest?.(EDITABLE) ?? null;
+  const editableFrom = (t: EventTarget | null): HTMLElement | null => closestElement(t, EDITABLE);
 
   // data-pb-area's VALUE must be the contentArea FIELD NAME (it is posted back
   // as paperboy:drop {field} and looked up on the content type). A boolean-ish
@@ -229,15 +256,16 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
     // open the field editor scoped to that block instance. closest() includes
     // el itself, so a plain block-root click keeps its pre-0.3 shape.
     const blockEl = el.closest<HTMLElement>(`[${ATTR.blockIndex}]`);
-    const bi = blockEl?.getAttribute(ATTR.blockIndex) ?? null;
     const r = el.getBoundingClientRect();
     const isArea = el.hasAttribute(ATTR.area) && !el.hasAttribute(ATTR.field);
+    const reportedBlock = isArea ? null : blockEl;
+    const bi = reportedBlock?.getAttribute(ATTR.blockIndex) ?? null;
     const path = blockPathFor(el, isArea);
     return {
       field: el.getAttribute(ATTR.field) ?? checkAreaValue(el),
-      blockIndex: isArea ? null : (bi != null ? Number(bi) : null),
-      blockType: isArea ? null : (blockEl?.getAttribute(ATTR.blockType) ?? null),
-      rect: { x: r.x, y: r.y, w: r.width, h: r.height } as Rect,
+      blockIndex: bi != null ? Number(bi) : null,
+      blockType: reportedBlock?.getAttribute(ATTR.blockType) ?? null,
+      rect: { x: r.x, y: r.y, w: r.width, h: r.height },
       ...(path ? { path } : {}),
     };
   };
@@ -247,10 +275,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
   const caretAt = (e: MouseEvent, el: HTMLElement) => {
     let node: Node | null = null;
     let off = 0;
-    const d = doc as Document & {
-      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
-      caretRangeFromPoint?: (x: number, y: number) => Range | null;
-    };
+    const d: CaretSource = doc;
     if (d.caretPositionFromPoint) {
       const pos = d.caretPositionFromPoint(e.clientX, e.clientY);
       if (pos) { node = pos.offsetNode; off = pos.offset; }
@@ -259,8 +284,8 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
       if (r) { node = r.startContainer; off = r.startOffset; }
     }
     if (!node || node.nodeType !== 3 /* TEXT_NODE */ || !el.contains(node)) return null;
-    const text = (node as Text).data;
-    if (!text.trim()) return null;
+    const text = node.nodeValue;
+    if (!text?.trim()) return null;
     const start = Math.max(0, off - 80);
     return { snippet: text.slice(start, off + 80), offset: off - start };
   };
@@ -357,7 +382,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
     // at the area's bottom edge would swallow the drop (it lives in <body>, so
     // closest([data-pb-area]) misses) and the block silently vanished.
     hideAreaChrome();
-    const zone = (e.target as HTMLElement | null)?.closest?.(`[${ATTR.area}]`) as HTMLElement | null;
+    const zone = closestElement(e.target, `[${ATTR.area}]`);
     if (!zone) {
       setDropZone(null);
       dragInsertionIndex = null;
@@ -372,7 +397,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
     showDropIndicator(insertion.lineRect);
   };
   const onDragLeave = (e: DragEvent) => {
-    const relatedArea = (e.relatedTarget as HTMLElement | null)?.closest?.(`[${ATTR.area}]`) as HTMLElement | null;
+    const relatedArea = closestElement(e.relatedTarget, `[${ATTR.area}]`);
     if (!relatedArea || relatedArea !== dropZone) {
       setDropZone(null);
       dragInsertionIndex = null;
@@ -385,30 +410,13 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
     dragInsertionIndex = null;
     hideDropIndicator();
   };
-  const onDrop = (e: DragEvent) => {
-    const zone = (e.target as HTMLElement | null)?.closest?.(`[${ATTR.area}]`) as HTMLElement | null;
-    // Prefer the admin-broadcast payload (works cross-origin); fall back to
-    // dataTransfer for same-origin drags.
-    let payload: unknown = dragPayload;
-    if (payload == null) {
-      const raw = e.dataTransfer?.getData(DRAG_MIME);
-      if (raw) { try { payload = JSON.parse(raw); } catch { /* ignore */ } }
-    }
-    const isSameZone = dropZone === zone;
-    const hasClientY = typeof e.clientY === "number" && !Number.isNaN(e.clientY);
-    const index = zone
-      ? (hasClientY
-          ? computeInsertion(zone, e.clientY).index
-          : (isSameZone ? dragInsertionIndex ?? undefined : undefined))
-      : undefined;
-
-    const path = zone ? blockPathFor(zone, true) : undefined;
-    dragPayload = null;
-    setDropZone(null);
-    dragInsertionIndex = null;
-    hideDropIndicator();
-    if (!zone || payload == null) return;
-    e.preventDefault();
+  const dropIndex = (zone: HTMLElement, clientY: number): number | null | undefined => {
+    const hasClientY = typeof clientY === "number" && !Number.isNaN(clientY);
+    if (hasClientY) return computeInsertion(zone, clientY).index;
+    return dropZone === zone ? dragInsertionIndex : undefined;
+  };
+  const postDrop = (zone: HTMLElement, payload: unknown, index: number | null | undefined) => {
+    const path = blockPathFor(zone, true);
     post({
       type: "paperboy:drop",
       field: checkAreaValue(zone),
@@ -416,6 +424,21 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
       ...(index != null ? { index } : {}),
       ...(path ? { path } : {}),
     });
+  };
+  const onDrop = (e: DragEvent) => {
+    const zone = closestElement(e.target, `[${ATTR.area}]`);
+    // Prefer the admin-broadcast payload (works cross-origin); fall back to
+    // dataTransfer for same-origin drags.
+    let payload: unknown = dragPayload;
+    if (payload == null) {
+      const raw = e.dataTransfer?.getData(DRAG_MIME);
+      if (raw) { try { payload = JSON.parse(raw); } catch { /* ignore */ } }
+    }
+    const index = zone ? dropIndex(zone, e.clientY) : undefined;
+    onDragEnd();
+    if (!zone || payload == null) return;
+    e.preventDefault();
+    postDrop(zone, payload, index);
   };
 
   // ---- area chrome: name tag + "add block" chip for the hovered area ----
@@ -477,12 +500,11 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
     }
   };
   const onPointerOver = (e: PointerEvent) => {
-    const t = e.target as HTMLElement | null;
     // The chip sits OUTSIDE the area element — hovering it must not count as
     // leaving the area, or it vanishes under the pointer. (The tag can't be a
     // pointer target: it is pointer-events:none.)
-    if (t === areaAdd) return;
-    const area = (t?.closest?.(`[${ATTR.area}]`) as HTMLElement | null) ?? null;
+    if (e.target === areaAdd) return;
+    const area = closestElement(e.target, `[${ATTR.area}]`);
     if (!area) { hideAreaChrome(); return; }
     const changedArea = area !== hoveredArea;
     hoveredArea = area;
@@ -512,7 +534,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
     post({
       type: "paperboy:add-block",
       field: checkAreaValue(hoveredArea),
-      rect: { x: r.x, y: r.y, w: r.width, h: anchorHeight } as Rect,
+      rect: { x: r.x, y: r.y, w: r.width, h: anchorHeight },
       ...(addBlockIndex != null ? { index: addBlockIndex } : {}),
       ...(path ? { path } : {}),
     });
@@ -542,107 +564,117 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
 
   // ---- admin → preview: live patch + focus ----
   let focusTimer: ReturnType<typeof setTimeout> | undefined;
+  const applyPatch = (msg: PatchMessage) => {
+    // blockIndex (sent for fields inside blocks) scopes the lookup to that
+    // block root, so same-named fields in sibling blocks stay untouched. An
+    // unresolvable scope falls back to the page-wide lookup (old behavior).
+    const scope: ParentNode =
+      (msg.blockIndex != null ? doc.querySelector(`[${ATTR.blockIndex}="${msg.blockIndex}"]`) : null) ?? doc;
+    const el = scope.querySelector<HTMLElement>(`[${ATTR.field}="${CSS.escape(msg.field)}"]`);
+    if (!el) return;
+    // oxlint-disable-next-line no-restricted-properties -- applying the admin's rendered HTML is this message's purpose; onMessage has already checked sender window and origin (fromParent)
+    if (typeof msg.html === "string") el.innerHTML = msg.html;
+    else if (typeof msg.text === "string") el.textContent = msg.text;
+    if (tracked && !tracked.isConnected) tracked = el;
+    onScrollOrResize();
+  };
+
+  const focusedElement = (msg: FocusMessage): HTMLElement | null => {
+    // blockIndex scopes the highlight to that block; a field the markup does
+    // not tag falls back to flashing the block root itself, so the editor's
+    // form always answers with SOME visible anchor on the page.
+    // A path names the block exactly (the same steps paperboy:edit reports);
+    // blockIndex alone matches the first block with that index on the page.
+    const byPath = msg.path?.length ? blockAtPath(msg.path) : undefined;
+    if (byPath === null) return null; // the page doesn't have that block (yet)
+    const blockEl = byPath ?? (msg.blockIndex != null ? doc.querySelector<HTMLElement>(`[${ATTR.blockIndex}="${msg.blockIndex}"]`) : null);
+    const fieldEl = msg.field ? (blockEl ?? doc).querySelector<HTMLElement>(`[${ATTR.field}="${CSS.escape(msg.field)}"]`) : null;
+    return fieldEl ?? blockEl;
+  };
+
+  const applyFocus = (msg: FocusMessage) => {
+    const el = focusedElement(msg);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("pb-focus");
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => el.classList.remove("pb-focus"), 1600);
+  };
+
+  const releaseTracked = (msg: RectMessage) => {
+    if (msg.rect !== null || !tracked) return;
+    const current = describe(tracked);
+    const matchesField = msg.field == null || msg.field === current.field;
+    const matchesBlock = msg.blockIndex === undefined || msg.blockIndex === current.blockIndex;
+    if (!matchesField || !matchesBlock) return;
+    tracked = null;
+    if (rafId) {
+      win.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  const areaAtPoint = (msg: DragAtMessage | DropAtMessage): HTMLElement | null =>
+    closestElement(doc.elementFromPoint(msg.x, msg.y), `[${ATTR.area}]`);
+
+  const highlightDropTarget = (msg: DragAtMessage) => {
+    // Cross-origin: the admin caught the drag over its overlay and forwarded
+    // the pointer (in our viewport coords). Highlight the content area under it.
+    const zone = areaAtPoint(msg);
+    setDropZone(zone);
+    const insertion = zone ? computeInsertion(zone, msg.y) : {};
+    dragInsertionIndex = insertion.index ?? null;
+    showDropIndicator(insertion.lineRect);
+  };
+
+  const dropAtPoint = (msg: DropAtMessage) => {
+    const zone = areaAtPoint(msg);
+    const index = zone ? computeInsertion(zone, msg.y).index : undefined;
+    onDragEnd();
+    if (zone) postDrop(zone, msg.payload, index);
+  };
+
   const onMessage = (e: MessageEvent) => {
     if (!fromParent(e)) return; // sender check BEFORE parsing — see fromParent
     const msg = parsePreviewMessage(e.data);
     if (!msg) return;
-    if (msg.type === "paperboy:ping") {
-      // Liveness probe: answer with the same announcement sent at init, so the
-      // admin can confirm the bridge is alive at ANY time instead of having to
-      // catch that one-shot message (see PingMessage in ./protocol).
-      post({ type: "paperboy:preview-ready", version: PROTOCOL_VERSION });
-      return;
-    }
-    if (msg.type === "paperboy:patch") {
-      // blockIndex (sent for fields inside blocks) scopes the lookup to that
-      // block root, so same-named fields in sibling blocks stay untouched. An
-      // unresolvable scope falls back to the page-wide lookup (old behavior).
-      const scope: ParentNode =
-        (msg.blockIndex != null ? doc.querySelector(`[${ATTR.blockIndex}="${msg.blockIndex}"]`) : null) ?? doc;
-      const el = scope.querySelector<HTMLElement>(`[${ATTR.field}="${CSS.escape(msg.field)}"]`);
-      if (!el) return;
-      if (typeof msg.html === "string") el.innerHTML = msg.html;
-      else if (typeof msg.text === "string") el.textContent = msg.text;
-      if (tracked && !tracked.isConnected) tracked = el;
-      onScrollOrResize();
-    } else if (msg.type === "paperboy:focus") {
-      // blockIndex scopes the highlight to that block; a field the markup does
-      // not tag falls back to flashing the block root itself, so the editor's
-      // form always answers with SOME visible anchor on the page.
-      // A path names the block exactly (the same steps paperboy:edit reports);
-      // blockIndex alone matches the first block with that index on the page.
-      const byPath = msg.path?.length ? blockAtPath(msg.path) : undefined;
-      if (byPath === null) return; // the page doesn't have that block (yet)
-      const blockEl = byPath ?? (msg.blockIndex != null ? doc.querySelector<HTMLElement>(`[${ATTR.blockIndex}="${msg.blockIndex}"]`) : null);
-      const el =
-        (msg.field ? (blockEl ?? doc).querySelector<HTMLElement>(`[${ATTR.field}="${CSS.escape(msg.field)}"]`) : null) ??
-        (byPath || msg.blockIndex != null ? blockEl : null);
-      if (!el) return;
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.classList.add("pb-focus");
-      clearTimeout(focusTimer);
-      focusTimer = setTimeout(() => el.classList.remove("pb-focus"), 1600);
-    } else if (msg.type === "paperboy:dragsource") {
-      // The admin started dragging an Assets-pane item — remember the payload so
-      // a same-origin drop on a content area works (dataTransfer is hidden
-      // cross-origin; the cross-origin path uses drop-at below). Clear the area
-      // chip too: no pointer event fires here to do it, and a visible chip would
-      // swallow the drop (elementFromPoint in drop-at hits the chip, zone null).
-      dragPayload = msg.payload;
-      hideAreaChrome();
-      hideDropIndicator();
-    } else if (msg.type === "paperboy:dragend") {
-      dragPayload = null;
-      setDropZone(null);
-      dragInsertionIndex = null;
-      hideDropIndicator();
-    } else if (msg.type === "paperboy:rect") {
-      if (msg.rect === null) {
-        if (tracked) {
-          const current = describe(tracked);
-          const matchesField = msg.field == null || msg.field === current.field;
-          const matchesBlock = msg.blockIndex === undefined || msg.blockIndex === current.blockIndex;
-          if (matchesField && matchesBlock) {
-            tracked = null;
-            if (rafId) {
-              win.cancelAnimationFrame(rafId);
-              rafId = 0;
-            }
-          }
-        }
-      }
-    } else if (msg.type === "paperboy:drag-at") {
-      // Cross-origin: the admin caught the drag over its overlay and forwarded
-      // the pointer (in our viewport coords). Highlight the content area under it.
-      const el = doc.elementFromPoint(msg.x, msg.y) as HTMLElement | null;
-      const zone = (el?.closest(`[${ATTR.area}]`) as HTMLElement | null) ?? null;
-      setDropZone(zone);
-      if (zone) {
-        const insertion = computeInsertion(zone, msg.y);
-        dragInsertionIndex = insertion.index ?? null;
-        showDropIndicator(insertion.lineRect);
-      } else {
-        dragInsertionIndex = null;
+    switch (msg.type) {
+      case "paperboy:ping":
+        // Liveness probe: answer with the same announcement sent at init, so the
+        // admin can confirm the bridge is alive at ANY time instead of having to
+        // catch that one-shot message (see PingMessage in ./protocol).
+        post({ type: "paperboy:preview-ready", version: PROTOCOL_VERSION });
+        break;
+      case "paperboy:patch":
+        applyPatch(msg);
+        break;
+      case "paperboy:focus":
+        applyFocus(msg);
+        break;
+      case "paperboy:dragsource":
+        // The admin started dragging an Assets-pane item — remember the payload so
+        // a same-origin drop on a content area works (dataTransfer is hidden
+        // cross-origin; the cross-origin path uses drop-at below). Clear the area
+        // chip too: no pointer event fires here to do it, and a visible chip would
+        // swallow the drop (elementFromPoint in drop-at hits the chip, zone null).
+        dragPayload = msg.payload;
+        hideAreaChrome();
         hideDropIndicator();
-      }
-    } else if (msg.type === "paperboy:drop-at") {
-      const el = doc.elementFromPoint(msg.x, msg.y) as HTMLElement | null;
-      const zone = el?.closest(`[${ATTR.area}]`) as HTMLElement | null;
-      const index = zone ? computeInsertion(zone, msg.y).index : undefined;
-      dragPayload = null;
-      setDropZone(null);
-      dragInsertionIndex = null;
-      hideDropIndicator();
-      if (zone) {
-        const path = blockPathFor(zone, true);
-        post({
-          type: "paperboy:drop",
-          field: checkAreaValue(zone),
-          payload: msg.payload,
-          ...(index != null ? { index } : {}),
-          ...(path ? { path } : {}),
-        });
-      }
+        break;
+      case "paperboy:dragend":
+        onDragEnd();
+        break;
+      case "paperboy:rect":
+        releaseTracked(msg);
+        break;
+      case "paperboy:drag-at":
+        highlightDropTarget(msg);
+        break;
+      case "paperboy:drop-at":
+        dropAtPoint(msg);
+        break;
+      default:
+        break;
     }
   };
 

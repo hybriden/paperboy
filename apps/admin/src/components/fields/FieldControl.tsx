@@ -1,4 +1,5 @@
 import type { ContentTypeDef, FieldDef } from "@paperboy/shared";
+import { inputText, isString } from "../../lib/narrow.js";
 import { numberInputValue } from "../../lib/number-input.js";
 import { ImageField } from "../MediaLibrary.js";
 import { FieldError } from "../ui/field-error.js";
@@ -35,7 +36,7 @@ export function FieldControl({
   error?: string;
 }) {
   const invalid = error ? true : undefined;
-  const text = (value as string) ?? "";
+  const text = inputText(value);
   return (
     <div>
       <label className="field-label flex items-center gap-2" htmlFor={id}>
@@ -44,25 +45,14 @@ export function FieldControl({
         {field.delivery === "private" && <span className="rounded bg-line px-1 text-[10px] text-muted">private</span>}
       </label>
       {field.helpText && <p className="mb-1 text-xs text-muted">{field.helpText}</p>}
-      {field.type === "text" && (
-        <div>
-          <input id={id} aria-label={field.displayName} aria-invalid={invalid} className="field-input" value={text} disabled={disabled}
-            onChange={(e) => onChange(e.target.value)}
-            onBlur={onCommit ? (e) => onCommit(e.target.value) : undefined} />
-          {field.validation?.maxLength != null && (
-            <div className={`mt-0.5 text-right text-[11px] ${text.length > field.validation.maxLength ? "text-danger" : "text-muted"}`}>
-              {text.length} / {field.validation.maxLength}
-            </div>
-          )}
-        </div>
-      )}
+      {field.type === "text" && <TextField id={id} field={field} text={text} invalid={invalid} disabled={disabled} onChange={onChange} onCommit={onCommit} />}
       {field.type === "markdown" && <MarkdownEditor id={id} value={text} disabled={disabled} onChange={(v) => onChange(v)} />}
       {field.type === "richtext" && <RichText id={id} label={field.displayName} value={value} onChange={onChange} disabled={disabled} />}
       {field.type === "boolean" && (
         <input id={id} aria-label={field.displayName} type="checkbox" checked={Boolean(value)} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       )}
       {field.type === "number" && (
-        <input id={id} aria-label={field.displayName} aria-invalid={invalid} type="number" className="field-input" value={(value as number) ?? ""} disabled={disabled}
+        <input id={id} aria-label={field.displayName} aria-invalid={invalid} type="number" className="field-input" value={typeof value === "number" ? value : text} disabled={disabled}
           onChange={(e) => { const n = numberInputValue(e.target); if (n !== undefined) onChange(n); }} />
       )}
       {field.type === "datetime" && (
@@ -82,6 +72,22 @@ export function FieldControl({
   );
 }
 
+function TextField({ id, field, text, invalid, disabled, onChange, onCommit }: { id: string; field: FieldDef; text: string; invalid: true | undefined; disabled: boolean; onChange: (v: unknown) => void; onCommit?: (v: string) => void }) {
+  const maxLength = field.validation?.maxLength;
+  return (
+    <div>
+      <input id={id} aria-label={field.displayName} aria-invalid={invalid} className="field-input" value={text} disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onCommit ? (e) => onCommit(e.target.value) : undefined} />
+      {maxLength != null && (
+        <div className={`mt-0.5 text-right text-[11px] ${text.length > maxLength ? "text-danger" : "text-muted"}`}>
+          {text.length} / {maxLength}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SelectField({ id, field, types, value, disabled, onChange }: { id: string; field: FieldDef; types: ContentTypeDef[]; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
   // optionsFromContentTypes: the dropdown reflects the INSTALLED page content
   // types, not a hardcoded option list. The current value is always shown —
@@ -96,7 +102,7 @@ function SelectField({ id, field, types, value, disabled, onChange }: { id: stri
       })()
     : field.options;
   if (field.multiple) {
-    const arr = Array.isArray(value) ? (value as string[]) : [];
+    const arr = Array.isArray(value) ? value.filter(isString) : [];
     const toggle = (v: string) => onChange(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
     return (
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={field.displayName}>
@@ -111,7 +117,7 @@ function SelectField({ id, field, types, value, disabled, onChange }: { id: stri
     );
   }
   return (
-    <select id={id} className="field-input" value={(value as string) ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value || null)}>
+    <select id={id} className="field-input" value={inputText(value)} disabled={disabled} onChange={(e) => onChange(e.target.value || null)}>
       <option value="">— choose —</option>
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>

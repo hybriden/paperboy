@@ -28,7 +28,7 @@ describe("seed CLI guard — a populated database is never wiped without FORCE_S
   let s: Suite;
   const raw = createDb(TEST_DB);
   const markerCount = async () =>
-    Number(((await raw.sql`select count(*)::int as c from users where email = ${MARKER_EMAIL}`) as Array<{ c: number }>)[0]!.c);
+    Number(((await raw.sql`select count(*)::int as c from users where email = ${MARKER_EMAIL}`) as Array<{ c: number }>)[0].c);
 
   beforeAll(async () => {
     s = await setupApi();
@@ -50,13 +50,13 @@ describe("seed CLI guard — a populated database is never wiped without FORCE_S
   it("SKIPS the wipe on a populated database (exit 0) and still applies migrations", async () => {
     // Forget one applied migration so the skip run has real work to prove itself with.
     const [latest] = (await raw.sql`select name from _migrations order by name desc limit 1`) as Array<{ name: string }>;
-    await raw.sql`delete from _migrations where name = ${latest!.name}`;
+    await raw.sql`delete from _migrations where name = ${latest.name}`;
     const r = runSeedCli(false);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain("Seed SKIPPED");
     expect(await markerCount(), "the guard must not have touched existing rows").toBe(1);
-    const reapplied = (await raw.sql`select 1 from _migrations where name = ${latest!.name}`) as unknown[];
-    expect(reapplied, `${latest!.name} must be re-applied by the guarded run`).toHaveLength(1);
+    const reapplied = (await raw.sql`select 1 from _migrations where name = ${latest.name}`) as unknown[];
+    expect(reapplied, `${latest.name} must be re-applied by the guarded run`).toHaveLength(1);
   }, 150_000);
 
   it("FORCE_SEED=1 really does wipe and reseed (exit 0)", async () => {

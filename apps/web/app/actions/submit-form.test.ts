@@ -33,6 +33,6 @@ describe("submitFormAction forwards the visitor's address", () => {
     requestHeaders.current = new Headers({ "x-forwarded-for": "198.51.100.1" });
     submitForm.mockResolvedValueOnce({ ok: true, submissionId: "s", confirmation: { type: "message" } });
     await submitFormAction(input);
-    expect(submitForm.mock.calls[0]![0].visitorIp).toBeUndefined();
+    expect(submitForm.mock.calls[0][0].visitorIp).toBeUndefined();
   });
 });

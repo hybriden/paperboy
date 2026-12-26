@@ -54,13 +54,13 @@ describe("filterFields", () => {
     // the original problem (not knowing which group to look in) untouched.
     const out = filterFields(TYPE, "meta");
     expect(out.map((g) => g.group)).toEqual(["SEO"]);
-    expect(out[0]!.fields.map((x) => x.name)).toEqual(["metaTitle", "metaDescription"]);
+    expect(out[0].fields.map((x) => x.name)).toEqual(["metaTitle", "metaDescription"]);
   });
 
   it("groups the matches and keeps the type's group order", () => {
     const out = filterFields(TYPE, "main");
     expect(out.map((g) => g.group)).toEqual(["Content"]);
-    expect(out[0]!.fields.map((x) => x.name)).toEqual(["mainIntro", "mainArea"]);
+    expect(out[0].fields.map((x) => x.name)).toEqual(["mainIntro", "mainArea"]);
   });
 
   it("spans several groups when the query does", () => {
@@ -74,7 +74,7 @@ describe("filterFields", () => {
   });
 
   it("treats a field with no group as Content", () => {
-    const odd = [{ ...f("x", "Ex"), group: "" } as FieldDef];
-    expect(filterFields(odd, "ex")[0]!.group).toBe("Content");
+    const odd = [{ ...f("x", "Ex"), group: "" }];
+    expect(filterFields(odd, "ex")[0].group).toBe("Content");
   });
 });

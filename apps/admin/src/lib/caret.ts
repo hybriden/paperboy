@@ -9,6 +9,8 @@
  * that mount later pick the caret up with takeCaret().
  */
 
+import { isRecord } from "./narrow.js";
+
 export interface PbCaret {
   snippet: string; // text around the click, from a single DOM text node
   offset: number; // caret position within the snippet
@@ -22,6 +24,13 @@ export function postCaret(id: string, caret: PbCaret): void {
   window.dispatchEvent(new CustomEvent("pb:caret", { detail: { id } }));
   // A caret only makes sense for the click that produced it.
   setTimeout(() => pending.delete(id), 4000);
+}
+
+/** Is this `pb:caret` event for the field editor with this id? */
+export function isCaretEventFor(event: Event, id: string): boolean {
+  if (!(event instanceof CustomEvent)) return false;
+  const detail: unknown = event.detail;
+  return isRecord(detail) && detail.id === id;
 }
 
 /** Claim (and clear) the pending caret for a field editor. */

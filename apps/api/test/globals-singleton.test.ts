@@ -27,12 +27,12 @@ describe("globals are per-site singletons", () => {
     // search the command palette for a name you already knew.
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/globals", headers: { cookie: admin.cookie } });
     expect(res.statusCode, res.body).toBe(200);
-    const rows = res.json() as Array<{ documentId: string; type: string; name: string }>;
+    const rows = res.json<Array<{ documentId: string; type: string; name: string }>>();
     expect(rows.some((r) => r.type === "SiteSettings")).toBe(true);
 
     // And only globals — the tree and the block library keep their own kinds.
-    const tree = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie: admin.cookie } })).json() as Array<{ documentId: string }>;
-    const blocks = (await s.app.inject({ method: "GET", url: "/api/v1/manage/blocks", headers: { cookie: admin.cookie } })).json() as Array<{ documentId: string }>;
+    const tree = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie: admin.cookie } })).json<Array<{ documentId: string }>>();
+    const blocks = (await s.app.inject({ method: "GET", url: "/api/v1/manage/blocks", headers: { cookie: admin.cookie } })).json<Array<{ documentId: string }>>();
     const ids = new Set(rows.map((r) => r.documentId));
     expect(tree.filter((t) => ids.has(t.documentId))).toEqual([]);
     expect(blocks.filter((b) => ids.has(b.documentId))).toEqual([]);
@@ -76,7 +76,7 @@ describe("globals are per-site singletons", () => {
     // Another site has no SiteSettings yet → allowed there.
     const site = await s.app.inject({ method: "POST", url: "/api/v1/manage/sites", headers: authHeaders(admin), payload: { name: "Second brand", slug: "second-brand", defaultLocale: "en" } });
     expect(site.statusCode, site.body).toBe(200);
-    const siteId = (site.json() as { id: string }).id;
+    const siteId = site.json<{ id: string }>().id;
     const first = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -98,7 +98,7 @@ describe("globals are per-site singletons", () => {
       .from(contentItem)
       .where(and(eq(contentItem.type, "SiteSettings"), eq(contentItem.siteId, "site_default"), isNull(contentItem.deletedAt)))
       .limit(1);
-    return rows[0]!.documentId;
+    return rows[0].documentId;
   };
 
   it("refuses to DUPLICATE a global — the copy would be a second singleton (409)", async () => {

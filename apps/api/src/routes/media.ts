@@ -1,11 +1,12 @@
 import { createReadStream } from "node:fs";
 import { mkdir, rename, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, extname } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { nanoid } from "nanoid";
 import sharp from "sharp";
 import { z } from "zod";
+import { uploadPath } from "../upload-path.js";
 
 // Decompression-bomb / resource-DoS hardening (M8): cap the decoded pixel count
 // (24 Mpix ≈ 6000×4000 — covers real photos, rejects bombs) and the libvips
@@ -43,10 +44,39 @@ const MIME: Record<string, string> = {
 // Bounded variant space: widths/qualities snap UP to the nearest step.
 const WIDTHS = [64, 128, 256, 320, 480, 640, 768, 1024, 1280, 1600, 2000];
 const QUALITIES = [50, 60, 75, 85, 90];
-const TRANSFORMABLE = new Set(["png", "jpg", "jpeg", "webp"]);
+type ImageFormat = "webp" | "avif" | "jpeg" | "png";
+const TRANSFORMABLE = new Map<string, ImageFormat>([["png", "png"], ["jpg", "jpeg"], ["jpeg", "jpeg"], ["webp", "webp"]]);
+
+interface Variant {
+  width: number | null;
+  quality: number;
+  format: ImageFormat;
+}
+
+// oxlint-disable-next-line node-security/no-arbitrary-file-access -- every caller passes an uploadPath() result, which is verified to stay inside the uploads folder
+const statFile = (path: string) => stat(path).catch(() => null);
+const mimeOf = (ext: string): string => MIME[ext] ?? "application/octet-stream";
 
 function snapUp(value: number, allowed: number[]): number {
-  return allowed.find((a) => a >= value) ?? allowed.at(-1)!;
+  return allowed.find((a) => a >= value) ?? Math.max(...allowed);
+}
+
+async function renderVariant(originalPath: string, { width, quality, format }: Variant): Promise<Buffer | null> {
+  let img = sharp(originalPath, { failOn: "none", limitInputPixels: MAX_INPUT_PIXELS });
+  if (width) img = img.resize({ width, withoutEnlargement: true });
+  if (format === "webp") img = img.webp({ quality });
+  else if (format === "avif") img = img.avif({ quality });
+  else if (format === "jpeg") img = img.flatten({ background: "#ffffff" }).jpeg({ quality, mozjpeg: true });
+  else img = img.png();
+  return img.toBuffer().catch(() => null);
+}
+
+async function storeVariant(variantPath: string, buf: Buffer): Promise<void> {
+  await mkdir(dirname(variantPath), { recursive: true });
+  // Write-then-rename: concurrent requests never see a half-written variant.
+  const tmp = `${variantPath}.${nanoid(6)}.tmp`;
+  await writeFile(tmp, buf);
+  await rename(tmp, variantPath).catch(() => undefined); // lost race = another request already wrote it
 }
 
 function serveFile(reply: FastifyReply, path: string, mime: string, size: number): FastifyReply {
@@ -84,45 +114,35 @@ export async function registerMediaRoutes(appBase: FastifyInstance): Promise<voi
       },
     },
     async (req, reply) => {
-      const file = req.params.file;
-      const ext = file.split(".").pop()!.toLowerCase();
-      const originalPath = join(app.uploadsDir, file);
-      const original = await stat(originalPath).catch(() => null);
+      const { file } = req.params;
+      const { w, format, q } = req.query;
+      const ext = extname(file).slice(1).toLowerCase();
+      const originalPath = uploadPath(app.uploadsDir, file);
+      const original = await statFile(originalPath);
       if (!original?.isFile()) return reply.code(404).send({ error: "not_found", message: "No such file" });
+      const sendOriginal = () => serveFile(reply, originalPath, mimeOf(ext), original.size);
 
-      const wantsTransform = (req.query.w != null || req.query.format != null || req.query.q != null) && TRANSFORMABLE.has(ext);
-      if (!wantsTransform) {
-        return serveFile(reply, originalPath, MIME[ext] ?? "application/octet-stream", original.size);
+      const ownFormat = TRANSFORMABLE.get(ext);
+      if (!ownFormat || (w == null && format == null && q == null)) return sendOriginal();
+
+      const variant: Variant = {
+        width: w != null ? snapUp(Math.max(16, w), WIDTHS) : null,
+        quality: snapUp(q ?? 75, QUALITIES),
+        format: format ?? ownFormat,
+      };
+      const variantExt = variant.format === "jpeg" ? "jpg" : variant.format;
+      const variantPath = uploadPath(app.uploadsDir, "_variants", `${file}.w${variant.width ?? "orig"}q${variant.quality}.${variantExt}`);
+
+      let rendered = await statFile(variantPath);
+      if (!rendered) {
+        const buf = await renderVariant(originalPath, variant);
+        // Undecodable source (e.g. a corrupt upload): fall back to the original bytes.
+        if (!buf) return sendOriginal();
+        await storeVariant(variantPath, buf);
+        rendered = await statFile(variantPath);
       }
-
-      const width = req.query.w != null ? snapUp(Math.max(16, req.query.w), WIDTHS) : null;
-      const quality = snapUp(req.query.q ?? 75, QUALITIES);
-      const format = req.query.format ?? (ext === "jpg" ? "jpeg" : (ext as "jpeg" | "png" | "webp"));
-      const variantName = `${file}.w${width ?? "orig"}q${quality}.${format === "jpeg" ? "jpg" : format}`;
-      const variantsDir = join(app.uploadsDir, "_variants");
-      const variantPath = join(variantsDir, variantName);
-
-      let variant = await stat(variantPath).catch(() => null);
-      if (!variant) {
-        await mkdir(variantsDir, { recursive: true });
-        let img = sharp(originalPath, { failOn: "none", limitInputPixels: MAX_INPUT_PIXELS });
-        if (width) img = img.resize({ width, withoutEnlargement: true });
-        if (format === "webp") img = img.webp({ quality });
-        else if (format === "avif") img = img.avif({ quality });
-        else if (format === "jpeg") img = img.flatten({ background: "#ffffff" }).jpeg({ quality, mozjpeg: true });
-        else img = img.png();
-        const buf = await img.toBuffer().catch(() => null);
-        if (!buf) {
-          // Undecodable source (e.g. a corrupt upload): fall back to the original bytes.
-          return serveFile(reply, originalPath, MIME[ext] ?? "application/octet-stream", original.size);
-        }
-        // Write-then-rename: concurrent requests never see a half-written variant.
-        const tmp = `${variantPath}.${nanoid(6)}.tmp`;
-        await writeFile(tmp, buf);
-        await rename(tmp, variantPath).catch(() => undefined); // lost race = another request already wrote it
-        variant = await stat(variantPath);
-      }
-      return serveFile(reply, variantPath, MIME[format === "jpeg" ? "jpg" : format]!, variant.size);
+      if (!rendered) throw new Error(`Image variant ${variantPath} is missing after it was written`);
+      return serveFile(reply, variantPath, mimeOf(variantExt), rendered.size);
     },
   );
 }

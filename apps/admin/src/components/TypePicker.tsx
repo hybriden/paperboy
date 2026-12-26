@@ -77,5 +77,6 @@ export function TypePicker({
   );
 }
 
-const fallbackFor = (kind: ContentTypeDef["kind"] | undefined): string =>
-  kind === "block" ? "blocks" : kind === "global" ? "settings" : "file";
+const KIND_ICON: Record<ContentTypeDef["kind"], string> = { page: "file", block: "blocks", global: "settings" };
+
+const fallbackFor = (kind: ContentTypeDef["kind"] | undefined): string => KIND_ICON[kind ?? "page"];

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
+import { must } from "./narrow.js";
 import { contentTypeUsage } from "./content.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { asset, contentItem, contentType, contentVersion, locale, webhook } from "./schema.js";
@@ -93,7 +94,7 @@ export async function getDashboard(db: Database, ctx: AccessContext): Promise<Da
       const pubSet = new Set(published.map((p) => `${p.documentId}\u0000${p.locale}`));
       wipTotal = drafts.length;
       wip = drafts.slice(0, LIST_LIMIT).map((d) => {
-        const item = byId.get(d.documentId)!;
+        const item = must(byId.get(d.documentId), `the content item '${d.documentId}'`);
         return {
           documentId: d.documentId,
           name: d.name,
@@ -122,8 +123,8 @@ export async function getDashboard(db: Database, ctx: AccessContext): Promise<Da
         .where(and(eq(contentVersion.isCurrentPublished, true), isNotNull(contentVersion.expireAt), inArray(contentVersion.documentId, visibleIds)))
         .orderBy(asc(contentVersion.expireAt));
       scheduled = [
-        ...goLives.map((g) => ({ documentId: g.documentId, name: g.name, locale: g.locale, action: "publish" as const, at: g.at!.toISOString() })),
-        ...expiries.map((x) => ({ documentId: x.documentId, name: x.name, locale: x.locale, action: "unpublish" as const, at: x.at!.toISOString() })),
+        ...goLives.map((g) => ({ documentId: g.documentId, name: g.name, locale: g.locale, action: "publish" as const, at: must(g.at, "publish_at").toISOString() })),
+        ...expiries.map((x) => ({ documentId: x.documentId, name: x.name, locale: x.locale, action: "unpublish" as const, at: must(x.at, "expire_at").toISOString() })),
       ]
         .sort((a, b) => a.at.localeCompare(b.at))
         .slice(0, LIST_LIMIT);
@@ -142,7 +143,11 @@ export async function getDashboard(db: Database, ctx: AccessContext): Promise<Da
         .from(contentVersion)
         .where(inArray(contentVersion.documentId, pageIds));
       const have = new Map<string, Set<string>>(); // locale -> docs with a variant
-      for (const v of variants) (have.get(v.locale) ?? have.set(v.locale, new Set()).get(v.locale)!).add(v.documentId);
+      for (const v of variants) {
+        const docs = have.get(v.locale) ?? new Set<string>();
+        docs.add(v.documentId);
+        have.set(v.locale, docs);
+      }
       // A display name per doc (newest version row in any locale wins) so the
       // missing-pages list is human-readable.
       const names = new Map<string, string>();
@@ -212,7 +217,7 @@ export async function getDashboard(db: Database, ctx: AccessContext): Promise<Da
       unusedBlocks = unused.length;
       unusedBlocksList = unused
         .slice(0, LIST_LIMIT)
-        .map((id) => ({ documentId: id, name: blockNames.get(id) ?? id, type: byId.get(id)!.type }));
+        .map((id) => ({ documentId: id, name: blockNames.get(id) ?? id, type: must(byId.get(id), `the content item '${id}'`).type }));
     }
       return { unusedBlocks, unusedBlocksList };
     })(),

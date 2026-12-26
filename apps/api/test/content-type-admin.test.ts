@@ -26,7 +26,7 @@ describe("Content-type editor (Admin-only, schema writes)", () => {
     expect(create.statusCode).toBe(200);
 
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: { cookie: admin.cookie } });
-    expect((list.json() as Array<{ name: string }>).some((t) => t.name === "Memo")).toBe(true);
+    expect(list.json<Array<{ name: string }>>().some((t) => t.name === "Memo")).toBe(true);
 
     // Usable: create a content item of the new type.
     const made = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(admin), payload: { type: "Memo", locale: "en", name: "First memo" } });
@@ -44,7 +44,7 @@ describe("Content-type editor (Admin-only, schema writes)", () => {
     expect(res.statusCode, res.body).toBe(422);
     expect(res.json().message).toContain("deliver");
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: { cookie: admin.cookie } });
-    expect((list.json() as Array<{ name: string }>).some((t) => t.name === "Typo")).toBe(false);
+    expect(list.json<Array<{ name: string }>>().some((t) => t.name === "Typo")).toBe(false);
 
     const typeLevel = await s.app.inject({ method: "POST", url: "/api/v1/manage/content-types", headers: authHeaders(admin), payload: { ...memo, name: "Typo2", nestedonly: true } });
     expect(typeLevel.statusCode, typeLevel.body).toBe(422);

@@ -39,7 +39,7 @@ describe("account lockout", () => {
 
   it("an Admin can unlock an account", async () => {
     await lockOut();
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) })).json() as Array<{ id: string; email: string; locked: boolean }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) })).json<Array<{ id: string; email: string; locked: boolean }>>();
     const target = users.find((u) => u.email === EMAIL)!;
     expect(target.locked).toBe(true);
 
@@ -47,12 +47,12 @@ describe("account lockout", () => {
     expect(unlocked.statusCode, unlocked.body).toBe(200);
     expect((await attempt(PASSWORD)).statusCode).toBe(200);
     const [row] = (await sql`select count(*)::int as n from audit_log where action = 'user.unlock'`) as Array<{ n: number }>;
-    expect(row!.n).toBe(1);
+    expect(row.n).toBe(1);
   });
 
   it("only an Admin can", async () => {
     const editor = await login(s.app, EMAIL, PASSWORD);
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) })).json<Array<{ id: string; email: string }>>();
     const adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     expect((await s.app.inject({ method: "POST", url: `/api/v1/manage/users/${adminId}/unlock`, headers: authHeaders(editor) })).statusCode).toBe(403);
   });

@@ -42,7 +42,7 @@ describe("multisite — per-site settings (preview url, start page, keys)", () =
   it("start page is per-site, and delivery's /start resolves the requesting site's page", async () => {
     // A page in B, published, set as B's start page.
     const adminRows = (await raw.sql`SELECT id FROM users WHERE email='admin@paperboy.test' LIMIT 1`) as Array<{ id: string }>;
-    const ctxB = await getAccessContext(s.app.db, adminRows[0]!.id, bId);
+    const ctxB = await getAccessContext(s.app.db, adminRows[0].id, bId);
     const bPage = (await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: hdr(admin, bId), payload: { type: "LandingPage", locale: "en", name: "B Home" } })).json().documentId as string;
     await updateContent(s.app.db, ctxB, bPage, "en", { data: { heading: "B Home" } });
     await publishContent(s.app.db, ctxB, bPage, "en");
@@ -62,7 +62,7 @@ describe("multisite — per-site settings (preview url, start page, keys)", () =
     expect(await verifyDeliveryKey(s.app.db, key)).toEqual({ type: "public", siteId: bId });
 
     // The active site's key list shows B's key, not the Default site's seeded keys.
-    const listB = (await s.app.inject({ method: "GET", url: "/api/v1/manage/delivery-keys", headers: hdr(admin, bId) })).json() as Array<{ name: string }>;
+    const listB = (await s.app.inject({ method: "GET", url: "/api/v1/manage/delivery-keys", headers: hdr(admin, bId) })).json<Array<{ name: string }>>();
     expect(listB.map((k) => k.name)).toContain("B public");
     expect(listB.map((k) => k.name)).not.toContain("Default public key");
   });

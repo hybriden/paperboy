@@ -1,11 +1,41 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import type { Permission } from "@paperboy/shared";
-import { AppError, constantTimeEqual as ctEq } from "@paperboy/db";
+import type { Permission, SessionUser } from "@paperboy/shared";
+import { type AccessContext, AppError, type Perspective, constantTimeEqual as ctEq } from "@paperboy/db";
+
+const unauthenticated = () => new AppError(401, "unauthorized", "Authentication required");
+
+export function userOf(req: FastifyRequest): SessionUser {
+  if (!req.user) throw unauthenticated();
+  return req.user;
+}
+
+export function accessCtxOf(req: FastifyRequest): AccessContext {
+  if (!req.accessCtx) throw unauthenticated();
+  return req.accessCtx;
+}
+
+export function sessionCsrfOf(req: FastifyRequest): string {
+  if (!req.sessionCsrf) throw unauthenticated();
+  return req.sessionCsrf;
+}
+
+const noDeliveryKey = (req: FastifyRequest) =>
+  new Error(`${req.method} ${req.routeOptions.url ?? req.url} reads delivery content without the delivery-key preHandler`);
+
+export function perspectiveOf(req: FastifyRequest): Perspective {
+  if (!req.perspective) throw noDeliveryKey(req);
+  return req.perspective;
+}
+
+export function deliverySiteOf(req: FastifyRequest): string {
+  if (!req.deliverySiteId) throw noDeliveryKey(req);
+  return req.deliverySiteId;
+}
 
 /** Require an authenticated session. */
 export async function requireAuth(req: FastifyRequest): Promise<void> {
   if (!req.user || !req.accessCtx) {
-    throw new AppError(401, "unauthorized", "Authentication required");
+    throw unauthenticated();
   }
 }
 
@@ -13,7 +43,7 @@ export async function requireAuth(req: FastifyRequest): Promise<void> {
 export function requirePermission(perm: Permission) {
   return async (req: FastifyRequest): Promise<void> => {
     await requireAuth(req);
-    if (!req.accessCtx!.permissions.includes(perm)) {
+    if (!accessCtxOf(req).permissions.includes(perm)) {
       throw new AppError(403, "forbidden", `Missing permission: ${perm}`);
     }
   };

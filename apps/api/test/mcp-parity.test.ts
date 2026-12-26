@@ -26,12 +26,12 @@ describe("MCP parity: real stdio server vs the API", () => {
     // Mint a real MCP token via the API — the spawn below authenticates with it.
     // Every site: the parity cases include instance-wide tools (type templates,
     // content types), which a site-scoped token is refused.
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     const adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "parity-suite", userId: adminId, allSites: true } });
     expect(minted.statusCode).toBe(200);
     token = minted.json().token as string;
-    const rows = (await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } })).json() as Array<{ id: number; name: string }>;
+    const rows = (await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } })).json<Array<{ id: number; name: string }>>();
     tokenId = rows.find((r) => r.name === "parity-suite")!.id;
 
     mcp = new McpClient({ DATABASE_URL: TEST_DB, MCP_TOKEN: token, MCP_HTTP_PORT: "" });
@@ -194,7 +194,7 @@ describe("MCP parity: real stdio server vs the API", () => {
 
   it("every MCP write leaves an audit trail with ip='mcp'", async () => {
     const audit = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?action=content.create", headers: authHeaders(admin) });
-    const rows = audit.json() as Array<{ ip: string | null; action: string }>;
+    const rows = audit.json<Array<{ ip: string | null; action: string }>>();
     expect(rows.some((r) => r.ip === "mcp")).toBe(true);
   });
 
@@ -202,7 +202,7 @@ describe("MCP parity: real stdio server vs the API", () => {
     const res = await mcp.call("create_delivery_key", { name: "mcp-audit-key", type: "public" });
     expect(res.isError, res.text.slice(0, 200)).toBe(false);
     const audit = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?action=deliverykey.create", headers: authHeaders(admin) });
-    const rows = audit.json() as Array<{ ip: string | null; action: string }>;
+    const rows = audit.json<Array<{ ip: string | null; action: string }>>();
     expect(rows.some((r) => r.ip === "mcp")).toBe(true);
   }, 60_000);
 
@@ -211,7 +211,7 @@ describe("MCP parity: real stdio server vs the API", () => {
     const m = viaMcp.json as { items: Array<{ documentId: string }>; total: number };
     const viaApi = (
       await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=BlogPost&limit=2", headers: { authorization: `Bearer ${PUBLIC_KEY}` } })
-    ).json() as { items: Array<{ documentId: string }>; total: number };
+    ).json<{ items: Array<{ documentId: string }>; total: number }>();
     expect(m.total).toBe(viaApi.total);
     expect(m.items.map((i) => i.documentId)).toEqual(viaApi.items.map((i) => i.documentId));
   }, 60_000);
@@ -244,7 +244,7 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(allTypes.length).toBeGreaterThan(1);
     const one = (await mcp.call("list_content_types", { name: "BlogPost" })).json as { name: string; fields: Array<{ valueFormat: string }> };
     expect(one.name).toBe("BlogPost");
-    expect(one.fields[0]!.valueFormat).toBeTruthy();
+    expect(one.fields[0].valueFormat).toBeTruthy();
 
     const template = (await mcp.call("list_type_templates", { name: "FaqPage" })).json as { name: string };
     expect(template.name).toBe("FaqPage");
@@ -341,7 +341,7 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect((created.json as { name: string }).name).toBe("McpTpl");
 
     // The template is readable through the API with the same shape.
-    const viaApi = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/McpTpl", headers: { cookie: admin.cookie } })).json() as { name: string; fields: Array<{ name: string }> };
+    const viaApi = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/McpTpl", headers: { cookie: admin.cookie } })).json<{ name: string; fields: Array<{ name: string }> }>();
     expect(viaApi.name).toBe("McpTpl");
     expect(viaApi.fields.map((f) => f.name)).toEqual(["label"]);
 
@@ -396,7 +396,7 @@ describe("MCP parity: real stdio server vs the API", () => {
 
   it("type-template writes leave an audit trail with ip='mcp'", async () => {
     const audit = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?action=type_template", headers: authHeaders(admin) });
-    const rows = audit.json() as Array<{ ip: string | null; action: string }>;
+    const rows = audit.json<Array<{ ip: string | null; action: string }>>();
     expect(rows.some((r) => r.ip === "mcp" && r.action === "type_template.instantiate")).toBe(true);
     expect(rows.some((r) => r.ip === "mcp" && r.action === "type_template.create")).toBe(true);
   }, 60_000);

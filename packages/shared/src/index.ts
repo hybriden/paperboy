@@ -1,4 +1,7 @@
 export * from "./content-types.js";
+export { coerceData, coerceFieldValue } from "./coerce.js";
+export { MD_PATTERNS, tiptapToPlainText } from "./richtext-markdown.js";
+export { scalarToString } from "./values.js";
 export * from "./schema-catalog.js";
 export * from "./type-templates.js";
 export * from "./forms.js";

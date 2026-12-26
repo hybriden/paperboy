@@ -11,9 +11,18 @@ interface MockWindow extends Window {
 }
 const makeTarget = (): MockWindow => ({ postMessage: vi.fn() }) as unknown as MockWindow;
 
+const setBody = (html: string): void => document.body.replaceChildren(document.createRange().createContextualFragment(html));
+
+type NodeShape = string | null | { tag: string; attributes: string[]; children: NodeShape[] };
+const shapeOf = (node: Node): NodeShape =>
+  node instanceof Element
+    ? { tag: node.tagName, attributes: [...node.attributes].map((a) => `${a.name}=${a.value}`), children: [...node.childNodes].map(shapeOf) }
+    : node.nodeValue;
+const childrenOf = (selector: string): NodeShape[] => [...document.querySelector(selector)!.childNodes].map(shapeOf);
+
 beforeEach(() => {
-  document.head.innerHTML = "";
-  document.body.innerHTML = "";
+  document.head.replaceChildren();
+  document.body.replaceChildren();
   document.body.className = "";
 });
 
@@ -33,7 +42,7 @@ describe("initPreviewBridge", () => {
     // A second call stacked styles, badge, chrome and listeners — every click
     // then posted paperboy:edit twice.
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="heading">Hi</div>`;
+    setBody(`<div data-pb-field="heading">Hi</div>`);
     const first = initPreviewBridge({ target, badge: false });
     const second = initPreviewBridge({ target, badge: false });
     expect(second).toBe(first);
@@ -51,7 +60,7 @@ describe("initPreviewBridge", () => {
 
   it("posts paperboy:edit when an editable region is clicked", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="heading">Hi</div>`;
+    setBody(`<div data-pb-field="heading">Hi</div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     target.postMessage.mockClear();
     document.querySelector("[data-pb-field]")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -61,10 +70,10 @@ describe("initPreviewBridge", () => {
 
   it("posts field + enclosing blockIndex when a field INSIDE a block is clicked", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <section data-pb-block-index="2" data-pb-block-type="HeroBlock">
         <h2 data-pb-field="title">Hi</h2>
-      </section>`;
+      </section>`);
     const teardown = initPreviewBridge({ target, badge: false });
     target.postMessage.mockClear();
     document.querySelector("[data-pb-field]")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -77,37 +86,37 @@ describe("initPreviewBridge", () => {
 
   it("paperboy:patch with blockIndex only touches the field inside THAT block", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <section data-pb-block-index="0"><h2 data-pb-field="title">A</h2></section>
-      <section data-pb-block-index="1"><h2 data-pb-field="title">B</h2></section>`;
+      <section data-pb-block-index="1"><h2 data-pb-field="title">B</h2></section>`);
     const teardown = initPreviewBridge({ target, badge: false });
     window.dispatchEvent(
       new MessageEvent("message", { data: { type: "paperboy:patch", field: "title", text: "X", blockIndex: 1 }, source: target }),
     );
     const [a, b] = Array.from(document.querySelectorAll("[data-pb-field='title']"));
-    expect(a!.textContent).toBe("A");
-    expect(b!.textContent).toBe("X");
+    expect(a.textContent).toBe("A");
+    expect(b.textContent).toBe("X");
     // Without blockIndex the first page-wide match is patched (pre-0.3 behavior).
     window.dispatchEvent(
       new MessageEvent("message", { data: { type: "paperboy:patch", field: "title", text: "Y" }, source: target }),
     );
-    expect(a!.textContent).toBe("Y");
+    expect(a.textContent).toBe("Y");
     teardown();
   });
 
   it("paperboy:focus with blockIndex highlights the field inside THAT block, falling back to the block root", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <section data-pb-block-index="0"><h2 data-pb-field="title">A</h2></section>
       <section data-pb-block-index="1"><h2 data-pb-field="title">B</h2></section>
-      <section data-pb-block-index="2"><p>untagged fields</p></section>`;
+      <section data-pb-block-index="2"><p>untagged fields</p></section>`);
     const teardown = initPreviewBridge({ target, badge: false });
     window.dispatchEvent(
       new MessageEvent("message", { data: { type: "paperboy:focus", field: "title", blockIndex: 1 }, source: target }),
     );
     const [a, b] = Array.from(document.querySelectorAll("[data-pb-field='title']"));
-    expect(a!.classList.contains("pb-focus")).toBe(false);
-    expect(b!.classList.contains("pb-focus")).toBe(true);
+    expect(a.classList.contains("pb-focus")).toBe(false);
+    expect(b.classList.contains("pb-focus")).toBe(true);
     // A field the markup doesn't tag → the block root itself flashes.
     window.dispatchEvent(
       new MessageEvent("message", { data: { type: "paperboy:focus", field: "intro", blockIndex: 2 }, source: target }),
@@ -118,7 +127,7 @@ describe("initPreviewBridge", () => {
 
   it("paperboy:focus with a path finds the block among same-indexed blocks in other areas and nested areas (0.8)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div data-pb-area="hero"><section data-pb-block-index="0" id="hero0">Hero</section></div>
       <div data-pb-area="main">
         <section data-pb-block-index="0" id="main0">First</section>
@@ -128,7 +137,7 @@ describe("initPreviewBridge", () => {
             <article data-pb-block-index="1" id="item1"><h3 data-pb-field="title">Q2</h3></article>
           </div>
         </section>
-      </div>`;
+      </div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     const focus = (data: object) => window.dispatchEvent(new MessageEvent("message", { data: { type: "paperboy:focus", ...data }, source: target }));
     // blockIndex alone hits the first block 0 on the page (the hero); the path reaches main's.
@@ -162,14 +171,14 @@ describe("initPreviewBridge", () => {
     const teardown = initPreviewBridge({ target, badge: false });
     // The injected stylesheet must draw the area's extent — a dotted outline,
     // distinct from the dashed field outline — so editors see start/end.
-    const css = document.querySelector("style[data-pb-bridge]")!.textContent!;
+    const css = document.querySelector("style[data-pb-bridge]")!.textContent;
     expect(css).toMatch(/\[data-pb-area\][^{]*\{[^}]*dotted/);
     teardown();
   });
 
   it("hovering a content area shows its name tag + an add chip; leaving hides them", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="mainArea"><p id="inner">block</p></div><p id="outside">not an area</p>`;
+    setBody(`<div data-pb-area="mainArea"><p id="inner">block</p></div><p id="outside">not an area</p>`);
     const teardown = initPreviewBridge({ target, badge: false });
     const tag = document.querySelector<HTMLElement>(".pb-area-tag")!;
     const add = document.querySelector<HTMLElement>(".pb-area-add")!;
@@ -188,7 +197,7 @@ describe("initPreviewBridge", () => {
 
   it("hovering the chip itself keeps the chrome (it sits outside the area element)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     document.getElementById("inner")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
     const add = document.querySelector<HTMLElement>(".pb-area-add")!;
@@ -201,7 +210,7 @@ describe("initPreviewBridge", () => {
 
   it("a drag hides the add chip — a visible chip would swallow the drop", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     document.getElementById("inner")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
     const add = document.querySelector<HTMLElement>(".pb-area-add")!;
@@ -222,7 +231,7 @@ describe("initPreviewBridge", () => {
 
   it("clicking the add chip posts paperboy:add-block with the area's field", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     document.getElementById("inner")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
     target.postMessage.mockClear();
@@ -236,7 +245,7 @@ describe("initPreviewBridge", () => {
 
   it("teardown removes the area chrome", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="mainArea"></div>`;
+    setBody(`<div data-pb-area="mainArea"></div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     expect(document.querySelector(".pb-area-add")).not.toBeNull();
     teardown();
@@ -246,7 +255,7 @@ describe("initPreviewBridge", () => {
 
   it("posts paperboy:drop with the area's field + parsed payload on drop", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="contentarea"><p>empty</p></div>`;
+    setBody(`<div data-pb-area="contentarea"><p>empty</p></div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     const payload = { kind: "block", documentId: "doc1", blockType: "CardBlock" };
     const dt = { types: ["application/x-paperboy"], dropEffect: "", getData: () => JSON.stringify(payload) };
@@ -259,7 +268,7 @@ describe("initPreviewBridge", () => {
 
   it("drops using the admin-broadcast payload when dataTransfer is empty (cross-origin)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="contentarea"><p>empty</p></div>`;
+    setBody(`<div data-pb-area="contentarea"><p>empty</p></div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     const payload = { kind: "block", documentId: "doc9", blockType: "HeroBlock" };
     // Admin broadcasts the drag source (cross-origin: dataTransfer would be hidden).
@@ -275,7 +284,7 @@ describe("initPreviewBridge", () => {
 
   it("drops via paperboy:drop-at — hit-tests the content area under the pointer (cross-origin overlay path)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="contentarea"><p id="inner">empty</p></div>`;
+    setBody(`<div data-pb-area="contentarea"><p id="inner">empty</p></div>`);
     const inner = document.getElementById("inner")!;
     // happy-dom doesn't implement elementFromPoint; stub it to the area's child.
     (document as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint = () => inner;
@@ -291,11 +300,11 @@ describe("initPreviewBridge", () => {
 
   it("calculates insertion index 0 when dropping above a block's midpoint", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
       </div>
-    `;
+    `);
     const b0 = document.getElementById("b0")!;
     // b0 bounds: top 100, height 100 -> midpoint is 150
     b0.getBoundingClientRect = () => ({ top: 100, bottom: 200, left: 10, right: 310, width: 300, height: 100, x: 10, y: 100 } as DOMRect);
@@ -325,11 +334,11 @@ describe("initPreviewBridge", () => {
 
   it("calculates insertion index 1 when dropping below a block's midpoint", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
       </div>
-    `;
+    `);
     const b0 = document.getElementById("b0")!;
     b0.getBoundingClientRect = () => ({ top: 100, bottom: 200, left: 10, right: 310, width: 300, height: 100, x: 10, y: 100 } as DOMRect);
 
@@ -352,12 +361,12 @@ describe("initPreviewBridge", () => {
 
   it("calculates insertion index between blocks when dropping in a gap", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
         <div id="b1" data-pb-block-index="1">Block 1</div>
       </div>
-    `;
+    `);
     const b0 = document.getElementById("b0")!;
     const b1 = document.getElementById("b1")!;
     // b0: 100-200 (mid 150), b1: 220-320 (mid 270). Gap is 200-220.
@@ -380,7 +389,7 @@ describe("initPreviewBridge", () => {
 
   it("appends with omitted index when dropping in an empty content area", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="area" data-pb-area="mainArea"></div>`;
+    setBody(`<div id="area" data-pb-area="mainArea"></div>`);
     const area = document.getElementById("area")!;
     area.getBoundingClientRect = () => ({ top: 50, bottom: 150, left: 10, right: 310, width: 300, height: 100, x: 10, y: 50 } as DOMRect);
 
@@ -403,7 +412,7 @@ describe("initPreviewBridge", () => {
   it("isolates nested content areas when computing block indexes (Issue #97 compatibility)", () => {
     const target = makeTarget();
     // mainArea has b0. Inside b0 is columnsArea with its own child nestedB0.
-    document.body.innerHTML = `
+    setBody(`
       <div id="mainArea" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">
           <div id="nestedArea" data-pb-area="columnsArea">
@@ -411,7 +420,7 @@ describe("initPreviewBridge", () => {
           </div>
         </div>
       </div>
-    `;
+    `);
     const b0 = document.getElementById("b0")!;
     const nestedB0 = document.getElementById("nestedB0")!;
     b0.getBoundingClientRect = () => ({ top: 100, bottom: 400, left: 10, right: 310, width: 300, height: 300, x: 10, y: 100 } as DOMRect);
@@ -434,12 +443,12 @@ describe("initPreviewBridge", () => {
 
   it("posts paperboy:add-block with the calculated index when hovering over a block", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="area" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
         <div id="b1" data-pb-block-index="1">Block 1</div>
       </div>
-    `;
+    `);
     const area = document.getElementById("area")!;
     const b0 = document.getElementById("b0")!;
     const b1 = document.getElementById("b1")!;
@@ -467,12 +476,12 @@ describe("initPreviewBridge", () => {
 
   it("posts paperboy:add-block with index 0 and anchors at top when hovering above first block", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="area" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
         <div id="b1" data-pb-block-index="1">Block 1</div>
       </div>
-    `;
+    `);
     const area = document.getElementById("area")!;
     const b0 = document.getElementById("b0")!;
     const b1 = document.getElementById("b1")!;
@@ -506,12 +515,12 @@ describe("initPreviewBridge", () => {
 
   it("posts paperboy:add-block with index 2 and anchors at bottom when hovering below last block", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="area" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
         <div id="b1" data-pb-block-index="1">Block 1</div>
       </div>
-    `;
+    `);
     const area = document.getElementById("area")!;
     const b0 = document.getElementById("b0")!;
     const b1 = document.getElementById("b1")!;
@@ -545,11 +554,11 @@ describe("initPreviewBridge", () => {
 
   it("manages drop indicator visibility and cleanup during drag lifecycle", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="area" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
       </div>
-    `;
+    `);
     const b0 = document.getElementById("b0")!;
     b0.getBoundingClientRect = () => ({ top: 100, bottom: 200, left: 10, right: 310, width: 300, height: 100, x: 10, y: 100 } as DOMRect);
 
@@ -609,12 +618,12 @@ describe("initPreviewBridge", () => {
 
   it("handles malformed or missing data-pb-block-index attributes by falling back to DOM index", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="invalid">Block 0</div>
         <div id="b1" data-pb-block-index="-3">Block 1</div>
       </div>
-    `;
+    `);
     const b0 = document.getElementById("b0")!;
     const b1 = document.getElementById("b1")!;
     b0.getBoundingClientRect = () => ({ top: 100, bottom: 200, left: 10, right: 310, width: 300, height: 100, x: 10, y: 100 } as DOMRect);
@@ -653,7 +662,7 @@ describe("initPreviewBridge", () => {
     const target = makeTarget();
     // The classic frontend mistake: data-pb-area="true" — the editor would
     // look up a field literally named "true" and silently ignore the drop.
-    document.body.innerHTML = `<div data-pb-area="true"><p id="inner">empty</p></div>`;
+    setBody(`<div data-pb-area="true"><p id="inner">empty</p></div>`);
     const inner = document.getElementById("inner")!;
     (document as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint = () => inner;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -672,7 +681,7 @@ describe("initPreviewBridge", () => {
 
   it("does NOT warn for a proper field-name area value", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="mainArea"><p id="inner">empty</p></div>`;
+    setBody(`<div data-pb-area="mainArea"><p id="inner">empty</p></div>`);
     const inner = document.getElementById("inner")!;
     (document as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint = () => inner;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -685,19 +694,19 @@ describe("initPreviewBridge", () => {
 
   it("applies paperboy:patch from the parent (live content swap, no reload)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="body">old</div>`;
+    setBody(`<div data-pb-field="body">old</div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     window.dispatchEvent(new MessageEvent("message", { data: { type: "paperboy:patch", field: "body", html: "<p>new</p>" }, source: target }));
-    expect(document.querySelector("[data-pb-field='body']")!.innerHTML).toBe("<p>new</p>");
+    expect(childrenOf("[data-pb-field='body']")).toEqual([{ tag: "P", attributes: [], children: ["new"] }]);
     teardown();
   });
 
   it("ignores unknown messages from the parent", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="body">keep</div>`;
+    setBody(`<div data-pb-field="body">keep</div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     window.dispatchEvent(new MessageEvent("message", { data: { type: "paperboy:bogus", field: "body", html: "x" }, source: target }));
-    expect(document.querySelector("[data-pb-field='body']")!.innerHTML).toBe("keep");
+    expect(childrenOf("[data-pb-field='body']")).toEqual(["keep"]);
     teardown();
   });
 });
@@ -716,7 +725,7 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
   it("ignores a paperboy:patch from a window that is not the target", () => {
     const target = makeTarget();
     const attacker = makeTarget(); // e.g. a page that did window.open(previewUrl)
-    document.body.innerHTML = `<div data-pb-field="body">safe</div>`;
+    setBody(`<div data-pb-field="body">safe</div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     window.dispatchEvent(
       new MessageEvent("message", {
@@ -724,25 +733,25 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
         source: attacker,
       }),
     );
-    expect(document.querySelector("[data-pb-field='body']")!.innerHTML).toBe("safe");
+    expect(childrenOf("[data-pb-field='body']")).toEqual(["safe"]);
     teardown();
   });
 
   it("ignores a message with NO source (can't be attributed to the parent)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="body">safe</div>`;
+    setBody(`<div data-pb-field="body">safe</div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     window.dispatchEvent(
       new MessageEvent("message", { data: { type: "paperboy:patch", field: "body", html: "<p>x</p>" } }),
     );
-    expect(document.querySelector("[data-pb-field='body']")!.innerHTML).toBe("safe");
+    expect(childrenOf("[data-pb-field='body']")).toEqual(["safe"]);
     teardown();
   });
 
   it("ignores a drop-at from a foreign window (no forged block insertion)", () => {
     const target = makeTarget();
     const attacker = makeTarget();
-    document.body.innerHTML = `<div data-pb-area="mainArea"><p id="inner">x</p></div>`;
+    setBody(`<div data-pb-area="mainArea"><p id="inner">x</p></div>`);
     const inner = document.getElementById("inner")!;
     (document as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint = () => inner;
     const teardown = initPreviewBridge({ target, badge: false });
@@ -761,7 +770,7 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
   // parentOrigin is ADDITIVE (optional) so already-deployed frontends keep working.
   it("when parentOrigin is set, a matching origin is accepted", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="body">old</div>`;
+    setBody(`<div data-pb-field="body">old</div>`);
     const teardown = initPreviewBridge({ target, badge: false, parentOrigin: "https://admin.example" });
     window.dispatchEvent(
       new MessageEvent("message", {
@@ -770,13 +779,13 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
         origin: "https://admin.example",
       }),
     );
-    expect(document.querySelector("[data-pb-field='body']")!.innerHTML).toBe("<p>new</p>");
+    expect(childrenOf("[data-pb-field='body']")).toEqual([{ tag: "P", attributes: [], children: ["new"] }]);
     teardown();
   });
 
   it("when parentOrigin is set, a mismatching origin is rejected", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="body">safe</div>`;
+    setBody(`<div data-pb-field="body">safe</div>`);
     const teardown = initPreviewBridge({ target, badge: false, parentOrigin: "https://admin.example" });
     window.dispatchEvent(
       new MessageEvent("message", {
@@ -785,13 +794,13 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
         origin: "https://evil.example",
       }),
     );
-    expect(document.querySelector("[data-pb-field='body']")!.innerHTML).toBe("safe");
+    expect(childrenOf("[data-pb-field='body']")).toEqual(["safe"]);
     teardown();
   });
 
   it("when parentOrigin is set, outbound posts target it instead of '*'", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="body">x</div>`;
+    setBody(`<div data-pb-field="body">x</div>`);
     const teardown = initPreviewBridge({ target, badge: false, parentOrigin: "https://admin.example" });
     // preview-ready is posted during init.
     const ready = target.postMessage.mock.calls.find((c) => c[0]?.type === "paperboy:preview-ready");
@@ -803,14 +812,14 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
   // each may drive the bridge, nobody else may.
   it("a list of parentOrigins accepts each listed origin and rejects the rest", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="body">old</div>`;
+    setBody(`<div data-pb-field="body">old</div>`);
     const teardown = initPreviewBridge({ target, badge: false, parentOrigin: ["https://a.example", "https://b.example"] });
     const patch = (origin: string, html: string) =>
       window.dispatchEvent(new MessageEvent("message", { data: { type: "paperboy:patch", field: "body", html }, source: target, origin }));
     patch("https://evil.example", "<p>evil</p>");
-    expect(document.querySelector("[data-pb-field='body']")!.innerHTML).toBe("old");
+    expect(childrenOf("[data-pb-field='body']")).toEqual(["old"]);
     patch("https://b.example", "<p>from b</p>");
-    expect(document.querySelector("[data-pb-field='body']")!.innerHTML).toBe("<p>from b</p>");
+    expect(childrenOf("[data-pb-field='body']")).toEqual([{ tag: "P", attributes: [], children: ["from b"] }]);
     teardown();
   });
 
@@ -858,7 +867,7 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
     try {
       initPreviewBridge({ target: makeTarget(), badge: false })();
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]![0])).toMatch(/parentOrigin/);
+      expect(String(warn.mock.calls[0][0])).toMatch(/parentOrigin/);
       warn.mockClear();
       initPreviewBridge({ target: makeTarget(), badge: false, parentOrigin: "https://admin.example" })();
       expect(warn).not.toHaveBeenCalled();
@@ -869,7 +878,7 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
 
   it("without parentOrigin, outbound posts stay '*' (back-compat)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="body">x</div>`;
+    setBody(`<div data-pb-field="body">x</div>`);
     const teardown = initPreviewBridge({ target, badge: false });
     const ready = target.postMessage.mock.calls.find((c) => c[0]?.type === "paperboy:preview-ready");
     expect(ready?.[1]).toBe("*");
@@ -884,7 +893,7 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
     const target = makeTarget();
     const teardown = initPreviewBridge({ target });
     expect(document.querySelector(".pb-edit-badge")).not.toBeNull();
-    const css = document.querySelector("style[data-pb-bridge]")!.textContent!;
+    const css = document.querySelector("style[data-pb-bridge]")!.textContent;
     const badgeRule = /\.pb-edit-badge\{[^}]*\}/.exec(css)?.[0] ?? "";
     expect(badgeRule).toContain("pointer-events:none");
     expect(badgeRule).toMatch(/animation:pb-badge-out/);
@@ -898,7 +907,7 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
 describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
   it("emits paperboy:rect with updated coordinates when scrolling occurs while an anchored overlay is open (add chip)", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const area = document.getElementById("area")!;
     let currentRect = { x: 20, y: 100, width: 600, height: 300, top: 100, left: 20, right: 620, bottom: 400 };
     area.getBoundingClientRect = () => currentRect as DOMRect;
@@ -937,7 +946,7 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 
   it("does not emit extra paperboy:rect updates when scrolling occurs with no anchored overlay open", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const teardown = initPreviewBridge({ target, badge: false });
 
     // Hover area so hoveredArea is set, but no click was performed (no overlay opened)
@@ -956,7 +965,7 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 
   it("throttles repeated scroll events using requestAnimationFrame", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const area = document.getElementById("area")!;
     let currentRect = { x: 20, y: 100, width: 600, height: 300, top: 100, left: 20, right: 620, bottom: 400 };
     area.getBoundingClientRect = () => currentRect as DOMRect;
@@ -984,7 +993,7 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 
   it("stops sending updates when the anchored element is disconnected from the DOM", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const area = document.getElementById("area")!;
     const teardown = initPreviewBridge({ target, badge: false });
 
@@ -1005,7 +1014,7 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 
   it("cancels pending animation frames on teardown and ignores further scroll events", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const teardown = initPreviewBridge({ target, badge: false });
 
     document.getElementById("inner")!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
@@ -1029,7 +1038,7 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 
   it("stops sending updates after the Add-block palette closes", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const area = document.getElementById("area")!;
     let currentRect = { x: 20, y: 100, width: 600, height: 300, top: 100, left: 20, right: 620, bottom: 400 };
     area.getBoundingClientRect = () => currentRect as DOMRect;
@@ -1080,7 +1089,7 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 
   it("does not clear tracking when paperboy:rect carries a non-null rectangle or targets a different field", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`;
+    setBody(`<div id="area" data-pb-area="mainArea"><p id="inner">block</p></div>`);
     const area = document.getElementById("area")!;
     let currentRect = { x: 20, y: 100, width: 600, height: 300, top: 100, left: 20, right: 620, bottom: 400 };
     area.getBoundingClientRect = () => currentRect as DOMRect;
@@ -1135,14 +1144,14 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 
   it("stops tracking when paperboy:rect matches both field and block index, but ignores signals for a different block", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div data-pb-block-index="0" data-pb-block-type="hero">
         <h1 id="heading0" data-pb-field="title">Hero 0</h1>
       </div>
       <div data-pb-block-index="1" data-pb-block-type="hero">
         <h1 id="heading1" data-pb-field="title">Hero 1</h1>
       </div>
-    `;
+    `);
     const heading1 = document.getElementById("heading1")!;
     let currentRect = { x: 10, y: 50, width: 200, height: 30, top: 50, left: 10, right: 210, bottom: 80 };
     heading1.getBoundingClientRect = () => currentRect as DOMRect;
@@ -1196,7 +1205,7 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 
   it("emits paperboy:rect with updated coordinates when scrolling occurs while an editable field overlay is open", async () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="field" data-pb-field="heading">Hello</div>`;
+    setBody(`<div id="field" data-pb-field="heading">Hello</div>`);
     const field = document.getElementById("field")!;
     let currentRect = { x: 10, y: 50, width: 200, height: 30, top: 50, left: 10, right: 210, bottom: 80 };
     field.getBoundingClientRect = () => currentRect as DOMRect;
@@ -1232,11 +1241,11 @@ describe("initPreviewBridge — scroll tracking for anchored overlays", () => {
 describe("initPreviewBridge — targeted second review edge cases", () => {
   it("calculates index from final drop coordinates rather than stale dragover index within the same area (same-origin)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
       </div>
-    `;
+    `);
     const b0 = document.getElementById("b0")!;
     // b0 bounds: top 100, bottom 200, midpoint 150
     b0.getBoundingClientRect = () => ({ top: 100, bottom: 200, left: 10, right: 310, width: 300, height: 100, x: 10, y: 100 } as DOMRect);
@@ -1266,7 +1275,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("calculates index from final drop coordinates when moving between different content areas without intervening dragover (same-origin)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="area1" data-pb-area="area1">
         <div id="a1_b0" data-pb-block-index="0">Area 1 Block 0</div>
       </div>
@@ -1274,7 +1283,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
         <div id="a2_b0" data-pb-block-index="0">Area 2 Block 0</div>
         <div id="a2_b1" data-pb-block-index="1">Area 2 Block 1</div>
       </div>
-    `;
+    `);
     const a1_b0 = document.getElementById("a1_b0")!;
     const a2_b0 = document.getElementById("a2_b0")!;
     const a2_b1 = document.getElementById("a2_b1")!;
@@ -1308,11 +1317,11 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("calculates index from final drop coordinates in drop-at rather than stale drag-at index (cross-origin)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
       </div>
-    `;
+    `);
     const b0 = document.getElementById("b0")!;
     b0.getBoundingClientRect = () => ({ top: 100, bottom: 200, left: 10, right: 310, width: 300, height: 100, x: 10, y: 100 } as DOMRect);
     (document as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint = () => b0;
@@ -1335,14 +1344,14 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("calculates index from final drop-at coordinates when drop-at lands on a different zone than drag-at (cross-origin)", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="area1" data-pb-area="area1">
         <div id="a1_b0" data-pb-block-index="0">Area 1 Block 0</div>
       </div>
       <div id="area2" data-pb-area="area2">
         <div id="a2_b0" data-pb-block-index="0">Area 2 Block 0</div>
       </div>
-    `;
+    `);
     const a1_b0 = document.getElementById("a1_b0")!;
     const a2_b0 = document.getElementById("a2_b0")!;
 
@@ -1372,7 +1381,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("positions add-block chip at bottom-center of empty content area and posts add-block with omitted index", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="emptyArea" data-pb-area="emptyArea"></div>`;
+    setBody(`<div id="emptyArea" data-pb-area="emptyArea"></div>`);
     const emptyArea = document.getElementById("emptyArea")!;
     emptyArea.getBoundingClientRect = () => ({
       top: 100,
@@ -1422,7 +1431,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("highlights empty area on dragover without showing line drop indicator and drops with omitted index", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="emptyArea" data-pb-area="emptyArea"></div>`;
+    setBody(`<div id="emptyArea" data-pb-area="emptyArea"></div>`);
     const emptyArea = document.getElementById("emptyArea")!;
     emptyArea.getBoundingClientRect = () => ({
       top: 100,
@@ -1462,7 +1471,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("cross-origin drop-at on empty area posts paperboy:drop with omitted index", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div id="emptyArea" data-pb-area="emptyArea"></div>`;
+    setBody(`<div id="emptyArea" data-pb-area="emptyArea"></div>`);
     const emptyArea = document.getElementById("emptyArea")!;
     (document as unknown as { elementFromPoint: (x: number, y: number) => Element | null }).elementFromPoint = () => emptyArea;
 
@@ -1480,7 +1489,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("inner-area drop never uses outer-area insertion index after dragover in outer area", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="outerArea" data-pb-area="outerArea">
         <div id="out_b0" data-pb-block-index="0">Outer 0</div>
         <div id="out_b1" data-pb-block-index="1">
@@ -1490,7 +1499,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
           </div>
         </div>
       </div>
-    `;
+    `);
     const out_b0 = document.getElementById("out_b0")!;
     const in_b1 = document.getElementById("in_b1")!;
 
@@ -1528,7 +1537,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("outer-area drop never uses inner-area insertion index after dragover in inner area", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="outerArea" data-pb-area="outerArea">
         <div id="out_b0" data-pb-block-index="0">Outer 0</div>
         <div id="out_b1" data-pb-block-index="1">
@@ -1537,7 +1546,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
           </div>
         </div>
       </div>
-    `;
+    `);
     const out_b0 = document.getElementById("out_b0")!;
     const in_b0 = document.getElementById("in_b0")!;
 
@@ -1569,11 +1578,11 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("clears dragPayload, dropZone, and indicator on dragend", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="area" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">Block 0</div>
       </div>
-    `;
+    `);
     const area = document.getElementById("area")!;
     const b0 = document.getElementById("b0")!;
     b0.getBoundingClientRect = () => ({ top: 100, bottom: 200, left: 10, right: 310, width: 300, height: 100, x: 10, y: 100 } as DOMRect);
@@ -1606,10 +1615,10 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("clears dropZone when dragleave leaves drop zone to another area", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="area1" data-pb-area="area1"><p id="p1">Area 1</p></div>
       <div id="area2" data-pb-area="area2"><p id="p2">Area 2</p></div>
-    `;
+    `);
     const area1 = document.getElementById("area1")!;
     const p1 = document.getElementById("p1")!;
     const p2 = document.getElementById("p2")!;
@@ -1635,7 +1644,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("clears prior window listeners if re-initialized after style node was removed without teardown", () => {
     const target = makeTarget();
-    document.body.innerHTML = `<div data-pb-field="title">Title</div>`;
+    setBody(`<div data-pb-field="title">Title</div>`);
     const title = document.querySelector("[data-pb-field]")!;
 
     initPreviewBridge({ target, badge: false });
@@ -1655,7 +1664,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("includes ancestor path when dropping into a two-level nested content area", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="mainArea" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">
           <div id="columnsArea" data-pb-area="columnsArea">
@@ -1667,7 +1676,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
           </div>
         </div>
       </div>
-    `;
+    `);
     const teardown = initPreviewBridge({ target, badge: false });
     const payload = { kind: "block", documentId: "doc1", blockType: "CardBlock" };
 
@@ -1698,7 +1707,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("includes ancestor path on cross-origin drop-at into a nested content area", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="mainArea" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">
           <div id="columnsArea" data-pb-area="columnsArea">
@@ -1710,7 +1719,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
           </div>
         </div>
       </div>
-    `;
+    `);
     const teardown = initPreviewBridge({ target, badge: false });
     const payload = { kind: "block", documentId: "doc1", blockType: "CardBlock" };
 
@@ -1737,7 +1746,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("includes ancestor path when clicking add-block chip on a nested content area", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="mainArea" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">
           <div id="columnsArea" data-pb-area="columnsArea">
@@ -1745,12 +1754,12 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
           </div>
         </div>
       </div>
-    `;
+    `);
     const teardown = initPreviewBridge({ target, badge: false });
     const pInner = document.getElementById("pInner")!;
 
     pInner.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
-    const chip = document.querySelector(".pb-area-add") as HTMLButtonElement | null;
+    const chip = document.querySelector<HTMLButtonElement>(".pb-area-add");
     expect(chip).toBeTruthy();
 
     target.postMessage.mockClear();
@@ -1769,7 +1778,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
 
   it("includes ancestor path when clicking to edit a field inside a nested block", () => {
     const target = makeTarget();
-    document.body.innerHTML = `
+    setBody(`
       <div id="mainArea" data-pb-area="mainArea">
         <div id="b0" data-pb-block-index="0">
           <div id="columnsArea" data-pb-area="columnsArea">
@@ -1779,7 +1788,7 @@ describe("initPreviewBridge — targeted second review edge cases", () => {
           </div>
         </div>
       </div>
-    `;
+    `);
     const teardown = initPreviewBridge({ target, badge: false });
     const nestedTitle = document.getElementById("nestedTitle")!;
 

@@ -81,7 +81,7 @@ export const RoleGrant = z.object({ role: RoleName, siteId: z.string().nullable(
 export type RoleGrant = z.infer<typeof RoleGrant>;
 
 export const LoginRequest = z.object({
-  email: z.string().email(),
+  email: z.string().check(z.email()),
   // Optional: a 2FA-enabled account logs in passwordless (email → TOTP). Accounts
   // without 2FA must supply a password (the server replies { passwordRequired }).
   password: z.string().min(1).max(200).optional(),
@@ -90,7 +90,7 @@ export type LoginRequest = z.infer<typeof LoginRequest>;
 
 export const SessionUser = z.object({
   id: z.string(),
-  email: z.string().email(),
+  email: z.string().check(z.email()),
   name: z.string(),
   roles: z.array(RoleName),
   permissions: z.array(Permission),

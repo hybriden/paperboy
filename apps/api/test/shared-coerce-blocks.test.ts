@@ -77,7 +77,7 @@ describe("coerceData recurses into content-area inline block data", () => {
       "en",
       resolve,
     );
-    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(isRichTextDoc(inline.body), `body stayed a raw string: ${JSON.stringify(inline.body)}`).toBe(true);
   });
 
@@ -92,25 +92,25 @@ describe("coerceData recurses into content-area inline block data", () => {
       "en",
       resolve,
     );
-    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(inline.hero).toBe("asset123");
   });
 
   it("normalizes an empty-string asset to null inside a block (not a pseudo-id)", () => {
     const out = coerceData(PAGE, { mainArea: [block("CardBlock", { hero: "" })] }, "en", resolve);
-    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(inline.hero).toBeNull();
   });
 
   it("unwraps a self-keyed wrap inside a block ({title: {title: v}})", () => {
     const out = coerceData(PAGE, { mainArea: [block("CardBlock", { title: { title: "Real" } })] }, "en", resolve);
-    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(inline.title).toBe("Real");
   });
 
   it("leaves the block envelope (key/blockType/display/shared/ref) untouched", () => {
     const out = coerceData(PAGE, { mainArea: [block("CardBlock", { title: "T" })] }, "en", resolve);
-    const b = (out.mainArea as Array<Record<string, unknown>>)[0]!;
+    const b = (out.mainArea as Array<Record<string, unknown>>)[0];
     expect(b).toMatchObject({ key: "k1", blockType: "CardBlock", display: "automatic", shared: false, ref: null });
   });
 
@@ -122,7 +122,7 @@ describe("coerceData recurses into content-area inline block data", () => {
 
   it("leaves an unknown blockType's inline data alone rather than guessing", () => {
     const out = coerceData(PAGE, { mainArea: [block("NopeBlock", { body: "## md" })] }, "en", resolve);
-    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(inline.body).toBe("## md");
   });
 
@@ -133,9 +133,9 @@ describe("coerceData recurses into content-area inline block data", () => {
       "en",
       resolve,
     );
-    const outer = (out.area as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const outer = (out.area as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(isRichTextDoc(outer.body)).toBe(true);
-    const inner = (outer.inner as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inner = (outer.inner as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(isRichTextDoc(inner.body)).toBe(true);
   });
 
@@ -155,11 +155,11 @@ describe("coerceData recurses into content-area inline block data", () => {
       resolve,
     );
     // Follow inner[0] down, checking the shallow block coerced and the deepest didn't.
-    let cur = (out.area as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    let cur = (out.area as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(isRichTextDoc(cur.body)).toBe(true); // depth 0: coerced
     let depth = 0;
     while (Array.isArray(cur.inner) && (cur.inner as unknown[]).length) {
-      cur = (cur.inner as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+      cur = (cur.inner as Array<{ inline: Record<string, unknown> }>)[0].inline;
       depth += 1;
     }
     expect(depth).toBe(30); // walked the whole chain
@@ -170,7 +170,7 @@ describe("coerceData recurses into content-area inline block data", () => {
   it("without a resolver, behaves exactly as before (back-compat)", () => {
     const data = { mainArea: [block("CardBlock", { body: "## md" })] };
     const out = coerceData(PAGE, data, "en");
-    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (out.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(inline.body).toBe("## md");
   });
 });

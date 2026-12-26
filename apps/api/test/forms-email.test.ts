@@ -115,7 +115,7 @@ describe("sending", () => {
     const res = await submit(id, { fullName: "Ada <b>Lovelace</b>", email: "ada@example.org", message: "Hello\nthere" });
     expect(res.statusCode, res.body).toBe(202);
     await waitFor(() => inbox.length === 1);
-    const msg = inbox[0]!;
+    const msg = inbox[0];
     expect(msg.to.sort()).toEqual(["sales@example.com", "staff@example.com"]);
     expect(msg.from).toBe("noreply@cms.example.com");
     expect(header(msg, "From")).toContain("noreply@cms.example.com");
@@ -127,7 +127,7 @@ describe("sending", () => {
     await settle();
     const [row] = await rows(id);
     expect(row).toMatchObject({ kind: "submission", status: "sent", attempts: 1 });
-    expect(row!.last_error).toContain("not-an-address");
+    expect(row.last_error).toContain("not-an-address");
   });
 
   it("a form without the switch (an existing form), or without recipients, queues nothing", async () => {
@@ -159,7 +159,7 @@ describe("delivery guarantees", () => {
     await settle();
     let [row] = await rows(id);
     expect(row).toMatchObject({ status: "pending", attempts: 1 });
-    expect(row!.last_error).toContain("mailbox unavailable");
+    expect(row.last_error).toContain("mailbox unavailable");
     for (let i = 0; i < 5; i++) {
       await makeDue(id);
       await sendDueMail(s.app.db, cfg);
@@ -191,7 +191,7 @@ describe("delivery guarantees", () => {
     expect(inbox).toHaveLength(1);
 
     const [row] = await rows(id);
-    await raw.sql`UPDATE mail_delivery SET status = 'sending', lease_until = now() - interval '1 second' WHERE id = ${row!.id}`;
+    await raw.sql`UPDATE mail_delivery SET status = 'sending', lease_until = now() - interval '1 second' WHERE id = ${row.id}`;
     expect((await sendDueMail(s.app.db, cfg)).sent).toBe(1);
   });
 
@@ -217,7 +217,7 @@ describe("delivery guarantees", () => {
     await settle();
     const [row] = await rows(id);
     expect(row).toMatchObject({ status: "failed", attempts: 1 });
-    expect(row!.last_error).toContain("No valid recipient");
+    expect(row.last_error).toContain("No valid recipient");
     expect(inbox).toHaveLength(0);
   });
 
@@ -239,11 +239,11 @@ describe("delivery guarantees", () => {
     expect(all.filter((r) => r.kind === "submission" && r.status === "suppressed")).toHaveLength(2);
     const digest = all.filter((r) => r.kind === "digest");
     expect(digest).toHaveLength(1);
-    expect(digest[0]!.status).toBe("pending"); // due at the end of the hour
+    expect(digest[0].status).toBe("pending"); // due at the end of the hour
     await makeDue(id);
     await sendDueMail(s.app.db, cfg);
     await waitFor(() => inbox.length === 4);
-    expect(header(inbox[3]!, "Subject")).toContain("2 more submissions: Busy");
+    expect(header(inbox[3], "Subject")).toContain("2 more submissions: Busy");
   });
 });
 
@@ -260,9 +260,9 @@ describe("header safety", () => {
     await makeDue(id);
     await sendDueMail(s.app.db, cfg);
     expect(inbox).toHaveLength(1);
-    expect(inbox[0]!.to).toEqual(["staff@example.com"]);
-    expect(header(inbox[0]!, "Reply-To")).toBeUndefined();
-    const headers = inbox[0]!.raw.split("\r\n\r\n")[0]!;
+    expect(inbox[0].to).toEqual(["staff@example.com"]);
+    expect(header(inbox[0], "Reply-To")).toBeUndefined();
+    const headers = inbox[0].raw.split("\r\n\r\n")[0];
     expect(headers).not.toMatch(/^Bcc:/im);
     expect(headers).not.toContain("evil@example.net");
   });
@@ -309,7 +309,7 @@ describe("configuration and dialects", () => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response('{"id":"re_123"}', { status: 200 }));
     const msg = { from: { name: "CMS", address: "a@b.no" }, replyTo: { address: "v@x.no" }, to: [{ address: "s@x.no" }], subject: "S", text: "T", html: "<p>T</p>" };
     expect(await sendMail({ kind: "resend", apiKey: "re_key" }, msg, 30_000, "mail_row1")).toEqual({ id: "re_123" });
-    const [url, init] = spy.mock.calls[0]!;
+    const [url, init] = spy.mock.calls[0];
     // A retry of the same row is deduplicated by Resend.
     expect((init!.headers as Record<string, string>)["idempotency-key"]).toBe("mail_row1");
     expect(url).toBe("https://api.resend.com/emails");
@@ -322,7 +322,7 @@ describe("configuration and dialects", () => {
 
   it("migration 0039 adds the switch to an existing Form type, once, and leaves its forms off", async () => {
     const def = async () =>
-      ((await raw.sql`SELECT definition FROM content_type WHERE name = 'Form'`) as unknown as { definition: { fields: { name: string; helpText?: string; defaultValue?: boolean }[] } }[])[0]!.definition.fields;
+      ((await raw.sql`SELECT definition FROM content_type WHERE name = 'Form'`) as unknown as { definition: { fields: { name: string; helpText?: string; defaultValue?: boolean }[] } }[])[0].definition.fields;
     // An instance that installed Form before 0039: no switch, the old help text.
     await raw.sql`UPDATE content_type SET definition = jsonb_set(definition, '{fields}',
       (SELECT jsonb_agg(CASE WHEN f->>'name' = 'notifyEmail' THEN f || '{"helpText":"old"}' ELSE f END) FROM jsonb_array_elements(definition->'fields') f WHERE f->>'name' <> 'notifyByEmail'))
@@ -379,8 +379,8 @@ describe("Settings → Email (part B)", () => {
     expect(saved.body).not.toContain("hunter2");
     expect((await mail("GET", "")).body).not.toContain("hunter2");
     const audit = (await raw.sql`SELECT detail::text AS d FROM audit_log WHERE action = 'site.mail_config' ORDER BY id DESC LIMIT 1`) as unknown as { d: string }[];
-    expect(audit[0]!.d).not.toContain("hunter2");
-    expect(audit[0]!.d).toContain('"secretSet": true');
+    expect(audit[0].d).not.toContain("hunter2");
+    expect(audit[0].d).toContain('"secretSet": true');
   });
 
   it("a saved secret follows its endpoint: a new host or provider without it drops it, and env credentials are never borrowed", async () => {
@@ -414,8 +414,8 @@ describe("Settings → Email (part B)", () => {
     const ok = (await mail("POST", "/test", {})).json();
     expect(ok).toMatchObject({ ok: true, to: "admin@paperboy.test", source: "db" });
     expect(inbox).toHaveLength(1);
-    expect(inbox[0]!.to).toEqual(["admin@paperboy.test"]);
-    expect(header(inbox[0]!, "Subject")).toBe("Paperboy test email");
+    expect(inbox[0].to).toEqual(["admin@paperboy.test"]);
+    expect(header(inbox[0], "Subject")).toBe("Paperboy test email");
     reject = "relay access denied";
     const bad = (await mail("POST", "/test", {})).json();
     expect(bad.ok).toBe(false);
@@ -427,10 +427,10 @@ describe("Settings → Email (part B)", () => {
     const { id } = await createForm("Allowlisted", { notifyEmail: "staff@example.com, outside@other.org" });
     await submit(id, { fullName: "A", email: "a@example.org" });
     await waitFor(() => inbox.length === 1);
-    expect(inbox[0]!.from).toBe("saved@example.com");
-    expect(inbox[0]!.to).toEqual(["staff@example.com"]);
+    expect(inbox[0].from).toBe("saved@example.com");
+    expect(inbox[0].to).toEqual(["staff@example.com"]);
     await settle();
-    expect((await rows(id))[0]!.last_error).toContain("outside@other.org (domain not allowed)");
+    expect((await rows(id))[0].last_error).toContain("outside@other.org (domain not allowed)");
   });
 
   it("the Forms list says who hears about each form and how the last email went", async () => {
@@ -439,7 +439,7 @@ describe("Settings → Email (part B)", () => {
     await submit(on, { fullName: "A", email: "a@example.org" });
     await waitFor(() => inbox.length === 1);
     await settle();
-    const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/forms", headers: authHeaders(admin) })).json() as { formId: string; notify: Record<string, unknown> }[];
+    const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/forms", headers: authHeaders(admin) })).json<{ formId: string; notify: Record<string, unknown> }[]>();
     expect(list.find((f) => f.formId === on)!.notify).toMatchObject({ published: true, email: "on", recipients: "staff@example.com", webhooks: true, lastEmail: { status: "sent" } });
     expect(list.find((f) => f.formId === off)!.notify).toMatchObject({ email: "off", webhooks: false, lastEmail: null });
   });

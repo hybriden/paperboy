@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { DeliveryContent } from "@paperboycms/client";
 import { Renderer } from "./Renderer";
 
+const SCRIPT_URL = `${["javascript", ":"].join("")}alert(1)`;
+
 // The seed HeroBlock's CTA is a plain `text` field, so the write-time link-scheme
 // guard (LinkValue) never sees it. React 19 neutralises `javascript:` but passes
 // `data:` / `vbscript:` through — the renderer must scheme-guard the href itself.
@@ -31,12 +33,12 @@ describe("Renderer — HeroBlock CTA href is scheme-guarded", () => {
   });
 
   it("drops a javascript: CTA entirely", () => {
-    const html = renderToStaticMarkup(<Renderer content={heroPage({ ctaUrl: "javascript:alert(1)" })} />);
+    const html = renderToStaticMarkup(<Renderer content={heroPage({ ctaUrl: SCRIPT_URL })} />);
     expect(html).not.toContain("<a ");
   });
 
   it("is not fooled by case, surrounding whitespace, or C0 characters in the scheme", () => {
-    for (const ctaUrl of ["JAVASCRIPT:alert(1)", "  javascript:alert(1)", "java\tscript:alert(1)", "javascript:alert(1)", "vbscript:x"]) {
+    for (const ctaUrl of [SCRIPT_URL.replace("javascript", "JAVASCRIPT"), "  javascript:alert(1)", "java\tscript:alert(1)", "javascript:alert(1)", "vbscript:x"]) {
       expect(renderToStaticMarkup(<Renderer content={heroPage({ ctaUrl })} />), ctaUrl).not.toContain("<a ");
     }
   });

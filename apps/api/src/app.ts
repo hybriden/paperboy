@@ -39,7 +39,9 @@ import {
 } from "fastify-type-provider-zod";
 import { ZodError } from "zod";
 import { isAdminSpaPath, registerAdminSpa } from "./admin-spa.js";
-import { type Env, parseTrustProxy } from "./env.js";
+import { clientAddressOptions } from "./client-address.js";
+import type { Env } from "./env.js";
+import { errorField, errorMessage } from "./errors.js";
 import { registerMcpForward } from "./mcp-forward.js";
 import { registerAiRoutes } from "./routes/ai.js";
 import { registerAuthRoutes } from "./routes/auth.js";
@@ -55,6 +57,8 @@ import { registerManageRoutes } from "./routes/manage.js";
 import { registerUploadRoutes } from "./routes/uploads.js";
 import "./types.js";
 
+export { stripForwardedPorts } from "./client-address.js";
+
 export interface BuildOptions {
   env: Env;
   /** Inject a db (tests); otherwise created from env.DATABASE_URL. */
@@ -66,22 +70,8 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   const serverOpts: FastifyServerOptions = {
     // A custom `err` serializer so a DrizzleQueryError can't log bound params
     // (which include the session token) — see ./logging.ts.
-    logger: (env.NODE_ENV === "test" ? false : { level: "info", serializers: { err: safeErrSerializer } }) as FastifyServerOptions["logger"],
-    // Configurable trusted-proxy boundary (M9). Defaults to trusting NOTHING;
-    // operators pin the CIDRs or presets of the proxies actually in front, so
-    // req.ip can't be spoofed via X-Forwarded-For. A HOP COUNT is refused —
-    // parseTrustProxy explains why. (req.ip backs the IP rate-limits and audit
-    // IPs, and request.host/protocol back generated URLs and cookie decisions.)
-    trustProxy: parseTrustProxy(env.TRUST_PROXY),
-    // Azure's front end forwards "203.0.113.7:9577". With the port, req.ip changed
-    // per connection, so per-IP limits counted connections. req.ip is computed
-    // from this header on read; rewriteUrl runs before anything reads it, the
-    // "incoming request" log line included (an onRequest hook ran after it).
-    rewriteUrl: (raw) => {
-      const xff = raw.headers["x-forwarded-for"];
-      if (typeof xff === "string" && xff.includes(":")) raw.headers["x-forwarded-for"] = stripForwardedPorts(xff);
-      return raw.url ?? "/";
-    },
+    logger: env.NODE_ENV === "test" ? false : { level: "info", serializers: { err: safeErrSerializer } },
+    ...clientAddressOptions(env.TRUST_PROXY),
   };
   const app = Fastify(serverOpts).withTypeProvider<ZodTypeProvider>();
 
@@ -92,9 +82,12 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   // close). Close it on app shutdown so connections aren't leaked — harmless for a
   // long-lived prod app, but essential for the test suite, where dozens of apps are
   // built and torn down against one Postgres (else: "too many clients already").
-  const owned = opts.db ? null : createDb(env.DATABASE_URL, { max: env.DATABASE_POOL_MAX });
-  const db = opts.db ?? owned!.db;
-  if (owned) app.addHook("onClose", async () => owned.sql.end());
+  const openOwnDb = (): FastifyInstance["db"] => {
+    const owned = createDb(env.DATABASE_URL, { max: env.DATABASE_POOL_MAX });
+    app.addHook("onClose", async () => owned.sql.end());
+    return owned.db;
+  };
+  const db = opts.db ?? openOwnDb();
   app.decorate("db", db);
   app.decorate("cookieSecure", env.COOKIE_SECURE);
   app.decorate("cookieName", env.COOKIE_SECURE ? "__Host-paperboy_sid" : "paperboy_sid");
@@ -231,16 +224,16 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     if (err instanceof ZodError) {
       return reply.code(422).send({ error: "validation_error", message: err.message, issues: err.issues });
     }
-    if ((err as { statusCode?: number }).statusCode === 429) {
+    const sc = errorField(err, "statusCode");
+    if (sc === 429) {
       return reply.code(429).send({ error: "rate_limited", message: "Too many requests" });
     }
-    if ((err as { validation?: unknown }).validation) {
-      return reply.code(422).send({ error: "validation_error", message: (err as Error).message });
+    if (errorField(err, "validation")) {
+      return reply.code(422).send({ error: "validation_error", message: errorMessage(err) });
     }
     // Honor 4xx from plugins (e.g. @fastify/multipart "file too large" → 413).
-    const sc = (err as { statusCode?: number }).statusCode;
-    if (sc && sc >= 400 && sc < 500) {
-      return reply.code(sc).send({ error: "request_error", message: (err as Error).message });
+    if (typeof sc === "number" && sc >= 400 && sc < 500) {
+      return reply.code(sc).send({ error: "request_error", message: errorMessage(err) });
     }
     // Safety net for a driver error that escaped the query layer: every "does it
     // exist?" pre-check races, and the loser's unique/FK violation is a client
@@ -376,12 +369,4 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   }
 
   return app;
-}
-
-/** "203.0.113.7:9577, [2001:db8::1]:443" → "203.0.113.7, 2001:db8::1"; a bare IPv6 is left alone. */
-export function stripForwardedPorts(xff: string): string {
-  return xff
-    .split(",")
-    .map((hop) => hop.trim().replace(/^\[([^\]]+)\](?::\d+)?$/, "$1").replace(/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/, "$1"))
-    .join(", ");
 }

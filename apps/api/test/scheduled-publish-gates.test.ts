@@ -33,7 +33,7 @@ describe("scheduled publish honours the same gates as publish", () => {
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     ed = await login(s.app, "editor@paperboy.test", "Editor!Passw0rd");
     author = await login(s.app, "author@paperboy.test", "Author!Passw0rd");
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) })).json<Array<{ id: string; email: string }>>();
     editorId = users.find((u) => u.email === "editor@paperboy.test")!.id;
     adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
   });
@@ -115,8 +115,8 @@ describe("scheduled publish honours the same gates as publish", () => {
   it("an agent's restore_version flags the restored draft for review", async () => {
     await setAgentReviewRequired(s.app.db, await getAccessContext(s.app.db, adminId), true);
     const id = await page("Restore Target");
-    const versions = (await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}/versions?locale=en`, headers: authHeaders(ed) })).json() as Array<{ id: number }>;
-    const restored = await restoreVersion(s.app.db, await mcpCtx(), id, "en", versions[versions.length - 1]!.id);
+    const versions = (await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}/versions?locale=en`, headers: authHeaders(ed) })).json<Array<{ id: number }>>();
+    const restored = await restoreVersion(s.app.db, await mcpCtx(), id, "en", versions[versions.length - 1].id);
     expect(restored.needsReview).toBe(true);
   });
 

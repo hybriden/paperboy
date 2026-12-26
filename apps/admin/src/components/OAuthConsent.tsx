@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api } from "../lib/api.js";
+import { api, type OAuthConsentRequest } from "../lib/api.js";
+import { errorMessage } from "../lib/narrow.js";
 import { useUser } from "../lib/user.js";
 
 /**
@@ -17,10 +18,30 @@ import { useUser } from "../lib/user.js";
 /** The authorization-request parameters, forwarded verbatim to the API. */
 const PARAMS = ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "resource", "scope"];
 
+type Consent = Extract<OAuthConsentRequest, { client: unknown }>;
+
+/** The site the user was last working in, when they may pick it. */
+function defaultSiteId({ sites, activeSiteId }: Consent): string | null {
+  return (sites.find((s) => s.id === activeSiteId) ?? sites[0])?.id ?? null;
+}
+
+function hostOf(redirectUri: string): string {
+  try {
+    return new URL(redirectUri).host || redirectUri;
+  } catch {
+    return redirectUri;
+  }
+}
+
 export function OAuthConsent() {
   const { user } = useUser();
   const search = new URLSearchParams(window.location.search);
-  const params = Object.fromEntries(PARAMS.filter((k) => search.has(k)).map((k) => [k, search.get(k)!]));
+  const params = Object.fromEntries(
+    PARAMS.flatMap((key) => {
+      const value = search.get(key);
+      return value === null ? [] : [[key, value] as const];
+    }),
+  );
   const query = new URLSearchParams(params).toString();
 
   const request = useQuery({ queryKey: ["oauth-request", query], queryFn: ({ signal }) => api.oauthRequest(query, signal), retry: false });
@@ -36,26 +57,19 @@ export function OAuthConsent() {
   }, [data]);
 
   const consent = data && "client" in data ? data : null;
-  // Default to the site the user was last working in, when they may pick it.
-  const chosen = site !== undefined ? site : consent && (consent.sites.find((s) => s.id === consent.activeSiteId)?.id ?? consent.sites[0]?.id ?? null);
+  const defaultSite = consent && defaultSiteId(consent);
+  const chosen = site === undefined ? defaultSite : site;
 
   async function decide(approve: boolean) {
     setBusy(true);
     setError(null);
     try {
-      const { redirectTo } = await api.oauthDecide(params, approve, chosen ?? null);
+      const { redirectTo } = await api.oauthDecide(params, approve, chosen);
       window.location.assign(redirectTo);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorMessage(e));
       setBusy(false);
     }
-  }
-
-  let redirectHost = "";
-  try {
-    redirectHost = consent ? new URL(consent.client.redirectUri).host || consent.client.redirectUri : "";
-  } catch {
-    redirectHost = consent?.client.redirectUri ?? "";
   }
 
   return (
@@ -70,7 +84,7 @@ export function OAuthConsent() {
 
         {request.isError && (
           <p role="alert" className="rounded-(--radius) border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
-            This connection request can't be used: {(request.error as Error).message}
+            This connection request can't be used: {(request.error).message}
           </p>
         )}
 
@@ -87,7 +101,7 @@ export function OAuthConsent() {
             </h1>
             <p className="mb-6 mt-1.5 text-sm text-muted">
               It will act as <strong className="font-semibold text-fg">{user.name}</strong> ({user.email}), with your roles and permissions, and send
-              its answer to <strong className="font-semibold text-fg">{redirectHost}</strong>.
+              its answer to <strong className="font-semibold text-fg">{hostOf(consent.client.redirectUri)}</strong>.
             </p>
 
             {consent.sites.length === 0 ? (

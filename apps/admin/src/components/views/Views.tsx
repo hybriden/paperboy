@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
+import type { Permission } from "@paperboy/shared";
 import { type DashboardData, api } from "../../lib/api.js";
 import { editPath } from "../../lib/edit-path.js";
 import { Icon } from "../../lib/icons.js";
@@ -66,12 +67,12 @@ function AltTextGaps({ images, total }: { images: DashboardData["imagesMissingAl
       setEditing(null);
       toast.success("Alt text saved");
     },
-    onError: (e) => toast.error("Couldn’t save alt text", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save alt text", (e).message),
   });
   const describe = useMutation({
     mutationFn: (id: string) => api.aiAltText(id),
     onSuccess: (r) => setAlt(r.result),
-    onError: (e) => toast.error("Couldn’t describe the image", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t describe the image", (e).message),
   });
 
   return (
@@ -128,44 +129,245 @@ function AltTextGaps({ images, total }: { images: DashboardData["imagesMissingAl
   );
 }
 
+interface DashSectionProps {
+  /** Undefined until the dashboard has loaded. */
+  data: DashboardData | undefined;
+  loading: boolean;
+}
+
+/** What was I doing? Unpublished drafts, newest edits first. */
+function InProgress({ data: d, loading }: DashSectionProps) {
+  const navigate = useNavigate();
+  return (
+    <DashSection title="In progress" hint="Drafts with unpublished changes — click to resume.">
+      {loading && <SkeletonRows rows={3} />}
+      {d && d.wip.length === 0 && <EmptyRow>Nothing in progress — every change is published.</EmptyRow>}
+      {d?.wip.map((w) => (
+        <button
+          key={`${w.documentId}:${w.locale}`}
+          onClick={() => navigate(editPath(w.documentId, w.locale))}
+          className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm transition-colors last:border-0 hover:bg-canvas"
+        >
+          {w.kind === "block" ? <Icon.Block width={16} height={16} className="shrink-0 text-muted" /> : <Icon.File width={16} height={16} className="shrink-0 text-muted" />}
+          <span className="min-w-0 flex-1 truncate font-medium text-fg">{w.name}</span>
+          <span className="hidden font-mono text-xs text-muted sm:inline">{w.locale}</span>
+          <Badge tone={w.change === "new" ? "caution" : "primary"}>{w.change === "new" ? "draft" : "edited"}</Badge>
+          <span className="tnum w-20 shrink-0 text-right text-xs text-muted">{relativeTime(w.at)}</span>
+        </button>
+      ))}
+      {d && d.wipTotal > d.wip.length && (
+        <p className="border-t border-line px-4 py-2 text-xs text-muted">+ {d.wipTotal - d.wip.length} more drafts</p>
+      )}
+    </DashSection>
+  );
+}
+
+/** Timed go-lives and expiries — the invisible queue, made visible. */
+function Scheduled({ data: d, loading }: DashSectionProps) {
+  const navigate = useNavigate();
+  return (
+    <DashSection title="Scheduled publishing" hint="Upcoming timed go-lives and expiries.">
+      {loading && <SkeletonRows rows={3} />}
+      {d && d.scheduled.length === 0 && <EmptyRow>Nothing scheduled.</EmptyRow>}
+      {d?.scheduled.map((sch) => (
+        <button
+          key={`${sch.documentId}:${sch.locale}:${sch.action}`}
+          onClick={() => navigate(editPath(sch.documentId, sch.locale))}
+          className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm transition-colors last:border-0 hover:bg-canvas"
+        >
+          <Icon.File width={16} height={16} className="shrink-0 text-muted" />
+          <span className="min-w-0 flex-1 truncate font-medium text-fg">{sch.name}</span>
+          <Badge tone={sch.action === "publish" ? "positive" : "critical"}>{sch.action === "publish" ? "goes live" : "expires"}</Badge>
+          <span className="tnum shrink-0 text-xs text-muted">{scheduleTime(sch.at)}</span>
+        </button>
+      ))}
+    </DashSection>
+  );
+}
+
+/** Per-language coverage: the missing pages themselves, each a click away from the editor at that locale — where
+ *  the "Translate from …" offer creates the AI-translated draft. */
+function Translations({ data: d, loading }: DashSectionProps) {
+  const navigate = useNavigate();
+  const gaps = (d?.translation ?? []).filter((t) => t.missing > 0);
+  return (
+    <DashSection title="Translations" hint="Open a page to create its translation draft.">
+      {loading && <SkeletonRows rows={2} />}
+      {d && gaps.length === 0 && <EmptyRow>Every page exists in all languages.</EmptyRow>}
+      {gaps.map((t) => (
+        <div key={t.locale} className="border-b border-line last:border-0">
+          <div className="flex items-center gap-3 bg-canvas/50 px-4 py-2 text-sm">
+            <span className="font-mono text-xs text-muted">{t.locale}</span>
+            <span className="min-w-0 flex-1 truncate font-medium text-fg">{t.displayName}</span>
+            <span className="tnum text-xs text-muted">{t.missing} {t.missing === 1 ? "page" : "pages"} not translated</span>
+          </div>
+          {t.pages.map((p) => (
+            <button
+              key={p.documentId}
+              onClick={() => navigate(editPath(p.documentId, t.locale))}
+              className="flex w-full items-center gap-3 px-4 py-2 pl-9 text-left text-sm transition-colors hover:bg-canvas"
+            >
+              <Icon.File width={14} height={14} className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate text-fg">{p.name}</span>
+              <span className="text-xs text-accent">Translate →</span>
+            </button>
+          ))}
+          {t.missing > t.pages.length && (
+            <p className="px-4 py-1.5 pl-9 text-xs text-muted">+ {t.missing - t.pages.length} more</p>
+          )}
+        </div>
+      ))}
+    </DashSection>
+  );
+}
+
+/** The unused blocks themselves: open one to place it on a page or trash it. */
+function UnusedBlocks({ rows, total }: { rows: DashboardData["unusedBlocksList"]; total: number }) {
+  const navigate = useNavigate();
+  return (
+    <div className="border-b border-line last:border-0">
+      <div className="flex items-center gap-3 bg-canvas/50 px-4 py-2 text-sm">
+        <span className="tnum text-base font-semibold text-fg">{total}</span>
+        <span className="min-w-0 flex-1 truncate text-fg">{total === 1 ? "unused shared block" : "unused shared blocks"}</span>
+        <span className="text-xs text-muted">not placed on any page</span>
+      </div>
+      {rows.map((b) => (
+        <button
+          key={b.documentId}
+          onClick={() => navigate(`/edit/${b.documentId}`)}
+          className="flex w-full items-center gap-3 px-4 py-2 pl-9 text-left text-sm transition-colors hover:bg-canvas"
+        >
+          <Icon.Block width={14} height={14} className="shrink-0 text-muted" />
+          <span className="min-w-0 flex-1 truncate text-fg">{b.name}</span>
+          <code className="rounded bg-line/70 px-1 font-mono text-[11px] text-muted">{b.type}</code>
+          <span className="text-xs text-accent">Review →</span>
+        </button>
+      ))}
+      {total > rows.length && (
+        <p className="px-4 py-1.5 pl-9 text-xs text-muted">+ {total - rows.length} more</p>
+      )}
+    </div>
+  );
+}
+
+/** The empty types themselves: open one in the model editor, where an unused type can be deleted (or keep it and create its first content). */
+function EmptyTypes({ rows, total }: { rows: DashboardData["emptyTypesList"]; total: number }) {
+  const navigate = useNavigate();
+  return (
+    <div className="border-b border-line last:border-0">
+      <div className="flex items-center gap-3 bg-canvas/50 px-4 py-2 text-sm">
+        <span className="tnum text-base font-semibold text-fg">{total}</span>
+        <span className="min-w-0 flex-1 truncate text-fg">{total === 1 ? "content type without content" : "content types without content"}</span>
+        <span className="text-xs text-muted">create its first content, or delete it</span>
+      </div>
+      {rows.map((t) => (
+        <button
+          key={t.name}
+          onClick={() => navigate(`/settings#model:${t.name}`)}
+          className="flex w-full items-center gap-3 px-4 py-2 pl-9 text-left text-sm transition-colors hover:bg-canvas"
+        >
+          {t.kind === "block" ? <Icon.Block width={14} height={14} className="shrink-0 text-muted" /> : <Icon.File width={14} height={14} className="shrink-0 text-muted" />}
+          <span className="min-w-0 flex-1 truncate text-fg">{t.displayName}</span>
+          <code className="rounded bg-line/70 px-1 font-mono text-[11px] text-muted">{t.name}</code>
+          <span className="rounded bg-canvas px-1.5 py-0.5 text-[11px] text-muted">{t.kind}</span>
+          <span className="text-xs text-accent">Open in model →</span>
+        </button>
+      ))}
+      {total > rows.length && (
+        <p className="px-4 py-1.5 pl-9 text-xs text-muted">+ {total - rows.length} more</p>
+      )}
+    </div>
+  );
+}
+
+interface HousekeepingItem {
+  label: string;
+  count: number;
+  to: string;
+  alarm?: boolean;
+}
+
+// Unused blocks and empty types render as their own groups below (the items
+// themselves, not a bare count) — only trash and webhooks stay simple rows.
+function housekeepingItems(hk: DashboardData["housekeeping"]): HousekeepingItem[] {
+  const items: HousekeepingItem[] = [{ label: hk.trash === 1 ? "item in trash" : "items in trash", count: hk.trash, to: "/trash" }];
+  if (hk.failingWebhooks != null) {
+    items.push({ label: hk.failingWebhooks === 1 ? "failing webhook" : "failing webhooks", count: hk.failingWebhooks, to: "/settings#webhooks", alarm: true });
+  }
+  return items;
+}
+
+/** Tidy-up signals: trash, orphans, alt-text gaps, dead webhooks. */
+function Housekeeping({ data: d, loading }: DashSectionProps) {
+  const navigate = useNavigate();
+  if (!d) return <DashSection title="Housekeeping">{loading && <SkeletonRows rows={2} />}</DashSection>;
+  const hk = d.housekeeping;
+  const attention = housekeepingItems(hk).filter((i) => i.count > 0);
+  const tidy = attention.length === 0 && d.imagesMissingAlt.length === 0 && hk.unusedBlocks === 0 && hk.emptyTypes === 0;
+  return (
+    <DashSection title="Housekeeping">
+      {tidy && <EmptyRow>All tidy — nothing needs attention.</EmptyRow>}
+      {d.imagesMissingAlt.length > 0 && <AltTextGaps images={d.imagesMissingAlt} total={hk.missingAlt} />}
+      {hk.unusedBlocks > 0 && <UnusedBlocks rows={d.unusedBlocksList} total={hk.unusedBlocks} />}
+      {hk.emptyTypes > 0 && <EmptyTypes rows={d.emptyTypesList} total={hk.emptyTypes} />}
+      {attention.map((item) => (
+        <button
+          key={item.label}
+          onClick={() => navigate(item.to)}
+          className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm transition-colors last:border-0 hover:bg-canvas"
+        >
+          <span className={`tnum text-base font-semibold ${item.alarm ? "text-danger" : "text-fg"}`}>{item.count}</span>
+          <span className="min-w-0 flex-1 truncate text-fg">{item.label}</span>
+          <Icon.Chevron width={14} height={14} className="shrink-0 text-muted" />
+        </button>
+      ))}
+    </DashSection>
+  );
+}
+
+function RunningExperiments() {
+  const navigate = useNavigate();
+  const experiments = useQuery({ queryKey: ["experiments", "all"], queryFn: ({ signal }) => api.experiments({}, signal) });
+  const experimentSettings = useQuery({ queryKey: ["experiment-settings"], queryFn: ({ signal }) => api.experimentSettings(signal) });
+  // Running ones, plus agent-made ones waiting for a human to review and start.
+  const liveExperiments = (experiments.data ?? []).filter((e) => e.status === "running" || (e.needsReview && e.status !== "ended"));
+  const overdue = new Set(experimentSettings.data?.overdue ?? []);
+  return (
+    <DashSection title="Running experiments" hint="A/B tests live on the site, and agent-made ones waiting for review.">
+      {experiments.isLoading && <SkeletonRows rows={2} />}
+      {experiments.isSuccess && liveExperiments.length === 0 && <EmptyRow>No experiments running.</EmptyRow>}
+      {liveExperiments.map((e) => (
+        <button
+          key={e.id}
+          onClick={() => navigate(experimentLink(e))}
+          className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-3 text-left text-sm transition-colors last:border-0 hover:bg-canvas"
+        >
+          <Icon.File width={16} height={16} className="shrink-0 text-muted" />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium text-fg">{e.name}</span>
+            <span className="text-muted"> · {e.pageName ?? e.documentId}</span>
+          </span>
+          {overdue.has(e.id) && <Badge tone="critical">running over {experimentSettings.data?.warnDays} days</Badge>}
+          {e.needsReview && <Badge tone="caution">agent-made · needs review</Badge>}
+          <Badge tone={e.status === "running" ? "primary" : "caution"}>{experimentBadge(e)}</Badge>
+        </button>
+      ))}
+    </DashSection>
+  );
+}
+
 export function DashboardView() {
   const { setCrumb } = useOutletContext<ShellOutlet>();
-  const navigate = useNavigate();
   useEffect(() => setCrumb(null), [setCrumb]);
 
   const tree = useQuery({ queryKey: ["tree", "root"], queryFn: ({ signal }) => api.tree(undefined, signal) });
   const types = useQuery({ queryKey: ["content-types"], queryFn: ({ signal }) => api.contentTypes(signal) });
   const locales = useQuery({ queryKey: ["locales"], queryFn: ({ signal }) => api.locales(signal) });
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: ({ signal }) => api.dashboard(signal) });
-  const experiments = useQuery({ queryKey: ["experiments", "all"], queryFn: ({ signal }) => api.experiments({}, signal) });
-  const experimentSettings = useQuery({ queryKey: ["experiment-settings"], queryFn: ({ signal }) => api.experimentSettings(signal) });
-  // Running ones, plus agent-made ones waiting for a human to review and start.
-  const liveExperiments = (experiments.data ?? []).filter((e) => e.status === "running" || (e.needsReview && e.status !== "ended"));
-  const overdue = new Set(experimentSettings.data?.overdue ?? []);
 
   const nodes = tree.data ?? [];
   const pages = nodes.filter((n) => n.kind === "page");
   const blocks = nodes.filter((n) => n.kind === "block");
-  const d = dash.data;
-  const gaps = (d?.translation ?? []).filter((t) => t.missing > 0);
-  const hk = d?.housekeeping;
-  // Unused blocks and empty types render as their own groups below (the items
-  // themselves, not a bare count) — only trash and webhooks stay simple rows.
-  const housekeepingItems = hk
-    ? ([
-        { label: hk.trash === 1 ? "item in trash" : "items in trash", count: hk.trash, to: "/trash" },
-        ...(hk.failingWebhooks != null
-          ? [{ label: hk.failingWebhooks === 1 ? "failing webhook" : "failing webhooks", count: hk.failingWebhooks, to: "/settings#webhooks", alarm: true }]
-          : []),
-      ] as { label: string; count: number; to: string; alarm?: boolean }[])
-    : [];
-  const attention = housekeepingItems.filter((i) => i.count > 0);
-  const altGaps = d?.imagesMissingAlt ?? [];
-  const unusedBlockRows = d?.unusedBlocksList ?? [];
-  const emptyTypeRows = d?.emptyTypesList ?? [];
-  const tidy = attention.length === 0 && altGaps.length === 0 && (hk?.unusedBlocks ?? 0) === 0 && (hk?.emptyTypes ?? 0) === 0;
-
-  const skeleton = (n: number) => <SkeletonRows rows={n} />;
   // Dateline for the masthead — a newspaper carries the date. Read once, on
   // mount: reading the clock during render is impure (react/purity).
   const [today] = useState(() => new Date().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" }));
@@ -191,171 +393,17 @@ export function DashboardView() {
         </div>
 
         <div className="mb-8 grid gap-8 lg:grid-cols-2">
-          {/* What was I doing? Unpublished drafts, newest edits first. */}
-          <DashSection title="In progress" hint="Drafts with unpublished changes — click to resume.">
-            {dash.isLoading && skeleton(3)}
-            {d && d.wip.length === 0 && <EmptyRow>Nothing in progress — every change is published.</EmptyRow>}
-            {d?.wip.map((w) => (
-              <button
-                key={`${w.documentId}:${w.locale}`}
-                onClick={() => navigate(editPath(w.documentId, w.locale))}
-                className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm transition-colors last:border-0 hover:bg-canvas"
-              >
-                {w.kind === "block" ? <Icon.Block width={16} height={16} className="shrink-0 text-muted" /> : <Icon.File width={16} height={16} className="shrink-0 text-muted" />}
-                <span className="min-w-0 flex-1 truncate font-medium text-fg">{w.name}</span>
-                <span className="hidden font-mono text-xs text-muted sm:inline">{w.locale}</span>
-                <Badge tone={w.change === "new" ? "caution" : "primary"}>{w.change === "new" ? "draft" : "edited"}</Badge>
-                <span className="tnum w-20 shrink-0 text-right text-xs text-muted">{relativeTime(w.at)}</span>
-              </button>
-            ))}
-            {d && d.wipTotal > d.wip.length && (
-              <p className="border-t border-line px-4 py-2 text-xs text-muted">+ {d.wipTotal - d.wip.length} more drafts</p>
-            )}
-          </DashSection>
-
-          {/* Timed go-lives and expiries — the invisible queue, made visible. */}
-          <DashSection title="Scheduled publishing" hint="Upcoming timed go-lives and expiries.">
-            {dash.isLoading && skeleton(3)}
-            {d && d.scheduled.length === 0 && <EmptyRow>Nothing scheduled.</EmptyRow>}
-            {d?.scheduled.map((sch) => (
-              <button
-                key={`${sch.documentId}:${sch.locale}:${sch.action}`}
-                onClick={() => navigate(editPath(sch.documentId, sch.locale))}
-                className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm transition-colors last:border-0 hover:bg-canvas"
-              >
-                <Icon.File width={16} height={16} className="shrink-0 text-muted" />
-                <span className="min-w-0 flex-1 truncate font-medium text-fg">{sch.name}</span>
-                <Badge tone={sch.action === "publish" ? "positive" : "critical"}>{sch.action === "publish" ? "goes live" : "expires"}</Badge>
-                <span className="tnum shrink-0 text-xs text-muted">{scheduleTime(sch.at)}</span>
-              </button>
-            ))}
-          </DashSection>
+          <InProgress data={dash.data} loading={dash.isLoading} />
+          <Scheduled data={dash.data} loading={dash.isLoading} />
         </div>
 
         <div className="grid gap-8 lg:grid-cols-2">
-          {/* Per-language coverage: the missing pages themselves, each a click
-              away from the editor at that locale — where the "Translate from …"
-              offer creates the AI-translated draft. */}
-          <DashSection title="Translations" hint="Open a page to create its translation draft.">
-            {dash.isLoading && skeleton(2)}
-            {d && gaps.length === 0 && <EmptyRow>Every page exists in all languages.</EmptyRow>}
-            {gaps.map((t) => (
-              <div key={t.locale} className="border-b border-line last:border-0">
-                <div className="flex items-center gap-3 bg-canvas/50 px-4 py-2 text-sm">
-                  <span className="font-mono text-xs text-muted">{t.locale}</span>
-                  <span className="min-w-0 flex-1 truncate font-medium text-fg">{t.displayName}</span>
-                  <span className="tnum text-xs text-muted">{t.missing} {t.missing === 1 ? "page" : "pages"} not translated</span>
-                </div>
-                {t.pages.map((p) => (
-                  <button
-                    key={p.documentId}
-                    onClick={() => navigate(editPath(p.documentId, t.locale))}
-                    className="flex w-full items-center gap-3 px-4 py-2 pl-9 text-left text-sm transition-colors hover:bg-canvas"
-                  >
-                    <Icon.File width={14} height={14} className="shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate text-fg">{p.name}</span>
-                    <span className="text-xs text-accent">Translate →</span>
-                  </button>
-                ))}
-                {t.missing > t.pages.length && (
-                  <p className="px-4 py-1.5 pl-9 text-xs text-muted">+ {t.missing - t.pages.length} more</p>
-                )}
-              </div>
-            ))}
-          </DashSection>
-
-          {/* Tidy-up signals: trash, orphans, alt-text gaps, dead webhooks. */}
-          <DashSection title="Housekeeping">
-            {dash.isLoading && skeleton(2)}
-            {d && tidy && <EmptyRow>All tidy — nothing needs attention.</EmptyRow>}
-            {hk && altGaps.length > 0 && <AltTextGaps images={altGaps} total={hk.missingAlt} />}
-            {/* The unused blocks themselves: open one to place it on a page or trash it. */}
-            {hk && hk.unusedBlocks > 0 && (
-              <div className="border-b border-line last:border-0">
-                <div className="flex items-center gap-3 bg-canvas/50 px-4 py-2 text-sm">
-                  <span className="tnum text-base font-semibold text-fg">{hk.unusedBlocks}</span>
-                  <span className="min-w-0 flex-1 truncate text-fg">{hk.unusedBlocks === 1 ? "unused shared block" : "unused shared blocks"}</span>
-                  <span className="text-xs text-muted">not placed on any page</span>
-                </div>
-                {unusedBlockRows.map((b) => (
-                  <button
-                    key={b.documentId}
-                    onClick={() => navigate(`/edit/${b.documentId}`)}
-                    className="flex w-full items-center gap-3 px-4 py-2 pl-9 text-left text-sm transition-colors hover:bg-canvas"
-                  >
-                    <Icon.Block width={14} height={14} className="shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate text-fg">{b.name}</span>
-                    <code className="rounded bg-line/70 px-1 font-mono text-[11px] text-muted">{b.type}</code>
-                    <span className="text-xs text-accent">Review →</span>
-                  </button>
-                ))}
-                {hk.unusedBlocks > unusedBlockRows.length && (
-                  <p className="px-4 py-1.5 pl-9 text-xs text-muted">+ {hk.unusedBlocks - unusedBlockRows.length} more</p>
-                )}
-              </div>
-            )}
-            {/* The empty types themselves: open one in the model editor, where an
-                unused type can be deleted (or keep it and create its first content). */}
-            {hk && hk.emptyTypes > 0 && (
-              <div className="border-b border-line last:border-0">
-                <div className="flex items-center gap-3 bg-canvas/50 px-4 py-2 text-sm">
-                  <span className="tnum text-base font-semibold text-fg">{hk.emptyTypes}</span>
-                  <span className="min-w-0 flex-1 truncate text-fg">{hk.emptyTypes === 1 ? "content type without content" : "content types without content"}</span>
-                  <span className="text-xs text-muted">create its first content, or delete it</span>
-                </div>
-                {emptyTypeRows.map((t) => (
-                  <button
-                    key={t.name}
-                    onClick={() => navigate(`/settings#model:${t.name}`)}
-                    className="flex w-full items-center gap-3 px-4 py-2 pl-9 text-left text-sm transition-colors hover:bg-canvas"
-                  >
-                    {t.kind === "block" ? <Icon.Block width={14} height={14} className="shrink-0 text-muted" /> : <Icon.File width={14} height={14} className="shrink-0 text-muted" />}
-                    <span className="min-w-0 flex-1 truncate text-fg">{t.displayName}</span>
-                    <code className="rounded bg-line/70 px-1 font-mono text-[11px] text-muted">{t.name}</code>
-                    <span className="rounded bg-canvas px-1.5 py-0.5 text-[11px] text-muted">{t.kind}</span>
-                    <span className="text-xs text-accent">Open in model →</span>
-                  </button>
-                ))}
-                {hk.emptyTypes > emptyTypeRows.length && (
-                  <p className="px-4 py-1.5 pl-9 text-xs text-muted">+ {hk.emptyTypes - emptyTypeRows.length} more</p>
-                )}
-              </div>
-            )}
-            {attention.map((item) => (
-              <button
-                key={item.label}
-                onClick={() => navigate(item.to)}
-                className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm transition-colors last:border-0 hover:bg-canvas"
-              >
-                <span className={`tnum text-base font-semibold ${item.alarm ? "text-danger" : "text-fg"}`}>{item.count}</span>
-                <span className="min-w-0 flex-1 truncate text-fg">{item.label}</span>
-                <Icon.Chevron width={14} height={14} className="shrink-0 text-muted" />
-              </button>
-            ))}
-          </DashSection>
+          <Translations data={dash.data} loading={dash.isLoading} />
+          <Housekeeping data={dash.data} loading={dash.isLoading} />
         </div>
 
         <div className="mt-8">
-          <DashSection title="Running experiments" hint="A/B tests live on the site, and agent-made ones waiting for review.">
-            {experiments.isLoading && skeleton(2)}
-            {experiments.isSuccess && liveExperiments.length === 0 && <EmptyRow>No experiments running.</EmptyRow>}
-            {liveExperiments.map((e) => (
-              <button
-                key={e.id}
-                onClick={() => navigate(experimentLink(e))}
-                className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-3 text-left text-sm transition-colors last:border-0 hover:bg-canvas"
-              >
-                <Icon.File width={16} height={16} className="shrink-0 text-muted" />
-                <span className="min-w-0 flex-1 truncate">
-                  <span className="font-medium text-fg">{e.name}</span>
-                  <span className="text-muted"> · {e.pageName ?? e.documentId}</span>
-                </span>
-                {overdue.has(e.id) && <Badge tone="critical">running over {experimentSettings.data?.warnDays} days</Badge>}
-                {e.needsReview && <Badge tone="caution">agent-made · needs review</Badge>}
-                <Badge tone={e.status === "running" ? "primary" : "caution"}>{experimentBadge(e)}</Badge>
-              </button>
-            ))}
-          </DashSection>
+          <RunningExperiments />
         </div>
       </div>
     </div>
@@ -390,11 +438,18 @@ interface SettingsTab {
   render: () => React.ReactNode;
 }
 
+/** The tab the URL hash names, without its ":" suffix. */
+function hashTabKey(): string {
+  const key = window.location.hash.slice(1).replace(/:.*/, "");
+  // #mcp (the old tokens tab) lands on Agent access.
+  return key === "mcp" ? "agents" : key;
+}
+
 export function SettingsView() {
   const { setCrumb } = useOutletContext<ShellOutlet>();
   useEffect(() => setCrumb(null), [setCrumb]);
   const { user } = useUser();
-  const has = (p: string) => user.permissions.includes(p as never);
+  const has = (p: Permission) => user.permissions.includes(p);
   const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.sites() });
   const activeSiteName = sites.data?.sites.find((x) => x.id === sites.data?.activeSiteId)?.name;
   // A one-site Admin's users and audit log are this site's, so they sit under Site.
@@ -433,9 +488,7 @@ export function SettingsView() {
   // switcher). A suffix after ":" addresses something INSIDE the tab — e.g.
   // #model:BlogPost from the dashboard opens that type's editor (the panel
   // itself consumes the suffix).
-  const rawHashTab = typeof window !== "undefined" ? window.location.hash.slice(1).split(":")[0]! : "";
-  // #mcp (the old tokens tab) lands on Agent access.
-  const hashTab = rawHashTab === "mcp" ? "agents" : rawHashTab;
+  const hashTab = hashTabKey();
   // One home for "does the hash name a tab this user can see" — active and the
   // mobile drill below must agree on it or a deep-link opens the wrong screen.
   const hashIsTab = tabs.some((t) => t.key === hashTab);
@@ -454,8 +507,7 @@ export function SettingsView() {
   const tabKeys = tabs.map((t) => t.key).join(",");
   useEffect(() => {
     const onHash = () => {
-      const k = window.location.hash.slice(1).split(":")[0]!;
-      const key = k === "mcp" ? "agents" : k;
+      const key = hashTabKey();
       if (tabKeys.split(",").includes(key)) {
         setActive(key);
         setMobilePanel(true);

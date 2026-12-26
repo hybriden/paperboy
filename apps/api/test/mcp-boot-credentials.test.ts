@@ -19,7 +19,7 @@ describe("MCP server boot without credentials", () => {
     const tsxCli = createRequire(join(MCP_DIR, "package.json")).resolve("tsx/cli");
     const proc = spawn(process.execPath, [tsxCli, "src/server.ts"], { cwd: MCP_DIR, env, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
-    proc.stderr!.on("data", (c: Buffer) => {
+    proc.stderr.on("data", (c: Buffer) => {
       stderr += c.toString();
     });
     const code = await Promise.race([

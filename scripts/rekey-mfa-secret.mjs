@@ -59,12 +59,16 @@ if (/change-me|please-override/i.test(NEW_MFA_SECRET) || NEW_MFA_SECRET.length <
 }
 
 // totp.ts derives its key from MFA_SECRET on every call, so the key is chosen by setting it.
-const decryptWith = (secret, cipher, purpose) => {
+const useKey = (secret) => {
+  // oxlint-disable-next-line node-security/require-secure-credential-storage -- totp.ts reads its key from process.env, and both keys already arrived through this process's own environment, so nothing new is exposed
   process.env.MFA_SECRET = secret;
+};
+const decryptWith = (secret, cipher, purpose) => {
+  useKey(secret);
   return decryptSecret(cipher, purpose);
 };
 const encryptWith = (secret, plain, purpose) => {
-  process.env.MFA_SECRET = secret;
+  useKey(secret);
   return encryptSecret(plain, purpose);
 };
 

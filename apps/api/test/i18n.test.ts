@@ -63,7 +63,7 @@ describe("Multi-language (document-level i18n, per-locale publish, fallback chai
   it("exposes configured locales with their fallback chain via the Management API", async () => {
     const ed = await login(s.app, "editor@paperboy.test", "Editor!Passw0rd");
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales", headers: { cookie: ed.cookie } });
-    const locales = res.json() as Array<{ code: string; isDefault: boolean; fallbackLocaleCode: string | null }>;
+    const locales = res.json<Array<{ code: string; isDefault: boolean; fallbackLocaleCode: string | null }>>();
     expect(locales.find((l) => l.code === "en")?.isDefault).toBe(true);
     expect(locales.find((l) => l.code === "nb")?.fallbackLocaleCode).toBe("en");
   });

@@ -1,6 +1,7 @@
 import { type IncomingHttpHeaders, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { forwardedForHeader } from "./client-address.js";
 
 /**
  * Forward /mcp to the MCP server (MCP_UPSTREAM_URL), so the remote MCP endpoint
@@ -26,10 +27,8 @@ export async function registerMcpForward(app: FastifyInstance, upstreamUrl: stri
   const forward = (req: FastifyRequest, reply: FastifyReply): void => {
     reply.hijack();
     const res = reply.raw;
-    const headers = withoutHopByHop(req.headers);
     // The public Host stays as sent; the client address is appended to the chain.
-    headers["x-forwarded-for"] = [req.headers["x-forwarded-for"], req.socket.remoteAddress].filter(Boolean).join(", ");
-    headers["x-forwarded-proto"] = req.protocol;
+    const headers = { ...withoutHopByHop(req.headers), ...forwardedForHeader(req), "x-forwarded-proto": req.protocol };
 
     const upstream = send(
       { protocol: target.protocol, hostname: target.hostname, port: target.port, method: req.method, path: req.url, headers },

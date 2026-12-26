@@ -55,7 +55,7 @@ describe("MCP publish/unpublish fire the same webhooks as the manage routes", ()
     });
     expect(hook.statusCode, hook.body).toBe(200);
 
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     const adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "hook-suite", userId: adminId } });
     expect(minted.statusCode, minted.body).toBe(200);

@@ -47,6 +47,6 @@ describe("failed-login lockout counts concurrent attempts atomically (P1)", () =
 
     const rows = (await raw.sql`SELECT failed_attempts FROM users WHERE email=${email}`) as Array<{ failed_attempts: number }>;
     // Read-modify-write recorded 1; the atomic increment records all 4.
-    expect(rows[0]!.failed_attempts).toBe(4);
+    expect(rows[0].failed_attempts).toBe(4);
   });
 });

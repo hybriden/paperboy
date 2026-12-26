@@ -31,7 +31,7 @@ async function spawnOAuthMcp(): Promise<ChildProcess> {
   delete env.MCP_EMAIL;
   delete env.MCP_PASSWORD;
   const proc = spawn(process.execPath, [tsxCli, "src/server.ts"], { cwd: MCP_DIR, env, stdio: ["ignore", "ignore", "pipe"] });
-  proc.stderr!.on("data", (c: Buffer) => {
+  proc.stderr.on("data", (c: Buffer) => {
     stderr += c.toString();
   });
   const deadline = Date.now() + 60_000;
@@ -174,7 +174,7 @@ describe("MCP over HTTP with OAuth (no MCP_TOKEN, per-user identity)", () => {
     const t = await connect(editor, null);
     const c = new Client(t.access_token);
     await c.init();
-    const grants = (await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(editor) })).json() as Array<{ id: number; revokedAt: string | null }>;
+    const grants = (await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(editor) })).json<Array<{ id: number; revokedAt: string | null }>>();
     for (const g of grants.filter((x) => !x.revokedAt)) {
       await s.app.inject({ method: "POST", url: `/api/v1/manage/oauth-grants/${g.id}/revoke`, headers: authHeaders(editor) });
     }

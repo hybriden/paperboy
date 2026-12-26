@@ -20,7 +20,7 @@ describe("a preview token is bound to the site it was minted in", () => {
   const mint = async (siteId: string): Promise<Minted> => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/preview-token", headers: { ...authHeaders(admin), "x-paperboy-site": siteId } });
     expect(res.statusCode, res.body).toBe(200);
-    return res.json() as Minted;
+    return res.json<Minted>();
   };
 
   beforeAll(async () => {

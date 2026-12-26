@@ -38,6 +38,8 @@ import type {
   WebhookRow,
 } from "@paperboy/shared";
 
+import { isOneOf, isRecord, isString, parseJson } from "./narrow.js";
+
 /** Response shapes from the API's own schemas (@paperboy/shared manage-api.ts), so they can't drift. */
 export type ManagedUser = ManagedUserRow;
 export type { DeliveryKeyRow, WebhookRow };
@@ -182,42 +184,58 @@ async function request<T>(
   if (res.status === 403 && isMutation && !retried && (await isCsrfFailure(res.clone()))) {
     const me = await fetch(`${BASE}/auth/me`, { credentials: "include", signal });
     if (me.ok) {
-      csrfToken = ((await me.json()) as { csrfToken?: string }).csrfToken ?? csrfToken;
+      const session: unknown = await me.json();
+      if (isRecord(session) && isString(session.csrfToken)) csrfToken = session.csrfToken;
       return request<T>(method, path, body, signal, siteOverride, true);
     }
   }
-  if (res.status === 204) return undefined as T;
   return parseResponse<T>(res);
 }
 
 async function isCsrfFailure(res: Response): Promise<boolean> {
   try {
-    return ((await res.json()) as { error?: string }).error === "csrf_failed";
+    const body: unknown = await res.json();
+    return isRecord(body) && body.error === "csrf_failed";
   } catch {
     return false;
   }
 }
 
+/** The API validates every response against the shared schemas before sending it,
+ *  so a body that arrived as JSON is taken as the endpoint's declared shape. */
+function isResponseBody<T>(body: unknown): body is T {
+  return body !== undefined;
+}
+
+function errorFrom(res: Response, body: unknown): ApiError {
+  const problem = isRecord(body) ? body : {};
+  const text = (key: string): string | undefined => {
+    const value = problem[key];
+    return isString(value) ? value : undefined;
+  };
+  const fallback =
+    res.status === 413
+      ? "File is too large (max 5 MB)."
+      : res.statusText || `Request failed (${res.status})`;
+  const fields: unknown[] | undefined = Array.isArray(problem.fields) ? problem.fields : undefined;
+  // `error_description` is the OAuth endpoints' wording (RFC 6749) for `message`.
+  return new ApiError(res.status, text("error") ?? "error", text("message") ?? text("error_description") ?? fallback, fields?.filter(isString));
+}
+
 /** Parse a JSON response, but degrade gracefully if a proxy returns HTML/text
  *  (e.g. a reverse proxy's 413/502 page) so the user sees a real message, not a
  *  "Unexpected token <" JSON SyntaxError. */
-async function parseResponse<T>(res: Response): Promise<T> {
+async function parseResponse<T = unknown>(res: Response): Promise<T> {
   const text = await res.text();
-  // `error_description` is the OAuth endpoints' wording (RFC 6749) for `message`.
-  let data: { error?: string; message?: string; error_description?: string; fields?: string[] } | undefined;
+  let data: unknown;
   try {
-    data = text ? JSON.parse(text) : undefined;
+    data = text ? parseJson(text) : undefined;
   } catch {
     data = undefined; // non-JSON body (proxy error page, etc.)
   }
-  if (!res.ok) {
-    const fallback =
-      res.status === 413
-        ? "File is too large (max 5 MB)."
-        : res.statusText || `Request failed (${res.status})`;
-    throw new ApiError(res.status, data?.error ?? "error", data?.message ?? data?.error_description ?? fallback, data?.fields);
-  }
-  return data as T;
+  if (!res.ok) throw errorFrom(res, data);
+  if (!isResponseBody<T>(data)) throw new ApiError(res.status, "unreadable_response", "The server sent an answer that could not be read.");
+  return data;
 }
 
 export const api = {
@@ -545,7 +563,8 @@ export const api = {
     });
     if (!res.ok || !res.body) {
       if (res.status === 401) onUnauthorized?.();
-      return parseResponse<void>(res); // throws the server's error message
+      await parseResponse(res); // throws the server's error message
+      return;
     }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -561,7 +580,8 @@ export const api = {
         const line = chunk.split("\n").find((l) => l.startsWith("data: "));
         if (!line) continue;
         try {
-          onEvent(JSON.parse(line.slice(6)) as AgentEvent);
+          const event = parseJson(line.slice(6));
+          if (isAgentEvent(event)) onEvent(event);
         } catch {
           /* skip malformed event */
         }
@@ -684,8 +704,14 @@ export interface RedirectImportResult {
   rows: { line: number; source: string; target: string; action: "create" | "update" | "unchanged" | "error"; message?: string }[];
 }
 
+const AGENT_EVENT_TYPES = ["status", "tool", "tool_done", "done", "error"] as const;
+
+function isAgentEvent(value: unknown): value is AgentEvent {
+  return isRecord(value) && isOneOf(AGENT_EVENT_TYPES, value.type);
+}
+
 export interface AgentEvent {
-  type: "status" | "tool" | "tool_done" | "done" | "error";
+  type: (typeof AGENT_EVENT_TYPES)[number];
   text?: string;
   name?: string;
   ok?: boolean;

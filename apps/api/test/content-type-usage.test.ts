@@ -17,7 +17,7 @@ describe("content-type usage", () => {
   it("reports standalone instances and inline block usage", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types-usage", headers: authHeaders(ed) });
     expect(res.statusCode).toBe(200);
-    const u = res.json() as Record<string, { items: number; inlineIn: number }>;
+    const u = res.json<Record<string, { items: number; inlineIn: number }>>();
 
     // The seed has a LandingPage (Home) and BlogPosts — standalone items.
     expect(u.LandingPage?.items ?? 0).toBeGreaterThanOrEqual(1);
@@ -76,7 +76,7 @@ describe("content-type usage", () => {
     expect(emptied.statusCode, emptied.body).toBe(200);
     expect((await publish()).statusCode).toBe(200);
 
-    const usage = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types-usage", headers: authHeaders(admin) })).json() as Record<string, { inlineIn: number }>;
+    const usage = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types-usage", headers: authHeaders(admin) })).json<Record<string, { inlineIn: number }>>();
     expect(usage.HistBlock?.inlineIn ?? 0).toBe(0);
     const del = await s.app.inject({ method: "DELETE", url: "/api/v1/manage/content-types/HistBlock", headers: authHeaders(admin) });
     expect(del.statusCode, del.body).toBe(409);

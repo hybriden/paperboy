@@ -45,9 +45,11 @@ const ONE_DAY = "public, max-age=86400";
 /** Paths owned by the API and the MCP forward. Everything else is the admin's. */
 const API_PATHS = ["/api", "/health", "/.well-known", "/mcp"];
 
+const pathOf = (url: string): string => url.replace(/\?[\s\S]*$/, "");
+
 /** True for a request path the admin SPA owns (its pages and static files). */
 export function isAdminSpaPath(url: string): boolean {
-  let path = url.split("?")[0]!;
+  let path = pathOf(url);
   // Decoded as the router decodes it, or /%61pi/v1/auth/login is the login route
   // to the router but an admin page here, exempt from every rate limit.
   try {
@@ -108,7 +110,7 @@ export async function registerAdminSpa(app: FastifyInstance, distDir: string): P
   });
 
   app.setNotFoundHandler(async (req, reply) => {
-    const path = req.url.split("?")[0]!;
+    const path = pathOf(req.url);
     // GET/HEAD of an admin page → the SPA. A missing /assets/ file stays a 404:
     // HTML under a .js URL is the dynamic-import failure, only harder to see.
     if ((req.method === "GET" || req.method === "HEAD") && isAdminSpaPath(path) && !path.startsWith("/assets/")) {

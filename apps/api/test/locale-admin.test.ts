@@ -33,12 +33,12 @@ describe("Languages admin (locale CRUD, contenttype.manage)", () => {
     expect(create.statusCode).toBe(200);
 
     const all = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: admin.cookie } });
-    const de = find(all.json() as Loc[], "de");
+    const de = find(all.json<Loc[]>(), "de");
     expect(de).toMatchObject({ displayName: "Deutsch", enabled: true, isDefault: false, fallbackLocaleCode: "en" });
 
     // Visible in the live (enabled-only) list every editor consumes.
     const live = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales", headers: { cookie: admin.cookie } });
-    expect((live.json() as Loc[]).some((l) => l.code === "de")).toBe(true);
+    expect(live.json<Loc[]>().some((l) => l.code === "de")).toBe(true);
   });
 
   it("validates code, duplicates and fallbacks", async () => {
@@ -62,10 +62,10 @@ describe("Languages admin (locale CRUD, contenttype.manage)", () => {
     expect(disable.statusCode).toBe(200);
 
     const all = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: admin.cookie } });
-    expect(find(all.json() as Loc[], "de")).toMatchObject({ displayName: "German", fallbackLocaleCode: null, enabled: false });
+    expect(find(all.json<Loc[]>(), "de")).toMatchObject({ displayName: "German", fallbackLocaleCode: null, enabled: false });
     // Disabled → absent from the live list.
     const live = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales", headers: { cookie: admin.cookie } });
-    expect((live.json() as Loc[]).some((l) => l.code === "de")).toBe(false);
+    expect(live.json<Loc[]>().some((l) => l.code === "de")).toBe(false);
 
     // Re-enable so the delete test exercises an enabled, content-free locale.
     expect((await s.app.inject({ method: "PATCH", url: "/api/v1/manage/locales/de", headers: authHeaders(admin), payload: { enabled: true } })).statusCode).toBe(200);
@@ -84,14 +84,14 @@ describe("Languages admin (locale CRUD, contenttype.manage)", () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     expect((await s.app.inject({ method: "DELETE", url: "/api/v1/manage/locales/de", headers: authHeaders(admin) })).statusCode).toBe(200);
     const all = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: admin.cookie } });
-    expect((all.json() as Loc[]).some((l) => l.code === "de")).toBe(false);
+    expect(all.json<Loc[]>().some((l) => l.code === "de")).toBe(false);
     expect((await s.app.inject({ method: "DELETE", url: "/api/v1/manage/locales/zz", headers: authHeaders(admin) })).statusCode).toBe(404);
   });
   it("makes another language the default: exactly one default, and it is enabled", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const setDefault = (code: string) =>
       s.app.inject({ method: "PATCH", url: `/api/v1/manage/locales/${code}`, headers: authHeaders(admin), payload: { isDefault: true } });
-    const list = async () => (await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: admin.cookie } })).json() as Loc[];
+    const list = async () => (await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: admin.cookie } })).json<Loc[]>();
 
     expect((await setDefault("nb")).statusCode).toBe(200);
     expect((await list()).filter((l) => l.isDefault).map((l) => l.code)).toEqual(["nb"]);

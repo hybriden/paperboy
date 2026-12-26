@@ -41,7 +41,7 @@ describe("coerceFieldValue — property: never throws, terminates, sane output",
   it("never throws for ANY field type × ANY JSON value", () => {
     fc.assert(
       fc.property(fc.constantFrom(...ALL_TYPES), fc.jsonValue(), fc.option(fc.string(), { nil: undefined }), (type, value, locale) => {
-        coerceFieldValue(f(type), value as unknown, locale);
+        coerceFieldValue(f(type), value, locale);
         return true;
       }),
       { numRuns: 2000 },
@@ -60,7 +60,7 @@ describe("coerceFieldValue — property: never throws, terminates, sane output",
     })).node;
     fc.assert(
       fc.property(fc.constantFrom(...ALL_TYPES), nested, (type, value) => {
-        const out = coerceFieldValue(f(type), value as unknown);
+        const out = coerceFieldValue(f(type), value);
         return out === undefined ? value === undefined : true; // never invents undefined
       }),
       { numRuns: 2000 },
@@ -70,7 +70,7 @@ describe("coerceFieldValue — property: never throws, terminates, sane output",
   it("text/markdown coercion yields a string or leaves a non-coercible object (never a partial primitive-wrapper)", () => {
     fc.assert(
       fc.property(fc.constantFrom<"text" | "markdown">("text", "markdown"), fc.jsonValue(), (type, value) => {
-        const out = coerceFieldValue(f(type), value as unknown);
+        const out = coerceFieldValue(f(type), value);
         // Acceptable outputs: a string, or an object/array/number/bool/null passed through.
         // The forbidden outcome is silently dropping to undefined when input wasn't undefined.
         if (value !== undefined && out === undefined) return false;
@@ -127,7 +127,7 @@ describe("richtext coercion (markdown→TipTap + sanitizer) — property", () =>
   });
 
   it("thematic breaks: one marker kind, ≥3 of it, spaces allowed (CommonMark)", () => {
-    const firstType = (s: string) => (coerceFieldValue(f("richtext"), s) as { content: Array<{ type: string }> }).content[0]!.type;
+    const firstType = (s: string) => (coerceFieldValue(f("richtext"), s) as { content: Array<{ type: string }> }).content[0].type;
     for (const hr of ["---", " - - - ", "***", "___", "* * *", "-- -"]) expect(firstType(hr), hr).toBe("horizontalRule");
     for (const notHr of ["-*-", "--", "--- x", "-*_"]) expect(firstType(notHr), notHr).not.toBe("horizontalRule");
   });
@@ -271,7 +271,7 @@ describe("coerceData → dataSchemaFor(draft) — property: coerced output never
       fc.property(
         fc.dictionary(fc.constantFrom(...type.fields.map((x) => x.name)), fc.jsonValue(), { maxKeys: 6 }),
         (data) => {
-          const coerced = coerceData(type, data as Record<string, unknown>, "en");
+          const coerced = coerceData(type, data, "en");
           // safeParse must never throw (it returns {success}); a throw = a crash bug.
           const r = dataSchemaFor(type, false).safeParse(coerced);
           return typeof r.success === "boolean";

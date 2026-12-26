@@ -80,7 +80,7 @@ export function Form({ spec, formId, action, turnstileSiteKey, experiments }: Fo
 
   const answered = spec.fields.filter((f) => f.kind !== "static" && f.name);
 
-  async function onSubmit(e: React.FormEvent<HTMLFormElement>): Promise<void> {
+  async function onSubmit(e: React.SubmitEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     if (status === "sending") return;
     const data = new FormData(e.currentTarget);
@@ -253,22 +253,24 @@ function Field({ field, error }: { field: FormField; error?: string }): React.Re
         {field.required && <RequiredMark />}
       </label>
       {help}
-      {field.kind === "textarea" ? (
-        <textarea {...a.input} rows={field.rows ?? 5} />
-      ) : field.kind === "select" ? (
-        <select id={a.id} name={field.name} required={field.required} aria-describedby={a.describedBy} aria-invalid={error ? true : undefined}>
-          <option value="">Choose…</option>
-          {(field.choices ?? []).map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <input {...a.input} />
-      )}
+      <FieldInput field={field} attrs={a} invalid={Boolean(error)} />
       {errorText}
     </div>
+  );
+}
+
+function FieldInput({ field, attrs, invalid }: { field: FormField; attrs: ReturnType<typeof fieldAttrs>; invalid: boolean }): React.ReactElement {
+  if (field.kind === "textarea") return <textarea {...attrs.input} rows={field.rows ?? 5} />;
+  if (field.kind !== "select") return <input {...attrs.input} />;
+  return (
+    <select id={attrs.id} name={field.name} required={field.required} aria-describedby={attrs.describedBy} aria-invalid={invalid ? true : undefined}>
+      <option value="">Choose…</option>
+      {(field.choices ?? []).map((c) => (
+        <option key={c.value} value={c.value}>
+          {c.label}
+        </option>
+      ))}
+    </select>
   );
 }
 

@@ -10,6 +10,8 @@ import { fetchList } from "../lib/delivery";
 
 marked.setOptions({ gfm: true, breaks: false });
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 /** Render a scalar field/attr value (typed `unknown`, always a scalar at runtime);
  *  objects/arrays/null become "" rather than "[object Object]". */
 function asText(v: unknown): string {
@@ -40,14 +42,15 @@ function safeHref(raw: string): string | null {
  * marked and sanitised. Both branches yield trusted HTML, injected with innerHTML.
  */
 function Rich({ doc, className }: { doc: unknown; className?: string }) {
-  if (typeof doc === "string") {
-    if (!doc.trim()) return null;
-    const html = DOMPurify.sanitize(marked.parse(doc, { async: false }) as string);
-    return <div className={className} dangerouslySetInnerHTML={{ __html: html }} />;
-  }
-  const html = renderRichText(doc);
-  if (!html) return null;
+  const html = richHtml(doc);
+  if (html === null) return null;
+  // oxlint-disable-next-line react/no-danger -- both branches of richHtml are safe HTML: DOMPurify-sanitised markdown, or renderRichText, which escapes text and allows safe URL schemes only
   return <div className={className} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function richHtml(doc: unknown): string | null {
+  if (typeof doc !== "string") return renderRichText(doc) || null;
+  return doc.trim() ? DOMPurify.sanitize(marked.parse(doc, { async: false })) : null;
 }
 
 /** A richtext/markdown value with no rendered content — empty string, no doc,
@@ -56,14 +59,19 @@ function Rich({ doc, className }: { doc: unknown; className?: string }) {
 function richIsEmpty(doc: unknown): boolean {
   if (doc == null) return true;
   if (typeof doc === "string") return !doc.trim();
-  const text = (n: { text?: string; content?: unknown[] }): string =>
-    typeof n?.text === "string" ? n.text : Array.isArray(n?.content) ? n.content.map((c) => text(c as never)).join("") : "";
-  const hasMedia = (n: { type?: string; content?: unknown[] }): boolean => {
-    if (n?.type && n.type !== "doc" && n.type !== "paragraph" && n.type !== "text") return true;
-    return Array.isArray(n?.content) ? n.content.some((c) => hasMedia(c as never)) : false;
-  };
-  const d = doc as { type?: string; content?: unknown[] };
-  return !text(d).trim() && !hasMedia(d);
+  return !nodeText(doc).trim() && !hasMedia(doc);
+}
+
+function nodeText(n: unknown): string {
+  if (!isRecord(n)) return "";
+  if (typeof n.text === "string") return n.text;
+  return Array.isArray(n.content) ? n.content.map(nodeText).join("") : "";
+}
+
+function hasMedia(n: unknown): boolean {
+  if (!isRecord(n)) return false;
+  if (n.type && n.type !== "doc" && n.type !== "paragraph" && n.type !== "text") return true;
+  return Array.isArray(n.content) && n.content.some(hasMedia);
 }
 
 /** A rich-text region marked for on-page editing. Empty + preview → a visible,
@@ -98,10 +106,10 @@ function EditableRich({ field, label, value, className, preview, applies }: { fi
  *  child with no public path (unpublished ancestor) is not listed: a teaser
  *  always links, and there is nothing to link to. */
 async function ListBlockTeasers({ d, locale, preview, edit }: { d: Record<string, unknown>; locale: string; preview: boolean; edit: Record<string, unknown> }) {
-  const source = d.source as { documentId?: string } | null | undefined;
+  const sourceId = isRecord(d.source) ? asText(d.source.documentId) : "";
   const count = typeof d.count === "number" && d.count > 0 ? d.count : 3;
-  const items = source?.documentId
-    ? (await fetchList(null, locale, preview, source.documentId)).filter((p) => p.urlPath).slice(0, count)
+  const items = sourceId
+    ? (await fetchList(null, locale, preview, sourceId)).filter((p) => p.urlPath).slice(0, count)
     : [];
   return (
     <section className="block block--narrow" data-block="ListBlock" {...edit}>
@@ -111,7 +119,7 @@ async function ListBlockTeasers({ d, locale, preview, edit }: { d: Record<string
       ) : (
         <ul className="post-list">
           {items.map((p) => {
-            const pd = p.data as Record<string, unknown>;
+            const pd = p.data;
             const date = fmtDate(pd.publishDate);
             return (
               <li key={p.documentId} className="card post-card">
@@ -129,6 +137,59 @@ async function ListBlockTeasers({ d, locale, preview, edit }: { d: Record<string
   );
 }
 
+interface BlockViewProps {
+  b: AreaBlock;
+  d: Record<string, unknown>;
+  locale: string;
+  edit: Record<string, unknown>;
+}
+
+function HeroBlock({ b, d, locale, edit }: BlockViewProps) {
+  const img = isRecord(d.heroImage) ? d.heroImage : undefined;
+  const imgUrl = asText(img?.url);
+  // Two HeroBlock shapes exist: the seed's (title/subtitle/ctaUrl/heroImage) and
+  // the built-in template's (heading/image/primaryLink). This follows the seed
+  // and honours the template's primaryLink — a delivery-resolved {href, text}.
+  const link = isRecord(d.primaryLink) ? d.primaryLink : undefined;
+  const cta = safeHref(asText(d.ctaUrl) || asText(link?.href));
+  const href = cta?.startsWith("/") ? `/${locale}${cta}` : cta;
+  return (
+    <section className={`block block--full block--${b.display}`} data-block="HeroBlock" {...edit}>
+      {imgUrl ? <img className="hero-image" src={imgUrl} alt={asText(img?.alt)} loading="lazy" /> : null}
+      {/* ATTR.field INSIDE a block: the preview bridge posts the field name
+          plus the enclosing block index, and the editor opens its on-page
+          overlay scoped to this block instance. */}
+      <h2 {...pbField("title")}>{asText(d.title)}</h2>
+      {d.subtitle ? <p {...pbField("subtitle")}>{asText(d.subtitle)}</p> : null}
+      {href ? <a href={href}>{asText(link?.text) || "Learn more"}</a> : null}
+    </section>
+  );
+}
+
+function CardBlock({ b, d, edit }: Omit<BlockViewProps, "locale">) {
+  return (
+    <div className={`block card card--${b.display}`} data-block="CardBlock" {...edit}>
+      <h3 {...pbField("title")}>{asText(d.title)}</h3>
+      <div {...pbField("body")}>
+        <Rich doc={d.body} className="richtext" />
+      </div>
+    </div>
+  );
+}
+
+function PageTeaser({ b, c, d, locale, edit }: BlockViewProps & { c: NonNullable<AreaBlock["content"]> }) {
+  if (!c.urlPath) return null;
+  const summary = d.summary ?? d.metaDescription ?? null;
+  const date = fmtDate(d.publishDate);
+  return (
+    <a className={`block card post-card post-link card--${b.display}`} href={`/${locale}${c.urlPath}`} data-block="PageTeaser" {...edit}>
+      <h3>{asText(d.title) || c.name}</h3>
+      {date ? <p className="post-meta">{date}</p> : null}
+      {summary ? <p className="post-summary">{asText(summary)}</p> : <Rich doc={d.intro} className="post-summary" />}
+    </a>
+  );
+}
+
 function Block({ b, index, locale, preview, experiments }: { b: AreaBlock; index: number | null; locale: string; preview: boolean; experiments?: ExperimentExposure[] }) {
   const d = blockData(b);
   // ATTR markers let the editor's preview map a click back to this block. Only
@@ -137,36 +198,8 @@ function Block({ b, index, locale, preview, experiments }: { b: AreaBlock; index
   // block IS the previewed document (standalone): no marker, so its fields
   // report as the document's own and On-page edits them directly (#99).
   const edit = index == null ? {} : { [ATTR.blockIndex]: index, [ATTR.blockType]: b.blockType };
-  if (b.blockType === "HeroBlock") {
-    const img = d.heroImage as { url?: string; alt?: string } | null | undefined;
-    // Two HeroBlock shapes exist: the seed's (title/subtitle/ctaUrl/heroImage) and
-    // the built-in template's (heading/image/primaryLink). This follows the seed
-    // and honours the template's primaryLink — a delivery-resolved {href, text}.
-    const link = d.primaryLink as { href?: unknown; text?: unknown } | null | undefined;
-    const cta = safeHref(asText(d.ctaUrl) || asText(link?.href));
-    const href = cta?.startsWith("/") ? `/${locale}${cta}` : cta;
-    return (
-      <section className={`block block--full block--${b.display}`} data-block="HeroBlock" {...edit}>
-        {img?.url ? <img className="hero-image" src={img.url} alt={img.alt ?? ""} loading="lazy" /> : null}
-        {/* ATTR.field INSIDE a block: the preview bridge posts the field name
-            plus the enclosing block index, and the editor opens its on-page
-            overlay scoped to this block instance. */}
-        <h2 {...pbField("title")}>{asText(d.title)}</h2>
-        {d.subtitle ? <p {...pbField("subtitle")}>{asText(d.subtitle)}</p> : null}
-        {href ? <a href={href}>{asText(link?.text) || "Learn more"}</a> : null}
-      </section>
-    );
-  }
-  if (b.blockType === "CardBlock") {
-    return (
-      <div className={`block card card--${b.display}`} data-block="CardBlock" {...edit}>
-        <h3 {...pbField("title")}>{asText(d.title)}</h3>
-        <div {...pbField("body")}>
-          <Rich doc={d.body} className="richtext" />
-        </div>
-      </div>
-    );
-  }
+  if (b.blockType === "HeroBlock") return <HeroBlock b={b} d={d} locale={locale} edit={edit} />;
+  if (b.blockType === "CardBlock") return <CardBlock b={b} d={d} edit={edit} />;
   if (b.blockType === "ListBlock") {
     return <ListBlockTeasers d={d} locale={locale} preview={preview} edit={edit} />;
   }
@@ -187,17 +220,7 @@ function Block({ b, index, locale, preview, experiments }: { b: AreaBlock; index
   // content it teases: the whole card is the link, and a page that has no
   // public path (e.g. an unpublished ancestor) renders nothing at all.
   if (b.shared && b.content?.kind === "page") {
-    const c = b.content;
-    if (!c.urlPath) return null;
-    const summary = d.summary ?? d.metaDescription ?? null;
-    const date = fmtDate(d.publishDate);
-    return (
-      <a className={`block card post-card post-link card--${b.display}`} href={`/${locale}${c.urlPath}`} data-block="PageTeaser" {...edit}>
-        <h3>{asText(d.title) || c.name}</h3>
-        {date ? <p className="post-meta">{date}</p> : null}
-        {summary ? <p className="post-summary">{asText(summary)}</p> : <Rich doc={d.intro} className="post-summary" />}
-      </a>
-    );
+    return <PageTeaser b={b} c={b.content} d={d} locale={locale} edit={edit} />;
   }
   return <div className="block card" data-block={b.blockType} {...edit}>Unknown block: {b.blockType}</div>;
 }
@@ -224,7 +247,7 @@ function fmtDate(v: unknown): string | null {
 
 /** A single BlogPost: title, date, summary lead, and the rich-text body. */
 function BlogPostView({ content }: { content: DeliveryContent }) {
-  const d = content.data as Record<string, unknown>;
+  const d = content.data;
   const date = fmtDate(d.publishDate);
   return (
     <main className="wrap" data-document-id={content.documentId}>
@@ -244,7 +267,7 @@ function PostList({ posts, locale, basePath }: { posts: DeliveryContent[]; local
   return (
     <ul className="post-list">
       {posts.map((p) => {
-        const d = p.data as Record<string, unknown>;
+        const d = p.data;
         const date = fmtDate(d.publishDate);
         return (
           <li key={p.documentId} className="card post-card">
@@ -260,21 +283,51 @@ function PostList({ posts, locale, basePath }: { posts: DeliveryContent[]; local
   );
 }
 
+interface AreaViewProps {
+  field: string;
+  blocks: AreaBlock[];
+  exists: boolean;
+  locale: string;
+  preview: boolean;
+  experiments?: ExperimentExposure[];
+}
+
+function AreaView({ field, blocks, exists, locale, preview, experiments }: AreaViewProps) {
+  if (blocks.length > 0) {
+    const rendered = blocks.map((b, i) => <Block key={i} b={b} index={i} locale={locale} preview={preview} experiments={experiments} />);
+    // In preview the area gets an ATTR.area wrapper (via pbAreaAttrs) so
+    // shared blocks / pages dragged from the admin can be dropped anywhere
+    // on it; outside preview the helper emits nothing and the wrapper is a
+    // plain div with no editor markers.
+    return preview ? <div {...pbAreaAttrs(field, preview)}>{rendered}</div> : rendered;
+  }
+  if (!preview || !exists) return null;
+  // Empty content area: render a visible, clickable target ONLY in preview
+  // so on-page editing has somewhere to land. The ATTR.field marker lets
+  // the bridge outline it and route the click to this field in the form
+  // (where blocks are added / dropped). Never shown on the public page.
+  return (
+    <div
+      {...pbAreaAttrs(field, preview)}
+      {...pbField(field)}
+      style={{ border: "2px dashed var(--pb-edit, #c8362f)", borderRadius: 8, padding: "2.5rem 1rem", textAlign: "center", opacity: 0.7, cursor: "pointer" }}
+    >
+      <p className="post-meta" style={{ margin: 0 }}>This area is empty — click to open the block palette.</p>
+    </div>
+  );
+}
+
 export function Renderer({ content, posts, locale = DEFAULT_LOCALE, basePath = "", preview = false, experiments }: { content: DeliveryContent; posts?: DeliveryContent[]; locale?: string; basePath?: string; preview?: boolean; experiments?: ExperimentExposure[] }) {
   if (content.type === "BlogPost") return <BlogPostView content={content} />;
 
-  const data = content.data as Record<string, unknown>;
+  const data = content.data;
   // Content areas, identified from the SCHEMA (fieldTypes) — the same discipline
   // the "applies" comment below describes. Passing fieldTypes is what makes an
   // area named anything (and an area that is currently empty) discoverable.
   // `mainArea` is preferred so an EMPTY area still surfaces a placeholder target
   // in preview; otherwise the first non-empty area renders.
-  const areas = contentAreas(data, content.fieldTypes).sort((a, b) =>
-    a.field === "mainArea" ? -1 : b.field === "mainArea" ? 1 : 0,
-  );
+  const areas = contentAreas(data, content.fieldTypes).sort((a, b) => Number(b.field === "mainArea") - Number(a.field === "mainArea"));
   const picked = areas.find((a) => a.blocks.length > 0) ?? areas[0] ?? { field: "mainArea", blocks: [] as AreaBlock[] };
-  const areaField = picked.field;
-  const area = picked.blocks;
   return (
     <main className="wrap" data-document-id={content.documentId}>
       {/* "applies" comes from the SCHEMA (fieldTypes), not value presence: a
@@ -283,31 +336,7 @@ export function Renderer({ content, posts, locale = DEFAULT_LOCALE, basePath = "
       <h1 className="page-heading" {...("heading" in content.fieldTypes ? pbField("heading") : {})}>{asText(data.heading) || content.name}</h1>
       <EditableRich field="intro" label="intro" value={data.intro} className="intro richtext" preview={preview} applies={"intro" in content.fieldTypes} />
       <EditableRich field="body" label="body" value={data.body} className="richtext" preview={preview} applies={"body" in content.fieldTypes} />
-      {area.length > 0 ? (
-        // In preview the area gets an ATTR.area wrapper (via pbAreaAttrs) so
-        // shared blocks / pages dragged from the admin can be dropped anywhere
-        // on it; outside preview the helper emits nothing and the wrapper is a
-        // plain div with no editor markers.
-        preview ? (
-          <div {...pbAreaAttrs(areaField, preview)}>
-            {area.map((b, i) => <Block key={i} b={b} index={i} locale={locale} preview={preview} experiments={experiments} />)}
-          </div>
-        ) : (
-          area.map((b, i) => <Block key={i} b={b} index={i} locale={locale} preview={preview} experiments={experiments} />)
-        )
-      ) : preview && areas.length > 0 ? (
-        // Empty content area: render a visible, clickable target ONLY in preview
-        // so on-page editing has somewhere to land. The ATTR.field marker lets
-        // the bridge outline it and route the click to this field in the form
-        // (where blocks are added / dropped). Never shown on the public page.
-        <div
-          {...pbAreaAttrs(areaField, preview)}
-          {...pbField(areaField)}
-          style={{ border: "2px dashed var(--pb-edit, #c8362f)", borderRadius: 8, padding: "2.5rem 1rem", textAlign: "center", opacity: 0.7, cursor: "pointer" }}
-        >
-          <p className="post-meta" style={{ margin: 0 }}>This area is empty — click to open the block palette.</p>
-        </div>
-      ) : null}
+      <AreaView field={picked.field} blocks={picked.blocks} exists={areas.length > 0} locale={locale} preview={preview} experiments={experiments} />
       {posts && posts.length > 0 ? <PostList posts={posts} locale={locale} basePath={basePath} /> : null}
     </main>
   );

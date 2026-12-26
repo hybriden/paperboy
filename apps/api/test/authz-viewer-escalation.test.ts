@@ -36,7 +36,7 @@ describe("a read-only role does not grant site-wide write (P1)", () => {
   beforeAll(async () => {
     s = await setupApi();
     const rows = (await raw.sql`SELECT id FROM users WHERE email='admin@paperboy.test' LIMIT 1`) as Array<{ id: string }>;
-    admin = await getAccessContext(s.app.db, rows[0]!.id);
+    admin = await getAccessContext(s.app.db, rows[0].id);
 
     const mySection = (await createContent(s.app.db, admin, { type: "LandingPage", locale: "en", name: "Combo Home Section", parentId: null })).documentId;
     outsiderPage = (await createContent(s.app.db, admin, { type: "LandingPage", locale: "en", name: "Someone Elses Section", parentId: null })).documentId;

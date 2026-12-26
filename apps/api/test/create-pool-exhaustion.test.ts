@@ -38,7 +38,7 @@ describe("concurrent createContent does not exhaust the connection pool", () => 
     const users = (await raw.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test'`) as unknown as {
       id: string;
     }[];
-    const ctx = await getAccessContext(raw.db, users[0]!.id);
+    const ctx = await getAccessContext(raw.db, users[0].id);
 
     // All pages, so every one of them takes the autoSlug path.
     const creates = Array.from({ length: CONCURRENT }, (_, i) =>
@@ -63,9 +63,7 @@ describe("concurrent createContent does not exhaust the connection pool", () => 
       setTimeout(() => reject(new Error("createContent deadlocked the pool (no progress in 25s)")), 25_000),
     );
 
-    const created = (await Promise.race([Promise.all(creates), deadline])) as Awaited<
-      ReturnType<typeof createContent>
-    >[];
+    const created = await Promise.race([Promise.all(creates), deadline]);
     expect(created).toHaveLength(CONCURRENT);
 
     const typeCount = await Promise.race([unrelatedRead, deadline]);

@@ -125,6 +125,24 @@ export interface RedirectMatch {
   location: string | null;
 }
 
+interface RuleHit {
+  rule: RedirectManifestRule;
+  suffix: string;
+}
+
+function findRule(rules: RedirectManifestRule[], path: string): RuleHit | null {
+  const exact = rules.find((rule) => rule.match === "exact" && rule.from === path);
+  if (exact) return { rule: exact, suffix: "" };
+  let hit: RuleHit | null = null;
+  for (const rule of rules) {
+    if (rule.match !== "prefix") continue;
+    const base = rule.from === "/" ? "" : rule.from;
+    const matches = path === rule.from || path.startsWith(`${base}/`);
+    if (matches && (!hit || rule.from.length > hit.rule.from.length)) hit = { rule, suffix: path.slice(base.length) };
+  }
+  return hit;
+}
+
 /**
  * The rule a request path (+ optional query) hits, or null. Exact rules win;
  * then the longest matching prefix. A prefix rule carries the rest of the path
@@ -134,34 +152,17 @@ export function matchRedirect(manifest: RedirectManifest, requestPath: string): 
   const [rawPath = "", ...q] = requestPath.split("?");
   const query = q.join("?").split("#")[0] ?? "";
   const path = normalizePath(rawPath);
-  let hit: RedirectManifestRule | undefined;
-  let suffix = "";
-  for (const rule of manifest.rules) {
-    if (rule.match === "exact" && rule.from === path) {
-      hit = rule;
-      suffix = "";
-      break;
-    }
-  }
-  if (!hit) {
-    for (const rule of manifest.rules) {
-      if (rule.match !== "prefix") continue;
-      const base = rule.from === "/" ? "" : rule.from;
-      if ((path === rule.from || path.startsWith(`${base}/`)) && (!hit || rule.from.length > hit.from.length)) {
-        hit = rule;
-        suffix = path.slice(base.length);
-      }
-    }
-  }
+  const hit = findRule(manifest.rules, path);
   if (!hit) return null;
-  if (hit.to === null) return { rule: hit, status: hit.status, location: null };
-  let location = suffix && suffix !== "/" ? `${trimTrailingSlashes(hit.to)}${suffix}` : hit.to;
+  const { rule, suffix } = hit;
+  if (rule.to === null) return { rule, status: rule.status, location: null };
+  let location = suffix && suffix !== "/" ? `${trimTrailingSlashes(rule.to)}${suffix}` : rule.to;
   // The suffix is decoded visitor input. Onto a root target it IS the location,
   // and "/\evil.example" or "/<tab>/evil.example" resolve to another host in a
   // browser. A relative location starts with exactly one slash.
   if (!/^[a-z][a-z0-9+.-]*:/i.test(location)) location = `/${location.replace(/^[/\\\s]+/, "")}`;
-  if (hit.keepQuery && query) location += `${location.includes("?") ? "&" : "?"}${query}`;
-  return { rule: hit, status: hit.status, location };
+  if (rule.keepQuery && query) location += `${location.includes("?") ? "&" : "?"}${query}`;
+  return { rule, status: rule.status, location };
 }
 
 /**
@@ -206,7 +207,7 @@ export function parseCsv(text: string): string[][] {
   let field = "";
   let quoted = false;
   for (let i = 0; i < src.length; i++) {
-    const ch = src[i]!;
+    const ch = src.charAt(i);
     if (quoted) {
       if (ch === '"' && src[i + 1] === '"') {
         field += '"';

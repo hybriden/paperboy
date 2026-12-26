@@ -81,7 +81,7 @@ describe("page tree integrity", () => {
     expect((await api("POST", `/content/${child}/restore`)).statusCode).toBeLessThan(300);
 
     const section = async (id: string) =>
-      ((await raw.sql`SELECT section_id FROM content_item WHERE document_id = ${id}`) as Array<{ section_id: string }>)[0]!.section_id;
+      ((await raw.sql`SELECT section_id FROM content_item WHERE document_id = ${id}`) as Array<{ section_id: string }>)[0].section_id;
     expect(await section(p)).toBe(s2);
     expect(await section(child)).toBe(s2);
   });

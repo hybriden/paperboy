@@ -12,6 +12,7 @@ import { nanoid } from "nanoid";
 import { type AssetRecord, findAssetBySource, insertAsset, updateAssetAlt } from "./assets.js";
 import type { Database } from "./client.js";
 import { AppError, Errors } from "./errors.js";
+import { isRecord, oneOf } from "./narrow.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { siteSetting } from "./schema.js";
 import { decryptSecret, encryptSecret } from "./totp.js";
@@ -40,8 +41,7 @@ interface StoredStockConfig {
 export async function getStoredStockConfig(
   db: Database,
 ): Promise<{ provider: StockProviderName; apiKey: string | null; undecryptable: boolean } | null> {
-  const rows = await db.select().from(siteSetting).where(eq(siteSetting.key, STOCK_KEY)).limit(1);
-  const v = rows[0]?.value as StoredStockConfig | undefined;
+  const v = await getStoredStockConfigRaw(db);
   if (!v) return null;
   let apiKey: string | null = null;
   let undecryptable = false;
@@ -65,17 +65,17 @@ export async function setStockConfig(
   input: { provider?: string; apiKey?: string | null },
 ): Promise<void> {
   requirePermission(ctx, "user.manage");
-  const current = (await getStoredStockConfigRaw(db)) ?? { provider: "unsplash" as StockProviderName };
+  const current: StoredStockConfig = (await getStoredStockConfigRaw(db)) ?? { provider: "unsplash" };
   if (input.provider !== undefined) {
-    if (!STOCK_PROVIDERS.includes(input.provider as StockProviderName)) {
+    const provider = oneOf(STOCK_PROVIDERS, input.provider);
+    if (!provider) {
       throw Errors.badRequest(`Unknown stock provider "${input.provider}" — supported: ${STOCK_PROVIDERS.join(", ")}`);
     }
-    current.provider = input.provider as StockProviderName;
+    current.provider = provider;
   }
   if (input.apiKey !== undefined) {
     const key = input.apiKey?.trim();
-    if (key) current.apiKey = { cipher: encryptSecret(key, "stock.key") };
-    else delete current.apiKey;
+    current.apiKey = key ? { cipher: encryptSecret(key, "stock.key") } : undefined;
   }
   if (!current.apiKey) {
     // No key stored → drop the row entirely (falls back to env or "none").
@@ -90,7 +90,11 @@ export async function setStockConfig(
 
 async function getStoredStockConfigRaw(db: Database): Promise<StoredStockConfig | null> {
   const rows = await db.select().from(siteSetting).where(eq(siteSetting.key, STOCK_KEY)).limit(1);
-  return (rows[0]?.value as StoredStockConfig | undefined) ?? null;
+  const v = rows[0]?.value;
+  if (!isRecord(v)) return null;
+  const provider = oneOf(STOCK_PROVIDERS, v.provider);
+  if (!provider) return null;
+  return isRecord(v.apiKey) && typeof v.apiKey.cipher === "string" ? { provider, apiKey: { cipher: v.apiKey.cipher } } : { provider };
 }
 
 /**
@@ -106,8 +110,8 @@ export async function resolveStockProvider(
     const provider = getStockProvider(stored.provider);
     if (provider) return { provider, apiKey: stored.apiKey, source: "db" };
   }
-  if (envKey) return { provider: getStockProvider("unsplash")!, apiKey: envKey, source: "env" };
-  return null;
+  const unsplash = getStockProvider("unsplash");
+  return envKey && unsplash ? { provider: unsplash, apiKey: envKey, source: "env" } : null;
 }
 
 const UNCONFIGURED = "No stock image provider is configured. Add an Unsplash access key in Settings → Stock images (or set UNSPLASH_ACCESS_KEY).";
@@ -231,7 +235,8 @@ export async function downloadBytes(
       if (Number.isFinite(declared) && declared > MAX_IMPORT_BYTES) throw tooLarge();
       // Stream + enforce the cap as bytes arrive, so a missing/lying Content-Length
       // can't make us buffer an unbounded body into memory (S3-L7).
-      const reader = res.body?.getReader();
+      const body: ReadableStream<Uint8Array> | null = res.body;
+      const reader = body?.getReader();
       if (!reader) return Buffer.alloc(0);
       const chunks: Buffer[] = [];
       let total = 0;

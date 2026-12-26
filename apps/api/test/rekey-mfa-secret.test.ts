@@ -72,7 +72,7 @@ describe("rekey-mfa-secret script", () => {
 
   async function totpRow(id: string): Promise<string> {
     const [row] = (await raw.sql`SELECT totp_secret FROM users WHERE id = ${id}`) as unknown as { totp_secret: string }[];
-    return row!.totp_secret;
+    return row.totp_secret;
   }
 
   it("dry run decrypts every row under OLD and writes nothing", async () => {
@@ -98,8 +98,8 @@ describe("rekey-mfa-secret script", () => {
     expect(decryptSecret(editorRow, "totp")).toBe(LEGACY_PLAIN);
     expect((await getStoredAiConfig(raw.db)).apiKey).toBe(AI_PLAIN);
     const [stock] = (await raw.sql`SELECT value FROM site_setting WHERE key = 'stockImageProvider'`) as unknown as { value: { apiKey: { cipher: string } } }[];
-    expect(stock!.value.apiKey.cipher.startsWith("v2:stock.key:")).toBe(true);
-    expect(decryptSecret(stock!.value.apiKey.cipher, "stock.key")).toBe(STOCK_PLAIN);
+    expect(stock.value.apiKey.cipher.startsWith("v2:stock.key:")).toBe(true);
+    expect(decryptSecret(stock.value.apiKey.cipher, "stock.key")).toBe(STOCK_PLAIN);
 
     // The old key no longer opens anything.
     process.env.MFA_SECRET = OLD;

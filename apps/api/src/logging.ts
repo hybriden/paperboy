@@ -1,3 +1,5 @@
+import { errorMessage } from "./errors.js";
+
 /**
  * pino error serializer that never logs bound query parameters.
  *
@@ -15,18 +17,24 @@
  */
 const PARAMS_TAIL = /\nparams:[\s\S]*/i;
 
-function redactParams(message: unknown): unknown {
-  return typeof message === "string" ? message.replace(PARAMS_TAIL, "\nparams: [redacted]") : message;
+function redactParams(message: string): string {
+  return message.replace(PARAMS_TAIL, "\nparams: [redacted]");
 }
 
-interface SerializedErr {
+function redactStack(stack: unknown, message: string): string {
+  if (typeof stack !== "string") return "";
+  const at = message ? stack.indexOf(message) : -1;
+  return at < 0 ? redactParams(stack) : stack.slice(0, at) + redactParams(message) + stack.slice(at + message.length);
+}
+
+type SerializedErr = {
   type: string;
-  message: unknown;
-  stack?: string;
+  message: string;
+  stack: string;
   code?: unknown;
   statusCode?: unknown;
-  cause?: { type: string; message: unknown };
-}
+  cause?: { type: string; message: string };
+};
 
 export function safeErrSerializer(err: unknown): SerializedErr {
   const e = (err ?? {}) as {
@@ -37,15 +45,16 @@ export function safeErrSerializer(err: unknown): SerializedErr {
     statusCode?: unknown;
     cause?: { name?: string; message?: unknown };
   };
+  const message = errorMessage(err);
   const out: SerializedErr = {
     type: e.name ?? "Error",
-    message: redactParams(e.message),
-    stack: e.stack,
+    message: redactParams(message),
+    stack: redactStack(e.stack, message),
     code: e.code,
     statusCode: e.statusCode,
   };
   if (e.cause && typeof e.cause === "object") {
-    out.cause = { type: e.cause.name ?? "Error", message: redactParams(e.cause.message) };
+    out.cause = { type: e.cause.name ?? "Error", message: redactParams(errorMessage(e.cause)) };
   }
   return out;
 }

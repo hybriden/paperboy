@@ -32,7 +32,7 @@ describe("Content search (⌘K backend)", () => {
     const id = await makePage("Findable Zebra Page");
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/search?q=zebra", headers: authHeaders(ed) });
     expect(res.statusCode).toBe(200);
-    const hits = res.json() as Hit[];
+    const hits = res.json<Hit[]>();
     expect(hits.some((h) => h.documentId === id)).toBe(true);
   });
 
@@ -44,7 +44,7 @@ describe("Content search (⌘K backend)", () => {
   it("returns nothing for a non-matching query", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/search?q=zzqqnomatchxyz", headers: authHeaders(ed) });
     expect(res.statusCode).toBe(200);
-    expect((res.json() as Hit[]).length).toBe(0);
+    expect(res.json<Hit[]>().length).toBe(0);
   });
 
   it("scopes hits to the caller's sections (Author can't see another section's pages)", async () => {
@@ -53,9 +53,9 @@ describe("Content search (⌘K backend)", () => {
     const author = await login(s.app, "author@paperboy.test", "Author!Passw0rd");
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/search?q=Zorptastic", headers: authHeaders(author) });
     expect(res.statusCode).toBe(200);
-    expect((res.json() as Hit[]).some((h) => h.documentId === id)).toBe(false);
+    expect(res.json<Hit[]>().some((h) => h.documentId === id)).toBe(false);
     // The editor (site-wide) does see it.
     const edRes = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/search?q=Zorptastic", headers: authHeaders(ed) });
-    expect((edRes.json() as Hit[]).some((h) => h.documentId === id)).toBe(true);
+    expect(edRes.json<Hit[]>().some((h) => h.documentId === id)).toBe(true);
   });
 });

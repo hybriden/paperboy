@@ -1,4 +1,5 @@
-import { requiredSampleSize } from "@paperboy/shared";
+import { requiredSampleSize, type ExperimentStatus } from "@paperboy/shared";
+import type { BadgeTone } from "../components/ui/badge.js";
 import type { ExperimentView } from "./api.js";
 
 /**
@@ -22,6 +23,13 @@ export function experimentBadge(e: ExperimentView): string {
   return parts.join(" · ");
 }
 
+export const EXPERIMENT_STATUS_TONE: Record<ExperimentStatus, BadgeTone> = {
+  draft: "caution",
+  running: "primary",
+  paused: "caution",
+  ended: "default",
+};
+
 export const versionName = (key: string): string => `Version ${key.toUpperCase()}`;
 
 /** 0.0412 → "4.1 %"; null → "—". */
@@ -29,10 +37,14 @@ export function pct(rate: number | null, digits = 1): string {
   return rate == null ? "—" : `${(rate * 100).toFixed(digits)} %`;
 }
 
+function sign(n: number): string {
+  if (n > 0) return "+";
+  return n < 0 ? "−" : "";
+}
+
 /** Relative lift with the 95 % interval of the absolute difference, in points. */
 export function liftText(c: { lift: number | null; diffLow: number; diffHigh: number } | null): string {
   if (!c) return "—";
-  const sign = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "");
   const pts = (n: number) => `${sign(n)}${Math.abs(n * 100).toFixed(1)}`;
   const lift = c.lift == null ? "n/a" : `${sign(c.lift)}${Math.abs(c.lift * 100).toFixed(1)} %`;
   return `${lift} (95 % interval ${pts(c.diffLow)} to ${pts(c.diffHigh)} pts)`;

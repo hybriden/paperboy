@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { type AgentEvent, api } from "../lib/api.js";
 import { editPath } from "../lib/edit-path.js";
 import { Icon } from "../lib/icons.js";
+import { errorMessage } from "../lib/narrow.js";
 import { TypeIcon } from "../lib/typeIcons.js";
 import { Badge } from "./ui/badge.js";
 import { Dialog, DialogContent } from "./ui/dialog.js";
@@ -15,6 +16,12 @@ interface ActivityRow {
   kind: "status" | "tool";
   text: string;
   state: "running" | "ok" | "failed";
+}
+
+function RowMark({ row }: { row: ActivityRow }) {
+  if (row.kind === "status") return "·";
+  if (row.state === "running") return <span className="inline-block animate-pulse">…</span>;
+  return row.state === "ok" ? "✓" : "✗";
 }
 
 /**
@@ -88,7 +95,7 @@ export function BuildFromBriefDialog({
       setPhase((p) => (p === "running" ? "error" : p));
       setError((e) => e ?? null);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorMessage(e));
       setPhase("error");
     } finally {
       // New drafts exist regardless of how the run ended.
@@ -118,7 +125,7 @@ export function BuildFromBriefDialog({
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <label className="flex items-center gap-2">
                 <span className="text-muted">Create under</span>
-                <select className="field-input w-auto py-1" value={target} onChange={(e) => setTarget(e.target.value as "here" | "root")} aria-label="Parent page">
+                <select className="field-input w-auto py-1" value={target} onChange={(e) => setTarget(e.target.value === "here" ? "here" : "root")} aria-label="Parent page">
                   {parentId && <option value="here">{parentName ?? "This page"}</option>}
                   <option value="root">Site root</option>
                 </select>
@@ -137,7 +144,7 @@ export function BuildFromBriefDialog({
               {rows.map((r) => (
                 <div key={r.id} className={`flex items-start gap-2 text-sm ${r.kind === "status" ? "text-muted" : "text-fg"}`}>
                   <span className="mt-0.5 w-4 shrink-0 text-center" aria-hidden>
-                    {r.kind === "status" ? "·" : r.state === "running" ? <span className="inline-block animate-pulse">…</span> : r.state === "ok" ? "✓" : "✗"}
+                    <RowMark row={r} />
                   </span>
                   <span className={r.state === "failed" ? "text-danger" : ""}>{r.text}</span>
                 </div>

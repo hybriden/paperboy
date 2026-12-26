@@ -31,14 +31,14 @@ describe("Structure: page tree, asset pane, URL hierarchy", () => {
 
   it("the content pane (tree) contains PAGES only — shared blocks are NOT in it", async () => {
     const tree = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie: admin.cookie } });
-    const nodes = tree.json() as Array<{ documentId: string; kind: string }>;
+    const nodes = tree.json<Array<{ documentId: string; kind: string }>>();
     expect(nodes.every((n) => n.kind === "page")).toBe(true);
     expect(nodes.some((n) => n.documentId === s.ids.cardId)).toBe(false); // the shared CardBlock is absent
   });
 
   it("the asset pane lists shared blocks (kind=block) with per-locale status", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/blocks", headers: { cookie: admin.cookie } });
-    const blocks = res.json() as Array<{ documentId: string; type: string; locales: Record<string, unknown> }>;
+    const blocks = res.json<Array<{ documentId: string; type: string; locales: Record<string, unknown> }>>();
     expect(blocks.some((b) => b.documentId === s.ids.cardId)).toBe(true);
     expect(blocks.every((b) => b.type)).toBe(true);
   });

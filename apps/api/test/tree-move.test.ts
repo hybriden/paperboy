@@ -12,7 +12,7 @@ describe("Tree reorder (move endpoint)", () => {
 
   async function order(cookie: string): Promise<string[]> {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie } });
-    return (res.json() as Array<{ documentId: string }>).map((n) => n.documentId);
+    return res.json<Array<{ documentId: string }>>().map((n) => n.documentId);
   }
 
   it("reorders siblings and persists sortIndex", async () => {
@@ -31,7 +31,7 @@ describe("Tree reorder (move endpoint)", () => {
     expect(res.statusCode).toBe(200);
 
     const after = await order(ed.cookie);
-    expect(after.indexOf(second!)).toBeLessThan(after.indexOf(first!));
+    expect(after.indexOf(second)).toBeLessThan(after.indexOf(first));
   });
 
   it("requires content.update (Viewer denied) and a CSRF token", async () => {

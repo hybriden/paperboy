@@ -87,7 +87,7 @@ describe("MCP: uploading the agent's own files", () => {
       { name: "hero-s2.png", type: "image/png", data: PNG },
     ]);
     expect(res.statusCode, res.body).toBe(200);
-    const { assets, rejected } = res.json() as { assets: Array<{ documentId: string; filename: string; mime: string }>; rejected: unknown[] };
+    const { assets, rejected } = res.json<{ assets: Array<{ documentId: string; filename: string; mime: string }>; rejected: unknown[] }>();
     expect(rejected).toEqual([]);
     expect(assets.map((a) => [a.filename, a.mime])).toEqual([["hero-s1.jpg", "image/jpeg"], ["hero-s2.png", "image/png"]]);
 
@@ -95,11 +95,11 @@ describe("MCP: uploading the agent's own files", () => {
     const listed = await mcp.call("list_assets");
     const ids = (listed.json as Array<{ documentId: string }>).map((a) => a.documentId);
     expect(ids).toEqual(expect.arrayContaining(assets.map((a) => a.documentId)));
-    const served = await s.app.inject({ method: "GET", url: `/api/v1/media/${assets[0]!.documentId}.jpg` });
+    const served = await s.app.inject({ method: "GET", url: `/api/v1/media/${assets[0].documentId}.jpg` });
     expect(served.statusCode).toBe(200);
     // …and NOT in the Default site.
     const defaultAssets = await s.app.inject({ method: "GET", url: "/api/v1/manage/assets", headers: authHeaders(admin) });
-    expect((defaultAssets.json() as Array<{ documentId: string }>).map((a) => a.documentId)).not.toContain(assets[0]!.documentId);
+    expect(defaultAssets.json<Array<{ documentId: string }>>().map((a) => a.documentId)).not.toContain(assets[0].documentId);
   }, 60_000);
 
   it("answers each file on its own: a non-image is rejected by name, the rest is stored", async () => {
@@ -108,7 +108,7 @@ describe("MCP: uploading the agent's own files", () => {
       { name: "notes.txt", type: "image/png", data: Buffer.from("definitely not an image, whatever the header says") },
     ]);
     expect(res.statusCode).toBe(422);
-    const body = res.json() as { assets: Array<{ filename: string }>; rejected: Array<{ filename: string; error: string }> };
+    const body = res.json<{ assets: Array<{ filename: string }>; rejected: Array<{ filename: string; error: string }> }>();
     expect(body.assets.map((a) => a.filename)).toEqual(["ok.png"]);
     expect(body.rejected).toEqual([{ filename: "notes.txt", error: expect.stringMatching(/PNG, JPEG/) }]);
   }, 60_000);

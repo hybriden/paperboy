@@ -90,6 +90,10 @@
     "no-restricted-properties": [
       "error",
       {
+        "property": "innerHTML",
+        "message": "Text becomes HTML unchecked. Use textContent, or build the elements with createElement."
+      },
+      {
         "property": "outerHTML",
         "message": "Text becomes HTML unchecked. Use textContent, or build the elements with createElement."
       },
@@ -174,9 +178,96 @@
     "node-security/require-emitter-error-handler": "error",
     "node-security/require-storage-encryption": "error",
     "node-security/require-stream-error-handler": "error",
-    "node-security/require-ws-message-authorization": "error"
+    "node-security/require-ws-message-authorization": "error",
+    "import/no-cycle": "error",
+    "paperboy/client-address": "error",
+    "paperboy/access-door": "error",
+    "paperboy/access-tested": "error",
+    "no-script-url": "error",
+    "react/no-danger": "error",
+    "react/iframe-missing-sandbox": "error",
+    "typescript/no-deprecated": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "no-nested-ternary": "error",
+    "complexity": [
+      "error",
+      20
+    ],
+    "max-depth": [
+      "error",
+      4
+    ],
+    "max-lines": [
+      "error",
+      {
+        "max": 1000,
+        "skipBlankLines": true,
+        "skipComments": true
+      }
+    ],
+    "node-security/detect-non-literal-fs-filename": "error",
+    "node-security/no-arbitrary-file-access": "error",
+    "node-security/no-path-resolved-command": "error",
+    "node-security/require-secure-credential-storage": "error",
+    "node-security/require-secure-deletion": "error"
   },
   "jsPlugins": [
-    "oxlint-plugin-node-security"
+    "oxlint-plugin-node-security",
+    "./lint/paperboy-rules.mjs"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "**/*.js",
+        "**/*.mjs",
+        "**/*.cjs"
+      ],
+      "env": {
+        "browser": true,
+        "node": true,
+        "es2024": true
+      },
+      "rules": {
+        "no-undef": "error",
+        "typescript/no-misused-promises": "off",
+        "typescript/no-base-to-string": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off"
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.spec.ts",
+        "**/test/**",
+        "**/tests/**",
+        "**/e2e/**"
+      ],
+      "rules": {
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-non-null-assertion": "off",
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/unbound-method": "off",
+        "complexity": "off",
+        "max-lines": "off",
+        "node-security/require-secure-credential-storage": "off",
+        "node-security/require-secure-deletion": "off"
+      }
+    }
   ]
 }

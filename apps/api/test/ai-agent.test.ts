@@ -41,7 +41,7 @@ describe("AI content agent (build from brief)", () => {
   const scriptAnthropic = (turns: unknown[]) => {
     let call = 0;
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url as never, init as never);
+      if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
       return new Response(JSON.stringify(turns[Math.min(call++, turns.length - 1)]), { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
   };
@@ -73,7 +73,7 @@ describe("AI content agent (build from brief)", () => {
   describe("abort signal", () => {
     const editorCtx = async () => {
       const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-      const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+      const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
       return { ...(await getAccessContext(s.app.db, users.find((u) => u.email === "editor@paperboy.test")!.id)), via: "agent" as const };
     };
     const cfg = { provider: "anthropic" as const, apiKey: "sk-test", model: "claude-test" };
@@ -81,14 +81,14 @@ describe("AI content agent (build from brief)", () => {
     const countingScript = (turns: unknown[]) => {
       let calls = 0;
       globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-        if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url as never, init as never);
+        if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
         calls++;
         return new Response(JSON.stringify(turns[Math.min(calls - 1, turns.length - 1)]), { status: 200, headers: { "content-type": "application/json" } });
       }) as typeof fetch;
       return () => calls;
     };
     const draftExists = async (name: string) => {
-      const pages = (await s.app.inject({ method: "GET", url: "/api/v1/manage/pages", headers: authHeaders(ed) })).json() as Array<{ name: string }>;
+      const pages = (await s.app.inject({ method: "GET", url: "/api/v1/manage/pages", headers: authHeaders(ed) })).json<Array<{ name: string }>>();
       return pages.some((p) => p.name === name);
     };
 
@@ -97,7 +97,7 @@ describe("AI content agent (build from brief)", () => {
       // timeout aborts it — the run's own signal is NOT aborted).
       let calls = 0;
       globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-        if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url as never, init as never);
+        if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
         calls++;
         if (calls === 1) return new Response(JSON.stringify(createTurn("Survived the timeout")), { status: 200, headers: { "content-type": "application/json" } });
         throw new DOMException("This operation was aborted", "AbortError");
@@ -117,7 +117,7 @@ describe("AI content agent (build from brief)", () => {
     it("a provider FAILURE mid-run still reports the drafts created so far", async () => {
       let calls = 0;
       globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-        if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url as never, init as never);
+        if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
         calls++;
         if (calls === 1) return new Response(JSON.stringify(createTurn("Survived the 429")), { status: 200, headers: { "content-type": "application/json" } });
         return new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "slow down" } }), { status: 429, headers: { "content-type": "application/json" } });
@@ -138,7 +138,7 @@ describe("AI content agent (build from brief)", () => {
       await runContentAgent({ db: s.app.db, ctx: await editorCtx(), cfg, emit: (e) => events.push(e) }, "Create one article page called Audited agent draft.", { parentId: null, locale: "en" });
       const id = events.at(-1)!.created!.find((c) => c.name === "Audited agent draft")!.documentId;
       const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-      const rows = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?documentId=${id}`, headers: { cookie: admin.cookie } })).json() as { items?: Array<{ action: string; ip: string | null }> } | Array<{ action: string; ip: string | null }>;
+      const rows = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?documentId=${id}`, headers: { cookie: admin.cookie } })).json<{ items?: Array<{ action: string; ip: string | null }> } | Array<{ action: string; ip: string | null }>>();
       const items = Array.isArray(rows) ? rows : (rows.items ?? []);
       expect(items.some((r) => r.action === "content.create" && r.ip === "agent")).toBe(true);
     });
@@ -183,15 +183,15 @@ describe("AI content agent (build from brief)", () => {
       const thinkingTurn = { content: [{ type: "thinking", thinking: "", signature: "sig-abc" }, ...createTurn("Thought first").content], stop_reason: "tool_use" };
       const bodies: Array<{ messages: Array<{ role: string; content: unknown }>; output_config?: unknown }> = [];
       globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-        if (new URL(url instanceof Request ? url.url : String(url)).hostname !== "api.anthropic.com") return realFetch(url as never, init as never);
+        if (new URL(url instanceof Request ? url.url : String(url)).hostname !== "api.anthropic.com") return realFetch(url, init);
         bodies.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}"));
         const turn = bodies.length === 1 ? thinkingTurn : { content: [{ type: "text", text: "Done." }], stop_reason: "end_turn" };
         return new Response(JSON.stringify(turn), { status: 200, headers: { "content-type": "application/json" } });
       }) as typeof fetch;
       await runContentAgent({ db: s.app.db, ctx: await editorCtx(), cfg: { ...cfg, reasoningEffort: "high" }, emit: () => {} }, "Create one article page called Thought first.", { parentId: null, locale: "en" });
       expect(bodies).toHaveLength(2);
-      expect(bodies[0]!.output_config).toEqual({ effort: "high" });
-      expect(bodies[1]!.messages[1]).toEqual({ role: "assistant", content: thinkingTurn.content });
+      expect(bodies[0].output_config).toEqual({ effort: "high" });
+      expect(bodies[1].messages[1]).toEqual({ role: "assistant", content: thinkingTurn.content });
     });
   });
 
@@ -216,14 +216,14 @@ describe("AI content agent (build from brief)", () => {
     let call = 0;
     let createdId = "";
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url as never, init as never);
+      if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
       // The scripted 3rd turn needs the real documentId from the 2nd turn's
       // tool_result (it's in the request body we receive).
       const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { messages: Array<{ content: unknown }> };
       const last = JSON.stringify(body.messages.at(-1)?.content ?? "");
       const m = /"documentId\\?":\\?"([A-Za-z0-9_-]{10,})/.exec(last);
       if (m) createdId = m[1]!;
-      const turn = structuredClone(turns[Math.min(call++, turns.length - 1)]!);
+      const turn = structuredClone(turns[Math.min(call++, turns.length - 1)]);
       for (const b of turn.content) {
         if ("input" in b && b.input && (b.input as Record<string, unknown>).documentId === "__CREATED__") {
           (b.input as Record<string, unknown>).documentId = createdId;
@@ -250,7 +250,7 @@ describe("AI content agent (build from brief)", () => {
     expect(done?.touched, "the normal flow edits only its own drafts").toEqual([]);
 
     // The draft REALLY exists, with the agent's data, attributed to the editor.
-    const docId = done!.created![0]!.documentId;
+    const docId = done!.created![0].documentId;
     const got = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${docId}?locale=en`, headers: authHeaders(ed) });
     expect(got.statusCode).toBe(200);
     expect(got.json().status).toBe("draft");
@@ -275,7 +275,7 @@ describe("AI content agent (build from brief)", () => {
     let call = 0;
     const requests: Array<Record<string, unknown>> = [];
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (!(url instanceof Request ? url.url : String(url)).includes("llm.agent-test")) return realFetch(url as never, init as never);
+      if (!(url instanceof Request ? url.url : String(url)).includes("llm.agent-test")) return realFetch(url, init);
       requests.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>);
       return new Response(JSON.stringify(turns[Math.min(call++, turns.length - 1)]), { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
@@ -291,11 +291,11 @@ describe("AI content agent (build from brief)", () => {
 
     // Dialect on the wire: function-typed tools, a system message, and — after
     // the first tool ran — role:"tool" results tied to the call id.
-    const first = requests[0]! as { tools: Array<{ type: string; function?: { name: string } }>; messages: Array<{ role: string }> };
+    const first = requests[0] as { tools: Array<{ type: string; function?: { name: string } }>; messages: Array<{ role: string }> };
     expect(first.tools.every((t) => t.type === "function")).toBe(true);
     expect(first.tools.some((t) => t.function?.name === "create_content")).toBe(true);
-    expect(first.messages[0]!.role).toBe("system");
-    const second = requests[1]! as { messages: Array<{ role: string; tool_call_id?: string }> };
+    expect(first.messages[0].role).toBe("system");
+    const second = requests[1] as { messages: Array<{ role: string; tool_call_id?: string }> };
     expect(second.messages.some((m) => m.role === "tool" && m.tool_call_id === "c1")).toBe(true);
 
     // Loop behavior: the create succeeded, the broken-JSON call failed HONESTLY
@@ -308,7 +308,7 @@ describe("AI content agent (build from brief)", () => {
     const done = events.find((e) => e.type === "done");
     expect(done?.created).toHaveLength(1);
 
-    const got = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${done!.created![0]!.documentId}?locale=en`, headers: authHeaders(ed) });
+    const got = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${done!.created![0].documentId}?locale=en`, headers: authHeaders(ed) });
     expect(got.statusCode).toBe(200);
     expect(got.json().name).toBe("OpenAI Article");
   });
@@ -316,7 +316,7 @@ describe("AI content agent (build from brief)", () => {
   it("sanitizes an unexpected (non-AppError) stream failure instead of leaking it (L2)", async () => {
     s.app.aiEnv.ANTHROPIC_API_KEY = "sk-test";
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url as never, init as never);
+      if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
       throw new Error("SENSITIVE-INTERNAL-DETAIL postgres://secret@host");
     }) as typeof fetch;
 
@@ -335,7 +335,7 @@ describe("AI content agent (build from brief)", () => {
   // <other>". Prose in the system prompt is not a boundary — structure is.
   it("move_content is confined to this run's own drafts: a pre-existing page cannot be moved", async () => {
     s.app.aiEnv.ANTHROPIC_API_KEY = "sk-test";
-    const victim = s.ids.postIds[0]!; // seeded blog post, lives under the blog
+    const victim = s.ids.postIds[0]; // seeded blog post, lives under the blog
     scriptAnthropic([
       { content: [{ type: "tool_use", id: "m1", name: "move_content", input: { documentId: victim, parentId: s.ids.homeId } }], stop_reason: "tool_use" },
       { content: [{ type: "text", text: "Could not move it." }], stop_reason: "end_turn" },
@@ -356,7 +356,7 @@ describe("AI content agent (build from brief)", () => {
 
   it("update_content on a pre-existing page is allowed (translations) but REPORTED in done.touched", async () => {
     s.app.aiEnv.ANTHROPIC_API_KEY = "sk-test";
-    const existing = s.ids.postIds[0]!;
+    const existing = s.ids.postIds[0];
     scriptAnthropic([
       { content: [{ type: "tool_use", id: "u1", name: "update_content", input: { documentId: existing, locale: "en", data: { summary: "Rewritten by the agent." } } }], stop_reason: "tool_use" },
       { content: [{ type: "text", text: "Updated the summary." }], stop_reason: "end_turn" },
@@ -388,7 +388,7 @@ describe("AI content agent (build from brief)", () => {
     ];
     let call = 0;
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url as never, init as never);
+      if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
       return new Response(JSON.stringify(turns[Math.min(call++, turns.length - 1)]), { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
 

@@ -23,7 +23,7 @@ function blockDoc(over: Partial<DeliveryContent> = {}): DeliveryContent {
     fieldTypes: { title: "text", subtitle: "text" },
     seo: null,
     ...over,
-  } as DeliveryContent;
+  };
 }
 
 describe("standalone block preview", () => {

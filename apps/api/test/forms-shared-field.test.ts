@@ -36,7 +36,7 @@ describe("a shared form field block binds the form", () => {
   const deliveredFields = async (query = "") => {
     const r = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${formId}${query}`, headers: pub });
     expect(r.statusCode, r.body).toBe(200);
-    return (r.json() as { form: { fields: Array<{ name: string; kind: string; required: boolean }> } }).form.fields;
+    return r.json<{ form: { fields: Array<{ name: string; kind: string; required: boolean }> } }>().form.fields;
   };
   const submit = (values: Record<string, unknown>) =>
     s.app.inject({
@@ -88,7 +88,7 @@ describe("a shared form field block binds the form", () => {
   it("the submit endpoint enforces the shared consent field", async () => {
     const without = await submit({ fullName: "Ada" });
     expect(without.statusCode, without.body).toBe(422);
-    expect((without.json() as { fields: Record<string, string> }).fields.consent).toBeTruthy();
+    expect(without.json<{ fields: Record<string, string> }>().fields.consent).toBeTruthy();
 
     const withConsent = await submit({ fullName: "Ada", consent: true });
     expect(withConsent.statusCode, withConsent.body).toBe(202);

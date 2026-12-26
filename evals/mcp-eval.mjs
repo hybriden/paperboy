@@ -372,6 +372,32 @@ async function findOrCreateListPage(mcp, name, listedType, locale) {
   return id;
 }
 
+function isFilled(value) {
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return value != null && typeof value === "object";
+}
+
+async function seoInvariant(documentId, locale) {
+  const delivered = await harness.call("delivery_get", { documentId, locale, preview: false });
+  const seo = delivered.json && typeof delivered.json === "object" ? delivered.json.seo : null;
+  const pass = Boolean(seo && typeof seo.title === "string" && seo.title.length > 0 && seo.jsonLd && seo.jsonLd["@type"]);
+  return { label: "delivers a complete SEO block (title + schema.org @type)", pass, detail: pass ? `@type=${seo.jsonLd["@type"]}` : "missing/empty seo" };
+}
+
+async function listedInvariant(mcp, info, parents, locale) {
+  if (!info.parentId) return [];
+  if (!parents.has(info.parentId)) {
+    const p = await inspectDoc(mcp, info.parentId, [locale]);
+    const pv = Object.values(p.variants)[0];
+    parents.set(info.parentId, { listedType: pv?.data?.listedType ?? null });
+  }
+  const listedType = parents.get(info.parentId)?.listedType;
+  if (!listedType) return [];
+  const pass = info.type === listedType;
+  return [{ label: "visible on parent list (type === listedType)", pass, detail: pass ? `${info.type}` : `is ${info.type}, list shows ${listedType}` }];
+}
+
 /* ------------------------------------------------------------------ *
  * Universal outcome invariants — run on EVERY produced document.
  * `parents` caches inspected list-page parents (documentId -> info).
@@ -402,38 +428,16 @@ async function universalInvariants(mcp, info, parents) {
 
   // complete — at least one non-empty content field.
   const data = anyVariant?.data ?? {};
-  const hasContent = Object.values(data).some((v) =>
-    typeof v === "string" ? v.trim().length > 0 : Array.isArray(v) ? v.length > 0 : v != null && typeof v === "object",
-  );
+  const hasContent = Object.values(data).some(isFilled);
   add("complete (has content)", hasContent, hasContent ? `${Object.keys(data).length} fields` : "all fields empty");
 
   // SEO contract — a published page must deliver a complete seo block (real
   // title + a schema.org @type). Read from DELIVERY (where seo is computed),
   // published perspective.
-  if (publishedVariants.length > 0) {
-    const loc = publishedVariants[0].locale;
-    const delivered = await harness.call("delivery_get", { documentId: info.documentId, locale: loc, preview: false });
-    const seo = delivered.json && typeof delivered.json === "object" ? delivered.json.seo : null;
-    const ok = Boolean(seo && typeof seo.title === "string" && seo.title.length > 0 && seo.jsonLd && seo.jsonLd["@type"]);
-    add("delivers a complete SEO block (title + schema.org @type)", ok, ok ? `@type=${seo.jsonLd["@type"]}` : "missing/empty seo");
-  }
+  if (publishedVariants.length > 0) checks.push(await seoInvariant(info.documentId, publishedVariants[0].locale));
 
   // visible where intended — under a list page, type must equal listedType.
-  if (info.parentId) {
-    if (!parents.has(info.parentId)) {
-      const p = await inspectDoc(mcp, info.parentId, [anyVariant?.locale ?? "en"]);
-      const pv = Object.values(p.variants)[0];
-      parents.set(info.parentId, { listedType: pv?.data?.listedType ?? null });
-    }
-    const parent = parents.get(info.parentId);
-    if (parent?.listedType) {
-      add(
-        "visible on parent list (type === listedType)",
-        info.type === parent.listedType,
-        info.type === parent.listedType ? `${info.type}` : `is ${info.type}, list shows ${parent.listedType}`,
-      );
-    }
-  }
+  checks.push(...(await listedInvariant(mcp, info, parents, anyVariant?.locale ?? "en")));
   return checks;
 }
 
@@ -568,17 +572,23 @@ function scenarios(stamp) {
         const home = await findTopLevel(harness, "Home");
         const listed = await harness.call("list_experiments", { documentId: home, status: "running" });
         const exp = (Array.isArray(listed.json) ? listed.json : []).find((e) => e.area === "mainArea");
-        const b = exp?.arms?.find((a) => a.key === "b");
-        const checks = [
-          { label: "a running experiment on Home's mainArea", pass: Boolean(exp), detail: exp ? `id ${exp.id}` : "none running" },
-          { label: `version B carries the card "${title}"`, pass: Boolean(b?.blocks?.some((x) => x?.inline?.title === title)), detail: b ? `${b.blocks?.length ?? 0} block(s)` : "no version B" },
-          { label: "planned: 5 % baseline, +20 % lift", pass: Math.abs((exp?.baselineRate ?? 0) - 0.05) < 1e-9 && Math.abs((exp?.mde ?? 0) - 0.2) < 1e-9, detail: exp ? `${exp.baselineRate} / ${exp.mde}` : "" },
-          { label: "the verdict names the sample size, no winner", pass: Boolean(exp?.verdict?.needed) && exp?.verdict?.leader == null, detail: exp?.verdict?.summary ?? "" },
-        ];
         await endLiveExperiments(home);
-        return checks;
+        return experimentChecks(exp, title);
       },
     },
+  ];
+}
+
+function experimentChecks(exp, title) {
+  const arm = exp?.arms?.find((a) => a.key === "b");
+  const blocks = arm?.blocks ?? [];
+  const isPlanned = Math.abs((exp?.baselineRate ?? 0) - 0.05) < 1e-9 && Math.abs((exp?.mde ?? 0) - 0.2) < 1e-9;
+  const verdict = exp?.verdict ?? {};
+  return [
+    { label: "a running experiment on Home's mainArea", pass: Boolean(exp), detail: exp ? `id ${exp.id}` : "none running" },
+    { label: `version B carries the card "${title}"`, pass: blocks.some((x) => x?.inline?.title === title), detail: arm ? `${blocks.length} block(s)` : "no version B" },
+    { label: "planned: 5 % baseline, +20 % lift", pass: isPlanned, detail: exp ? `${exp.baselineRate} / ${exp.mde}` : "" },
+    { label: "the verdict names the sample size, no winner", pass: Boolean(verdict.needed) && verdict.leader == null, detail: verdict.summary ?? "" },
   ];
 }
 

@@ -1,45 +1,17 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
-import { trimTrailingSlashes } from "@paperboy/shared";
+import { randomBytes } from "node:crypto";
+import { and, desc, eq, gt, lte, notExists, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { Errors } from "./errors.js";
+import { isStringArray, oneOf } from "./narrow.js";
+import { getClient, OAuthError, sameResource, secret, sha256 } from "./oauth-protocol.js";
+import { oauthClient, oauthCode, oauthGrant, site, userRole, users, userScope } from "./schema.js";
 import type { AccessContext } from "./scope.js";
-import { oauthClient, oauthCode, oauthGrant, site, userRole, userScope, users } from "./schema.js";
 
-/**
- * OAuth 2.1 for the remote MCP server, as the MCP authorization spec lays it
- * out: authorization code + PKCE (S256 only), dynamic client registration
- * (RFC 7591), resource indicators (RFC 8707) and rotating refresh tokens.
- *
- * Paperboy's own part is the SITE: consent confines a connection to one site,
- * or (siteId null) every site, bounded by what the consenting user can see —
- * the same cap an mcp_token carries, so the MCP server enforces both through
- * one code path. The connection acts AS that user, with their roles and
- * section scopes, re-resolved on every request.
- */
-
-export const OAUTH_ACCESS_TTL_S = 3600;
 const CODE_TTL_MS = 10 * 60_000;
-
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
-const secret = (prefix: string) => `${prefix}${randomBytes(32).toString("base64url")}`; // 256-bit
-/** Resource identifiers compare without a trailing slash (".../mcp" === ".../mcp/"). */
-const sameResource = (a: string, b: string) => trimTrailingSlashes(a) === trimTrailingSlashes(b);
-
-/** An error in the RFC 6749 wire format (`error` + `error_description`). */
-export class OAuthError extends Error {
-  constructor(
-    public code: string,
-    message: string,
-    public status = 400,
-  ) {
-    super(message);
-  }
-}
 
 /* ------------------------------- clients -------------------------------- */
 
-const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "file:", "vbscript:", "blob:", "about:"]);
+const BLOCKED_SCHEMES = new Set(["javascript", "data", "file", "vbscript", "blob", "about"]);
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
@@ -60,23 +32,24 @@ function assertRedirectUri(uri: string): void {
     if (LOOPBACK.has(url.hostname)) return;
     throw new OAuthError("invalid_redirect_uri", `"${uri}" uses http:// — only loopback addresses (localhost, 127.0.0.1) may; use https`);
   }
-  if (BLOCKED_SCHEMES.has(url.protocol)) throw new OAuthError("invalid_redirect_uri", `"${uri}" uses a scheme that can't be a redirect target`);
+  if (BLOCKED_SCHEMES.has(url.protocol.replace(/:$/, ""))) throw new OAuthError("invalid_redirect_uri", `"${uri}" uses a scheme that can't be a redirect target`);
 }
 
-export type TokenEndpointAuthMethod = "none" | "client_secret_post" | "client_secret_basic";
+const TOKEN_ENDPOINT_AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"] as const;
+export type TokenEndpointAuthMethod = (typeof TOKEN_ENDPOINT_AUTH_METHODS)[number];
 
 export async function registerOAuthClient(
   db: Database,
   input: { clientName?: string; redirectUris: unknown; tokenEndpointAuthMethod?: string },
 ): Promise<{ clientId: string; clientName: string; redirectUris: string[]; tokenEndpointAuthMethod: TokenEndpointAuthMethod; clientSecret?: string }> {
   const uris = input.redirectUris;
-  if (!Array.isArray(uris) || uris.length === 0 || uris.length > 10 || !uris.every((u) => typeof u === "string" && u.length <= 2000)) {
+  if (!isStringArray(uris) || uris.length === 0 || uris.length > 10 || uris.some((u) => u.length > 2000)) {
     throw new OAuthError("invalid_redirect_uri", "redirect_uris must be a list of 1–10 URIs");
   }
-  for (const uri of uris as string[]) assertRedirectUri(uri);
-  const method = (input.tokenEndpointAuthMethod ?? "none") as TokenEndpointAuthMethod;
-  if (!["none", "client_secret_post", "client_secret_basic"].includes(method)) {
-    throw new OAuthError("invalid_client_metadata", `token_endpoint_auth_method "${method}" is not supported (use none, client_secret_post or client_secret_basic)`);
+  for (const uri of uris) assertRedirectUri(uri);
+  const method = oneOf(TOKEN_ENDPOINT_AUTH_METHODS, input.tokenEndpointAuthMethod ?? "none");
+  if (!method) {
+    throw new OAuthError("invalid_client_metadata", `token_endpoint_auth_method "${input.tokenEndpointAuthMethod}" is not supported (use none, client_secret_post or client_secret_basic)`);
   }
   const clientName = (input.clientName ?? "").trim().slice(0, 200) || "MCP client";
   const clientId = `mcpc_${randomBytes(16).toString("base64url")}`;
@@ -84,24 +57,10 @@ export async function registerOAuthClient(
   await db.insert(oauthClient).values({
     clientId,
     clientName,
-    redirectUris: uris as string[],
+    redirectUris: uris,
     clientSecretHash: clientSecret ? sha256(clientSecret) : null,
   });
-  return { clientId, clientName, redirectUris: uris as string[], tokenEndpointAuthMethod: method, clientSecret };
-}
-
-async function getClient(db: Database, clientId: string) {
-  return (await db.select().from(oauthClient).where(eq(oauthClient.clientId, clientId)).limit(1))[0] ?? null;
-}
-
-/** A confidential client must present its secret; a public one must not need to. */
-function assertClientAuthenticated(client: typeof oauthClient.$inferSelect, presented: string | undefined): void {
-  if (!client.clientSecretHash) return;
-  const got = Buffer.from(sha256(presented ?? ""));
-  const want = Buffer.from(client.clientSecretHash);
-  if (!presented || got.length !== want.length || !timingSafeEqual(got, want)) {
-    throw new OAuthError("invalid_client", "Client authentication failed", 401);
-  }
+  return { clientId, clientName, redirectUris: uris, tokenEndpointAuthMethod: method, clientSecret };
 }
 
 /* ------------------------------- consent -------------------------------- */
@@ -195,142 +154,6 @@ export async function createAuthorizationCode(
   return code;
 }
 
-/* -------------------------------- tokens -------------------------------- */
-
-export interface TokenResponse {
-  access_token: string;
-  token_type: "Bearer";
-  expires_in: number;
-  refresh_token: string;
-  scope: string;
-}
-
-const fresh = () => {
-  const access = secret("mcpa_");
-  const refresh = secret("mcpr_");
-  return {
-    access,
-    refresh,
-    columns: {
-      accessTokenHash: sha256(access),
-      refreshTokenHash: sha256(refresh),
-      accessExpiresAt: new Date(Date.now() + OAUTH_ACCESS_TTL_S * 1000),
-    },
-  };
-};
-const tokenResponse = (t: { access: string; refresh: string }): TokenResponse => ({
-  access_token: t.access,
-  token_type: "Bearer",
-  expires_in: OAUTH_ACCESS_TTL_S,
-  refresh_token: t.refresh,
-  scope: "mcp",
-});
-
-const pkceMatches = (verifier: string, challenge: string): boolean => {
-  const got = Buffer.from(createHash("sha256").update(verifier).digest("base64url"));
-  const want = Buffer.from(challenge);
-  return got.length === want.length && timingSafeEqual(got, want);
-};
-
-export async function exchangeAuthorizationCode(
-  db: Database,
-  input: { code?: string; codeVerifier?: string; clientId?: string; clientSecret?: string; redirectUri?: string; resource?: string },
-  expectedResource: string,
-): Promise<TokenResponse> {
-  if (!input.code || !input.codeVerifier || !input.clientId) {
-    throw new OAuthError("invalid_request", "code, code_verifier and client_id are required");
-  }
-  if (input.resource && !sameResource(input.resource, expectedResource)) {
-    throw new OAuthError("invalid_target", `This server only issues tokens for ${expectedResource}`);
-  }
-  const client = await getClient(db, input.clientId);
-  if (!client) throw new OAuthError("invalid_client", "Unknown client", 401);
-  assertClientAuthenticated(client, input.clientSecret);
-
-  const outcome = await db.transaction(async (tx) => {
-    const row = (await tx.select().from(oauthCode).where(eq(oauthCode.codeHash, sha256(input.code!))).for("update").limit(1))[0];
-    if (!row || row.clientId !== input.clientId) return { error: "The authorization code is invalid" };
-    if (row.usedAt) {
-      // A replayed code: whoever holds it now may have stolen it. Revoke what the
-      // first exchange issued (RFC 6749 §4.1.2).
-      if (row.grantId) await tx.update(oauthGrant).set({ revokedAt: new Date() }).where(eq(oauthGrant.id, row.grantId));
-      return { error: "The authorization code was already used" };
-    }
-    if (row.expiresAt <= new Date()) return { error: "The authorization code has expired" };
-    if (input.redirectUri !== undefined && input.redirectUri !== row.redirectUri) return { error: "redirect_uri does not match the authorization request" };
-    if (!pkceMatches(input.codeVerifier!, row.codeChallenge)) return { error: "code_verifier does not match the code_challenge" };
-    const t = fresh();
-    const [grant] = await tx
-      .insert(oauthGrant)
-      .values({ clientId: row.clientId, userId: row.userId, siteId: row.siteId, resource: row.resource, ...t.columns })
-      .returning({ id: oauthGrant.id });
-    await tx.update(oauthCode).set({ usedAt: new Date(), grantId: grant!.id }).where(eq(oauthCode.codeHash, row.codeHash));
-    return { tokens: tokenResponse(t) };
-  });
-  if ("error" in outcome) throw new OAuthError("invalid_grant", outcome.error!);
-  return outcome.tokens;
-}
-
-/** Rotate a grant's tokens. The presented refresh token is spent either way. */
-export async function refreshOAuthToken(
-  db: Database,
-  input: { refreshToken?: string; clientId?: string; clientSecret?: string; resource?: string },
-  expectedResource: string,
-): Promise<TokenResponse> {
-  if (!input.refreshToken) throw new OAuthError("invalid_request", "refresh_token is required");
-  if (input.resource && !sameResource(input.resource, expectedResource)) {
-    throw new OAuthError("invalid_target", `This server only issues tokens for ${expectedResource}`);
-  }
-  const grant = (await db.select().from(oauthGrant).where(eq(oauthGrant.refreshTokenHash, sha256(input.refreshToken))).limit(1))[0];
-  if (!grant || grant.revokedAt) throw new OAuthError("invalid_grant", "The refresh token is invalid or revoked");
-  if (input.clientId && input.clientId !== grant.clientId) throw new OAuthError("invalid_grant", "The refresh token was issued to another client");
-  const client = await getClient(db, grant.clientId);
-  if (!client) throw new OAuthError("invalid_grant", "The client no longer exists");
-  assertClientAuthenticated(client, input.clientSecret);
-  const t = fresh();
-  // Matching on the OLD hash makes rotation atomic: two concurrent refreshes with
-  // the same token can't both succeed.
-  const rotated = await db
-    .update(oauthGrant)
-    .set(t.columns)
-    .where(and(eq(oauthGrant.id, grant.id), eq(oauthGrant.refreshTokenHash, sha256(input.refreshToken)), isNull(oauthGrant.revokedAt)))
-    .returning({ id: oauthGrant.id });
-  if (!rotated[0]) throw new OAuthError("invalid_grant", "The refresh token was already used");
-  return tokenResponse(t);
-}
-
-/** RFC 7009: revoke by access or refresh token. Unknown tokens are not an error. */
-export async function revokeOAuthToken(db: Database, token: string): Promise<void> {
-  const h = sha256(token);
-  await db
-    .update(oauthGrant)
-    .set({ revokedAt: new Date() })
-    .where(and(or(eq(oauthGrant.accessTokenHash, h), eq(oauthGrant.refreshTokenHash, h)), isNull(oauthGrant.revokedAt)));
-}
-
-/**
- * Authenticate an OAuth access token presented to the MCP server → the user it
- * acts as and the site it is confined to (null = every site), or null. Shaped
- * like verifyMcpToken so the MCP handles both credentials the same way.
- */
-export async function verifyOAuthAccessToken(
-  db: Database,
-  token: string,
-  resource: string,
-): Promise<{ userId: string; siteId: string | null; grantId: number } | null> {
-  if (!token.startsWith("mcpa_")) return null;
-  const grant = (
-    await db
-      .select()
-      .from(oauthGrant)
-      .where(and(eq(oauthGrant.accessTokenHash, sha256(token)), isNull(oauthGrant.revokedAt), gt(oauthGrant.accessExpiresAt, new Date())))
-      .limit(1)
-  )[0];
-  if (!grant || !sameResource(grant.resource, resource)) return null;
-  await db.update(oauthGrant).set({ lastUsedAt: new Date() }).where(eq(oauthGrant.id, grant.id));
-  return { userId: grant.userId, siteId: grant.siteId, grantId: grant.id };
-}
-
 /* ------------------------- connected apps (admin) ------------------------ */
 
 /** The caller's own connections — or everyone's, for a user manager. */
@@ -360,17 +183,6 @@ export async function listOAuthGrants(db: Database, ctx: AccessContext) {
   }));
 }
 
-/** Revoke a connection — your own, or anyone's with user.manage. Immediate. */
-export async function revokeOAuthGrant(db: Database, ctx: AccessContext, id: number): Promise<void> {
-  const everyone = ctx.permissions.includes("user.manage");
-  const updated = await db
-    .update(oauthGrant)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(oauthGrant.id, id), everyone ? undefined : eq(oauthGrant.userId, ctx.userId)))
-    .returning({ id: oauthGrant.id });
-  if (!updated[0]) throw Errors.notFound("Connection");
-}
-
 /**
  * Delete clients that registered (anyone may: RFC 7591 is open) and never got
  * a grant in 30 days, once even their codes are gone. Without it oauth_client
@@ -392,3 +204,13 @@ export async function runOAuthClientRetention(db: Database, now: Date = new Date
     .returning({ clientId: oauthClient.clientId });
   return { deleted: res.length };
 }
+
+export { OAUTH_ACCESS_TTL_S, OAuthError } from "./oauth-protocol.js";
+export {
+  exchangeAuthorizationCode,
+  refreshOAuthToken,
+  revokeOAuthGrant,
+  revokeOAuthToken,
+  verifyOAuthAccessToken,
+  type TokenResponse,
+} from "./oauth-grants.access.js";

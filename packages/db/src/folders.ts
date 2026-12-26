@@ -15,7 +15,7 @@ import { asset, contentItem, folder } from "./schema.js";
 function toDTO(row: typeof folder.$inferSelect): FolderDTO {
   return {
     documentId: row.documentId,
-    kind: row.kind as FolderKind,
+    kind: row.kind,
     parentId: row.parentId,
     name: row.name,
     createdAt: row.createdAt.toISOString(),

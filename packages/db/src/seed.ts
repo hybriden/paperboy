@@ -239,8 +239,8 @@ export async function seed(connectionString?: string): Promise<SeedResult> {
   }
 
   const nextCv = async () => {
-    const r = await db.execute(sql`SELECT nextval('cv_seq') AS v`);
-    return Number((r as unknown as Array<{ v: string }>)[0]?.v ?? 0);
+    const r = await db.execute<{ v: string }>(sql`SELECT nextval('cv_seq') AS v`);
+    return Number(r[0]?.v ?? 0);
   };
 
   // --- Shared CardBlock (published) -------------------------------------
@@ -398,12 +398,12 @@ const PG_UNDEFINED_TABLE = "42P01";
 
 export async function databaseHoldsData(sql: ReturnType<typeof createDb>["sql"]): Promise<boolean> {
   try {
-    const rows = await sql`SELECT (
+    const rows = await sql<{ n?: number }[]>`SELECT (
       (SELECT count(*) FROM content_item) +
       (SELECT count(*) FROM users) +
       (SELECT count(*) FROM delivery_key)
     )::int AS n`;
-    return (((rows[0] as { n?: number })?.n) ?? 0) > 0;
+    return (rows[0]?.n ?? 0) > 0;
   } catch (err) {
     // ONLY "a table doesn't exist yet" means a fresh database. Anything else
     // (statement/lock timeout, permissions, a recovery conflict) says nothing

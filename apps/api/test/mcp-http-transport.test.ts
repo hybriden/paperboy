@@ -93,7 +93,7 @@ async function spawnHttpMcp(token: string, port: number): Promise<ChildProcess> 
     env: { ...process.env, DATABASE_URL: TEST_DB, MCP_TOKEN: token, MCP_HTTP_PORT: String(port) },
     stdio: ["ignore", "ignore", "pipe"],
   });
-  proc.stderr!.on("data", (c: Buffer) => {
+  proc.stderr.on("data", (c: Buffer) => {
     stderr += c.toString();
   });
   // Wait for the listen line.
@@ -116,7 +116,7 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "http-boot", userId: adminId } });
     envToken = minted.json().token as string;
@@ -204,7 +204,7 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
       headers: { "x-api-key": PUBLIC_KEY },
     });
     expect(res.statusCode).toBe(200);
-    expect((res.json() as { data: { body: string } }).data.body).toBe(LONG_BODY);
+    expect(res.json<{ data: { body: string } }>().data.body).toBe(LONG_BODY);
   });
 
   it("a non-initialize request without a session id gets a JSON-RPC error, not a hang", async () => {
@@ -290,7 +290,7 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
   // OAuth, one server serves many people, so every request acts as the user its
   // token belongs to — never as the process's boot user.
   it("a minted token for a DIFFERENT user acts as THAT user, not the boot user", async () => {
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     const editorId = users.find((u) => u.email === "editor@paperboy.test")!.id;
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "http-foreign", userId: editorId } });
     const foreign = minted.json().token as string;
@@ -330,7 +330,7 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     const c = new HttpMcp(token);
     expect((await c.initialize()).status).toBe(200);
 
-    const rows = (await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } })).json() as Array<{ id: number; name: string }>;
+    const rows = (await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } })).json<Array<{ id: number; name: string }>>();
     const id = rows.find((r) => r.name === "http-revoke-me")!.id;
     await s.app.inject({ method: "POST", url: `/api/v1/manage/mcp-tokens/${id}/revoke`, headers: authHeaders(admin) });
 

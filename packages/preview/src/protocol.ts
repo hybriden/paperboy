@@ -195,51 +195,48 @@ const KNOWN_TYPES = new Set<string>([
   "paperboy:ping",
 ]);
 
+const PATCH_OR_FOCUS = new Set(["paperboy:patch", "paperboy:focus"]);
+
+// Rejects prototype pollution keys (__proto__, constructor, prototype).
+const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+const isInteger = (value: unknown): value is number => Number.isInteger(value);
+const isIndex = (value: unknown): boolean => isInteger(value) && value >= 0;
+const isSafeKey = (value: unknown): boolean => typeof value === "string" && !DANGEROUS_KEYS.has(value);
+const isPathStep = (step: unknown): boolean => isObject(step) && isSafeKey(step.field) && isIndex(step.blockIndex);
+
+function isPreviewMessage(data: unknown): data is PaperboyMessage {
+  if (!isObject(data)) return false;
+  const { type, blockIndex, index, path, field } = data;
+  if (typeof type !== "string" || !KNOWN_TYPES.has(type)) return false;
+  // blockIndex is `number | null` by contract, and the bridge interpolates it
+  // into a `querySelector` (unlike `field`, which is cssEscape'd). A non-integer
+  // from a version-skewed or hostile sender could build a malformed selector
+  // that throws inside the message listener — reject it here, at the one
+  // protocol chokepoint, rather than trusting every reader to re-check.
+  if (blockIndex != null && !isInteger(blockIndex)) return false;
+  // index is `number | null` when present on drop/add-block messages. An invalid
+  // or negative index is rejected at this boundary.
+  if (index != null && !isIndex(index)) return false;
+  // path is optional array of { field: string, blockIndex: number } steps.
+  if (path != null && !(Array.isArray(path) && Array.from(path).every(isPathStep))) return false;
+  // `field` is `string | null` everywhere, and a plain `string` on the two
+  // admin → iframe messages the bridge resolves to an element.
+  if (field == null) return !PATCH_OR_FOCUS.has(type);
+  return isSafeKey(field);
+}
+
 /**
  * Narrow an untrusted `MessageEvent.data` to a known protocol message, or null.
  * Unknown `paperboy:*` types return null (forward-compatible: a newer peer can
  * send a message an older peer simply ignores).
  */
 export function parsePreviewMessage(data: unknown): PaperboyMessage | null {
-  if (!data || typeof data !== "object") return null;
-  const type = (data as { type?: unknown }).type;
-  if (typeof type !== "string" || !KNOWN_TYPES.has(type)) return null;
-  // blockIndex is `number | null` by contract, and the bridge interpolates it
-  // into a `querySelector` (unlike `field`, which is cssEscape'd). A non-integer
-  // from a version-skewed or hostile sender could build a malformed selector
-  // that throws inside the message listener — reject it here, at the one
-  // protocol chokepoint, rather than trusting every reader to re-check.
-  const bi = (data as { blockIndex?: unknown }).blockIndex;
-  if (bi !== undefined && bi !== null && !Number.isInteger(bi)) return null;
-  // index is `number | null` when present on drop/add-block messages. An invalid
-  // or negative index is rejected at this boundary.
-  const idx = (data as { index?: unknown }).index;
-  if (idx !== undefined && idx !== null && (!Number.isInteger(idx) || (idx as number) < 0)) return null;
-  // path is optional array of { field: string, blockIndex: number } steps.
-  // Rejects prototype pollution keys (__proto__, constructor, prototype).
-  const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-  const path = (data as { path?: unknown }).path;
-  if (path !== undefined && path !== null) {
-    if (!Array.isArray(path)) return null;
-    for (const step of path) {
-      if (
-        !step ||
-        typeof step !== "object" ||
-        typeof (step as { field?: unknown }).field !== "string" ||
-        DANGEROUS_KEYS.has((step as { field: string }).field) ||
-        !Number.isInteger((step as { blockIndex?: unknown }).blockIndex) ||
-        (step as { blockIndex: number }).blockIndex < 0
-      ) {
-        return null;
-      }
-    }
-  }
-  // `field` is `string | null` everywhere, and a plain `string` on the two
-  // admin → iframe messages the bridge resolves to an element.
-  const field = (data as { field?: unknown }).field;
-  if (field != null && (typeof field !== "string" || DANGEROUS_KEYS.has(field))) return null;
-  if ((type === "paperboy:patch" || type === "paperboy:focus") && typeof field !== "string") return null;
-  return data as PaperboyMessage;
+  return isPreviewMessage(data) ? data : null;
 }
 
 /* --------- builders for the admin → iframe direction (pure, no DOM) -------- */

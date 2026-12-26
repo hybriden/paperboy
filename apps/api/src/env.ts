@@ -71,7 +71,7 @@ const EnvSchema = z.object({
     emptyToUndefined,
     z
       .string()
-      .refine((v) => /^https?:\/\//.test(v) && URL.canParse(v), { message: "MCP_UPSTREAM_URL must be an http(s) URL such as http://mcp:8093" })
+      .refine((v) => /^https?:\/\//.test(v) && URL.canParse(v), { error: "MCP_UPSTREAM_URL must be an http(s) URL such as http://mcp:8093" })
       .optional(),
   ),
   // Run the MCP server as a child of this process and forward /mcp to it — for

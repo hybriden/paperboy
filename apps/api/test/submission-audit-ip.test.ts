@@ -57,7 +57,7 @@ describe("submission audit records IP only on opt-in (P2)", () => {
     expect((await submit(id, good({ msg: "hello" }))).statusCode).toBe(202);
     const rows = await auditIps(id);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.ip).toBeNull();
+    expect(rows[0].ip).toBeNull();
   });
 
   it("DOES store the IP when the form opted in", async () => {
@@ -65,7 +65,7 @@ describe("submission audit records IP only on opt-in (P2)", () => {
     expect((await submit(id, good({ msg: "hello" }))).statusCode).toBe(202);
     const rows = await auditIps(id);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.ip).toBeTruthy();
+    expect(rows[0].ip).toBeTruthy();
   });
 
   it("a spam drop never records an IP (no opt-in signal, and no DB touch to find one)", async () => {

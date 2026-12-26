@@ -80,7 +80,9 @@ export async function startPglite(dataDir: string | undefined, port = 0): Promis
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
   });
-  const { port: bound } = server.address() as { port: number };
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("PGlite's socket server has no TCP port");
+  const bound = address.port;
   return {
     url: `postgresql://postgres@127.0.0.1:${bound}/postgres`,
     stop: async () => {

@@ -5,7 +5,7 @@ import { type ContentTypeDef, type FieldDef, type FieldType, dataSchemaFor, fiel
  * `dataSchemaFor` (draft vs strict-publish validation) and `fieldFormatHint`
  * (the valueFormat/valueExample contract surfaced to agents).
  *
- * The hint shape mirrors `withFieldFormats` in apps/mcp/src/server.ts:
+ * The hint shape mirrors `withFieldFormats` in apps/mcp/src/tools/content-types.ts:
  *   const { format, example } = fieldFormatHint(f);
  *   return { ...f, valueFormat: format, valueExample: example };
  * i.e. list_content_types {name} returns each field with `valueFormat` + `valueExample`.
@@ -109,7 +109,7 @@ describe("fieldFormatHint: each field type names its expected shape + a copyable
     const h = fieldFormatHint(f("contentArea"));
     expect(h.format).toContain("ARRAY");
     expect(Array.isArray(h.example)).toBe(true);
-    expect((h.example as Array<{ blockType: string }>)[0]!.blockType).toBeTruthy();
+    expect((h.example as Array<{ blockType: string }>)[0].blockType).toBeTruthy();
   });
 
   it("every field type produces a non-empty format and a defined example (the agent contract)", () => {

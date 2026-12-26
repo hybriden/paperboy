@@ -1,5 +1,6 @@
 import { type AssetRecord, Errors, audit, resolveUploadLink, saveToUploadsDir, storeUploadedAsset } from "@paperboy/db";
 import type { FastifyInstance } from "fastify";
+import { errorField, errorMessage } from "../errors.js";
 
 /**
  * Upload-link endpoint: how an agent gets LOCAL files into the media library.
@@ -61,8 +62,8 @@ export async function registerUploadRoutes(app: FastifyInstance, opts: { uploads
           });
           assets.push(rec);
         } catch (err) {
-          const tooBig = (err as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE";
-          rejected.push({ filename, error: tooBig ? "Max file size is 5 MB" : (err as Error).message });
+          const tooBig = errorField(err, "code") === "FST_REQ_FILE_TOO_LARGE";
+          rejected.push({ filename, error: tooBig ? "Max file size is 5 MB" : errorMessage(err) });
         }
       }
       if (!assets.length && !rejected.length) {
