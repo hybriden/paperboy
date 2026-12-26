@@ -81,7 +81,7 @@ describe("delivery response cache", () => {
 
   it("a hit costs ONE round trip: the key check reads the epoch with it", async () => {
     let queries = 0;
-    const counting = createDb(TEST_DB, { logger: { logQuery: () => void queries++ } });
+    const counting = createDb(TEST_DB, { logger: { logQuery: () => { queries++; } } });
     const counted = await setupApi({}, counting.db);
     try {
       const read = () => counted.app.inject({ url, headers: { authorization: `Bearer ${PUBLIC_KEY}` } });

@@ -55,7 +55,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       );
       process.exit(0);
     })
-    .catch((err) => {
+    .catch((err: unknown) => {
       console.error("Migration failed:", err);
       process.exit(1);
     });

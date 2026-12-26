@@ -48,7 +48,7 @@ async function seedIfEmpty(url: string) {
   await seed(url);
 }
 
-main().catch((err) => {
+main().catch((err: unknown) => {
   console.error("Failed to start API:", err);
   process.exit(1);
 });

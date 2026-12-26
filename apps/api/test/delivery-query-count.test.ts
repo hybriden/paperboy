@@ -17,7 +17,7 @@ describe("delivery query count does not grow with the number of images and share
   let queries = 0;
   // Content type reads are left out: the per-process type cache re-reads a
   // definition when another test file (running in parallel) writes one.
-  const counting = createDb(TEST_DB, { logger: { logQuery: (q) => void (/from "content_type"/.test(q) || queries++) } });
+  const counting = createDb(TEST_DB, { logger: { logQuery: (q) => { if (!/from "content_type"/.test(q)) queries++; } } });
 
   const page = async (n: number): Promise<string> => {
     const sql = counting.sql;

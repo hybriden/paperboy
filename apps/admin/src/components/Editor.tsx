@@ -210,12 +210,13 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
     const gs = type ? [...new Set(type.fields.map((f) => f.group))] : ["Content"];
     return isFormType(type?.name ?? "") && canReadSubmissions ? [...new Set([...gs, SUBMISSIONS_TAB])] : gs;
   }, [type, canReadSubmissions]);
+  const [chosenTab, setTab] = useState("Content");
   // Default the open tab to the type's FIRST group (not a hardcoded "Content"
   // that some types — e.g. the Frontpage — don't have, which showed an empty tab).
-  useEffect(() => {
-    if (!type) return;
-    setTab((prev) => (groups.includes(prev) ? prev : groups[0] ?? "Content"));
-  }, [type, groups]);
+  const tab = groups.includes(chosenTab) ? chosenTab : groups[0] ?? "Content";
+
+  // The block opened in the form pane ([] = the document itself); see the drill-in notes below.
+  const [blockPath, setBlockPath] = useState<BlockPath>([]);
 
   // ----- local working copy + save state machine -----
   const [form, setForm] = useState<ContentDetail | null>(null);
@@ -236,7 +237,6 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
   useEffect(() => {
     saveStateRef.current = saveState;
   }, [saveState]);
-  const [tab, setTab] = useState("Content");
   // Editor view — the Episerver-style trio. Persisted so it survives
   // re-renders/remounts (e.g. toggling a side pane remounts the editor):
   //   props   = all-properties form only
@@ -299,12 +299,17 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
   // Deep link from Settings → Experiments and the dashboard: /edit/:id?experiment=<id>.
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedExperiment = Number(searchParams.get("experiment"));
+  const linked = experiments.data?.find((x) => x.id === linkedExperiment);
+  // Open the panel once per link, then drop the parameter so closing it sticks.
+  const [openedLink, setOpenedLink] = useState<number | null>(null);
+  if ((linked?.id ?? null) !== openedLink) {
+    setOpenedLink(linked?.id ?? null);
+    if (linked) setExperimentPanel({ id: linked.id, area: linked.area });
+  }
   useEffect(() => {
-    const e = experiments.data?.find((x) => x.id === linkedExperiment);
-    if (!e) return;
-    setExperimentPanel({ id: e.id, area: e.area });
+    if (openedLink === null) return;
     setSearchParams((p) => { p.delete("experiment"); return p; }, { replace: true });
-  }, [experiments.data, linkedExperiment, setSearchParams]);
+  }, [openedLink, setSearchParams]);
   const externalPreview = (blockFrame && !!previewPage) || !!forcedArm;
   // Assigned in an effect, not during render: React may replay or discard a
   // render, and the handler that reads this fires post-commit anyway.
@@ -1161,7 +1166,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
   // Compact page context for AI tasks launched from the overlay — name + the
   // page's short string fields, so suggestions match the page's subject/tone.
   function pageAiContext(): string {
-    const f = formRef.current;
+    const f = form;
     if (!f) return "";
     const bits = [`Page: ${f.name}`];
     for (const [k, v] of Object.entries(f.data ?? {})) {
@@ -1217,7 +1222,6 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
    * an early return run on some renders and not others — React counts them and
    * throws "rendered more hooks than during the previous render".
    */
-  const [blockPath, setBlockPath] = useState<BlockPath>([]);
 
   /**
    * Property filter. Empty = the pane behaves exactly as it always did, showing
@@ -1228,20 +1232,11 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
    */
   const [fieldQuery, setFieldQuery] = useState("");
 
-  // Leaving the document (or switching locale — the editor remounts) must not
-  // strand the pane inside a block that the new document does not have.
-  useEffect(() => {
-    setBlockPath([]);
-    setFieldQuery("");
-  }, [documentId, locale]);
-
   // The path points at something that is gone (an undo, or another editor's save
   // arriving): step back out rather than rendering an empty form under a live
   // breadcrumb. `form` may still be null here — this runs before the guards.
   const formData = form?.data;
-  useEffect(() => {
-    if (blockPath.length > 0 && formData && !blockAtPath(formData, blockPath)) setBlockPath([]);
-  }, [blockPath, formData]);
+  if (blockPath.length > 0 && formData && !blockAtPath(formData, blockPath)) setBlockPath([]);
 
   // Error first: on a failed load `form` never initialises, so the loading
   // check would swallow the error and spin forever (e.g. a deleted document).
@@ -1955,7 +1950,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
               // instead of a field editor. Appends EXACTLY as the sidebar
               // ContentArea does (same instance shapes, same allow-list home).
               if (ope.add) {
-                const formData = (formRef.current ?? form).data;
+                const formData = form.data;
                 const parentBlock = ope.path?.length ? blockAtPath(formData, ope.path) : null;
                 const parentType = ope.path?.length ? (parentBlock ? types.find((t) => t.name === parentBlock.blockType) : undefined) : type;
                 const areaDef = parentType?.fields.find((f) => f.name === ope.field && f.type === "contentArea");
@@ -2015,7 +2010,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
               // BLOCK's type and the value/commit path goes through the area array.
               const blockScope = (() => {
                 if (!ope.block) return null;
-                const fData = (formRef.current ?? form).data;
+                const fData = form.data;
                 if (ope.path && ope.path.length > 0) {
                   const b = blockAtPath(fData, ope.path);
                   if (!b || b.ref !== null) return null;

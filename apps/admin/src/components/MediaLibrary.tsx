@@ -368,7 +368,7 @@ export function ImageField({ id, value, disabled, onChange }: { id: string; valu
           void qc.invalidateQueries({ queryKey: ["assets"] });
           onChange(asset.documentId);
         },
-        (err) => toast.error("Upload failed", (err as Error).message),
+        (err: unknown) => toast.error("Upload failed", (err as Error).message),
       );
     }
   };

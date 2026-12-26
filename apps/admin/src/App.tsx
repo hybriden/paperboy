@@ -61,7 +61,7 @@ export function App() {
   if (!user) return <Login onLogin={onLogin} />;
 
   return (
-    <UserContext.Provider value={{ user, logout }}>
+    <UserContext.Provider value={{ user, logout: () => void logout() }}>
       <Routes>
         {/* MCP OAuth consent — its own full page, after the normal sign-in. */}
         <Route path="oauth/authorize" element={<OAuthConsent />} />

@@ -32,15 +32,14 @@
  */
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 // `postgres` and `tsx` are dependencies of packages/db, not of the repo root, so a
 // bare import does not resolve from scripts/ — require them from where they are
 // installed (the same trick evals/mcp-eval.mjs uses for tsx).
 const dbRequire = createRequire(join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "db", "package.json"));
 const postgres = dbRequire("postgres");
-const tsxApi = await import(pathToFileURL(dbRequire.resolve("tsx/esm/api")).href);
-const tsImport = tsxApi.tsImport ?? tsxApi.default.tsImport;
+const { tsImport } = dbRequire("tsx/esm/api");
 const { encryptSecret, decryptSecret } = await tsImport("../packages/db/src/totp.ts", import.meta.url);
 
 const { DATABASE_URL, OLD_MFA_SECRET, NEW_MFA_SECRET } = process.env;

@@ -39,7 +39,7 @@ describe("PGlite socket server", () => {
   });
 
   it("keeps serving every connection after a query fails", async () => {
-    const failing = Promise.all([a`select * from missing_table`, b`select 1/0`].map((p) => p.then(() => "ok", (e: { code?: string }) => e.code)));
+    const failing = Promise.all([a`select * from missing_table`, b`select 1/0`].map((p) => p.then(() => "ok", (e: unknown) => (e as { code?: string }).code)));
     expect(await failing).toEqual(["42P01", "22012"]);
     expect(await Promise.all([a`select 1 as x`, b`select 2 as x`])).toEqual([[{ x: 1 }], [{ x: 2 }]]);
   });

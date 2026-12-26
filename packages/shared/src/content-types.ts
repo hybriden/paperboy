@@ -1075,7 +1075,7 @@ function sanitizeRichTextNodes(children: unknown, parentType: string): RtNode[] 
   // Pass 1 — per node: alias types, drop unknown marks, strip empty text nodes,
   // recurse, and salvage the children of unknown node types (drop the husk;
   // ONE unknown husk would otherwise blank the entire document in the editor).
-  let nodes: RtNode[] = [];
+  const nodes: RtNode[] = [];
   for (const raw of children) {
     if (!raw || typeof raw !== "object") continue;
     // Rebuild from the TipTap node shape only: any other key (`html`, `onclick`,

@@ -12,7 +12,6 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   }
 
   override componentDidCatch(error: Error) {
-    // eslint-disable-next-line no-console
     console.error("Admin crashed:", error);
   }
 

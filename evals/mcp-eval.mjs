@@ -91,7 +91,6 @@ class McpClient {
     this.proc.stdout.on("data", (chunk) => {
       this.buf += chunk.toString();
       let nl;
-      // eslint-disable-next-line no-cond-assign
       while ((nl = this.buf.indexOf("\n")) >= 0) {
         const line = this.buf.slice(0, nl).trim();
         this.buf = this.buf.slice(nl + 1);

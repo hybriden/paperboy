@@ -130,6 +130,8 @@ export function PreviewPane({
 }) {
   const [device, setDevice] = useState<Device>("desktop");
   const [nonce, setNonce] = useState(0);
+  // Reload the iframe whenever the editor saves (near-live preview) or on Refresh.
+  const reload = nonce + refreshSignal;
   // Preview origin is configured in Settings → General; nothing is framed until
   // it is known.
   const site = useQuery({ queryKey: ["site"], queryFn: ({ signal }) => api.site(signal) });
@@ -139,16 +141,66 @@ export function PreviewPane({
   // inside the preview is enough to make that a third party. Null = unknown
   // origin, in which case we post nothing rather than broadcasting.
   const targetOrigin = previewOrigin(site.data);
+  const isStart = !!documentId && site.data?.startPageId === documentId;
+  const path = isStart ? "" : urlPath && urlPath !== "/" ? urlPath : "";
+  // Load the page directly with a ?pbt=<token> preview param (no /api/draft
+  // redirect, no Secure cookie) — works over plain HTTP and any host. The token is
+  // minted per session by the API; a cross-origin iframe can't rely on cookies,
+  // which is why this rides in the query string at all.
+  // The token lives 15 minutes (PREVIEW_TOKEN_TTL_MS). It must be FRESH whenever
+  // we frame a page: an expired one makes the frontend render published content
+  // with no bridge, which reads exactly like "this frontend has no bridge" (see
+  // previewTokenUsable). So refetch in the background too — a tab left idle
+  // otherwise wakes up holding a dead token — and always on mount/focus.
+  const previewToken = useQuery({
+    queryKey: ["preview-token"],
+    queryFn: ({ signal }) => api.previewToken(signal),
+    refetchInterval: PREVIEW_TOKEN_REFRESH_MS,
+    refetchIntervalInBackground: true,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    staleTime: 0,
+    retry: false,
+  });
+  // A dead token is worse than none: it silently downgrades the preview to the
+  // published page. Render "Preparing preview…" for the moment a refetch takes.
+  const usableToken = previewTokenUsable(previewToken.data?.expiresAt) ? previewToken.data : undefined;
+  const lastMintRef = useRef(0);
+  useEffect(() => {
+    if (!previewToken.data || usableToken) return;
+    // Mint a live one — but SCHEDULE it behind a cooldown rather than bailing
+    // out: if the token still reads as dead (clock skew between API and
+    // browser) the deps stop changing, so an early return would strand the
+    // pane on "Preparing preview…" until the next interval. One mint per 5s.
+    const wait = Math.max(0, 5000 - (Date.now() - lastMintRef.current));
+    const t = setTimeout(() => {
+      lastMintRef.current = Date.now();
+      void previewToken.refetch();
+    }, wait);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewToken.data, usableToken]);
+  // Never framed against a guessed host: targetOrigin is null until the site
+  // query resolves (the token query can win that race) and when no preview URL
+  // is configured — and this URL carries the token.
+  // Keep the token already in the frame's URL while it is usable: every fresh
+  // mint (mount, focus, interval) changed src and reloaded the whole page, a
+  // full server render on the frontend for nothing.
+  const [framedToken, setFramedToken] = useState(usableToken);
+  if (framedToken !== usableToken && !previewTokenUsable(framedToken?.expiresAt)) setFramedToken(usableToken);
+  const src = framedToken && targetOrigin
+    ? `${publicSiteUrl(site.data, locale, urlPath, documentId)}?pbt=${encodeURIComponent(framedToken.token)}${framedToken.site ? `&pbs=${encodeURIComponent(framedToken.site)}` : ""}&n=${reload}${extraQuery}`
+    : null;
   // Until the frame's load event, contentWindow is the initial about:blank
   // (admin-origin), so posting would only throw target-origin console errors —
   // on first mount AND on every autosave reload.
-  const [frameLoaded, setFrameLoaded] = useState(false);
+  // Tracked per URL, so every navigation restarts the not-yet-loaded window.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const frameLoaded = src !== null && loadedSrc === src;
   const postToPreview = (message: unknown): void => {
     if (!targetOrigin || !frameLoaded) return;
     frameRef.current?.contentWindow?.postMessage(message, targetOrigin);
   };
-  // Reload the iframe whenever the editor saves (near-live preview).
-  useEffect(() => { if (refreshSignal > 0) setNonce((n) => n + 1); }, [refreshSignal]);
   // Editor → preview: when a property is focused, scroll to + highlight its region.
   useEffect(() => {
     if (focusField?.field) postToPreview(focusMessage(focusField.field, { blockIndex: focusField.blockIndex }));
@@ -169,35 +221,35 @@ export function PreviewPane({
    * hint ALONGSIDE the iframe rather than replacing it (the frontend may simply not
    * run the bridge, in which case the preview is fine and the hint is just advice).
    */
-  const [bridgeSeen, setBridgeSeen] = useState(false);
-  const [quiet, setQuiet] = useState(false);
+  // Both verdicts belong to ONE framed view: a reload or navigation starts over.
+  const viewKey = JSON.stringify([reload, device, urlPath, locale]);
+  const [seenView, setSeenView] = useState<string | null>(null);
+  const [quietView, setQuietView] = useState<string | null>(null);
+  const bridgeSeen = seenView === viewKey;
+  const quiet = quietView === viewKey;
   // The hint is dismissable PER FRONTEND: a preview that renders fine without
   // the bridge would otherwise show it on every visit (reported 2026-08-20 —
   // the hint sat under a perfectly working preview).
   const hintKey = `pb-preview-hint-dismissed:${targetOrigin}`;
-  const [hintDismissed, setHintDismissed] = useState(() => Boolean(targetOrigin && localStorage.getItem(hintKey)));
-  useEffect(() => {
-    setHintDismissed(Boolean(targetOrigin && localStorage.getItem(`pb-preview-hint-dismissed:${targetOrigin}`)));
-  }, [targetOrigin]);
+  const [dismissedOrigin, setDismissedOrigin] = useState<string | null>(null);
+  const hintDismissed = targetOrigin !== null && (dismissedOrigin === targetOrigin || Boolean(localStorage.getItem(hintKey)));
   const dismissHint = () => {
     if (targetOrigin) localStorage.setItem(hintKey, "1");
-    setHintDismissed(true);
+    setDismissedOrigin(targetOrigin);
   };
   useEffect(() => {
     // ANY valid bridge message counts as proof of life, not just preview-ready —
     // the hint below must only ever appear when the frame is truly silent.
     const onReady = (e: MessageEvent) => {
-      if (isPreviewActivity(e, targetOrigin, frameRef.current?.contentWindow, e.data)) setBridgeSeen(true);
+      if (isPreviewActivity(e, targetOrigin, frameRef.current?.contentWindow, e.data)) setSeenView(viewKey);
     };
     window.addEventListener("message", onReady);
     return () => window.removeEventListener("message", onReady);
-  }, [targetOrigin, frameRef]);
+  }, [targetOrigin, frameRef, viewKey]);
   useEffect(() => {
-    setQuiet(false);
-    setBridgeSeen(false);
-    const t = setTimeout(() => setQuiet(true), 4000);
+    const t = setTimeout(() => setQuietView(viewKey), 4000);
     return () => clearTimeout(t);
-  }, [nonce, device, urlPath, locale]);
+  }, [viewKey]);
   // ASK the frame instead of only listening for its one-shot init announcement:
   // any reset above (or an iframe that was already loaded when this pane
   // mounted) otherwise leaves us waiting for a message that never repeats, and
@@ -211,7 +263,7 @@ export function PreviewPane({
     const id = setInterval(probe, 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridgeSeen, targetOrigin, frameLoaded, nonce, device, urlPath, locale]);
+  }, [bridgeSeen, targetOrigin, frameLoaded, viewKey]);
   useEffect(() => {
     const onStart = (e: Event) => {
       const payload = (e as CustomEvent).detail;
@@ -289,59 +341,6 @@ export function PreviewPane({
     measure();
     return () => ro.disconnect();
   }, []);
-  const isStart = !!documentId && site.data?.startPageId === documentId;
-  const path = isStart ? "" : urlPath && urlPath !== "/" ? urlPath : "";
-  // Load the page directly with a ?pbt=<token> preview param (no /api/draft
-  // redirect, no Secure cookie) — works over plain HTTP and any host. The token is
-  // minted per session by the API; a cross-origin iframe can't rely on cookies,
-  // which is why this rides in the query string at all.
-  // The token lives 15 minutes (PREVIEW_TOKEN_TTL_MS). It must be FRESH whenever
-  // we frame a page: an expired one makes the frontend render published content
-  // with no bridge, which reads exactly like "this frontend has no bridge" (see
-  // previewTokenUsable). So refetch in the background too — a tab left idle
-  // otherwise wakes up holding a dead token — and always on mount/focus.
-  const previewToken = useQuery({
-    queryKey: ["preview-token"],
-    queryFn: ({ signal }) => api.previewToken(signal),
-    refetchInterval: PREVIEW_TOKEN_REFRESH_MS,
-    refetchIntervalInBackground: true,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-    staleTime: 0,
-    retry: false,
-  });
-  // A dead token is worse than none: it silently downgrades the preview to the
-  // published page. Render "Preparing preview…" for the moment a refetch takes.
-  const usableToken = previewTokenUsable(previewToken.data?.expiresAt) ? previewToken.data : undefined;
-  const lastMintRef = useRef(0);
-  useEffect(() => {
-    if (!previewToken.data || usableToken) return;
-    // Mint a live one — but SCHEDULE it behind a cooldown rather than bailing
-    // out: if the token still reads as dead (clock skew between API and
-    // browser) the deps stop changing, so an early return would strand the
-    // pane on "Preparing preview…" until the next interval. One mint per 5s.
-    const wait = Math.max(0, 5000 - (Date.now() - lastMintRef.current));
-    const t = setTimeout(() => {
-      lastMintRef.current = Date.now();
-      void previewToken.refetch();
-    }, wait);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewToken.data, usableToken]);
-  // Never framed against a guessed host: targetOrigin is null until the site
-  // query resolves (the token query can win that race) and when no preview URL
-  // is configured — and this URL carries the token.
-  // Keep the token already in the frame's URL while it is usable: every fresh
-  // mint (mount, focus, interval) changed src and reloaded the whole page, a
-  // full server render on the frontend for nothing.
-  const framedTokenRef = useRef<typeof usableToken>(undefined);
-  if (!framedTokenRef.current || !previewTokenUsable(framedTokenRef.current.expiresAt)) framedTokenRef.current = usableToken;
-  const framedToken = framedTokenRef.current;
-  const src = framedToken && targetOrigin
-    ? `${publicSiteUrl(site.data, locale, urlPath, documentId)}?pbt=${encodeURIComponent(framedToken.token)}${framedToken.site ? `&pbs=${encodeURIComponent(framedToken.site)}` : ""}&n=${nonce}${extraQuery}`
-    : null;
-  // Every navigation restarts the not-yet-loaded window postToPreview guards.
-  useEffect(() => setFrameLoaded(false), [src]);
 
   // Fit the device viewport to the pane WIDTH (the dimension that matters for a
   // desktop layout), then make the iframe tall enough to FILL the pane height so
@@ -422,7 +421,7 @@ export function PreviewPane({
               ref={frameRef}
               title="Content preview"
               src={src}
-              onLoad={() => setFrameLoaded(true)}
+              onLoad={() => setLoadedSrc(src)}
               // The preview frames the site's OWN (cross-origin) frontend. Sandbox
               // it so a compromised preview target can't navigate the admin's top
               // frame (editor phishing). allow-same-origin is required for the

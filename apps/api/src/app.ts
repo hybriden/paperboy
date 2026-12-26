@@ -252,6 +252,8 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
         return reply.code(409).send({ error: "conflict", message: "The record is referenced by other rows (or references one that does not exist) — remove the dependents first." });
       case PG_INVALID_TEXT_REPRESENTATION:
         return reply.code(400).send({ error: "bad_request", message: "A value has the wrong format for its column (e.g. text where a number or id is expected)." });
+      default:
+        break;
     }
     req.log.error({ err }, "unhandled error");
     return reply.code(500).send({ error: "internal_error", message: "Internal server error" });
@@ -296,7 +298,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       const tick = (): void => {
         if (inFlight) return;
         inFlight = run()
-          .catch((err) => app.log.error({ err }, `${label} failed`))
+          .catch((err: unknown) => app.log.error({ err }, `${label} failed`))
           .finally(() => (inFlight = null));
       };
       tick();

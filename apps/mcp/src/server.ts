@@ -1483,7 +1483,7 @@ async function main(): Promise<void> {
       const store: Scope = { ...bootScope };
       // The handler contains its own try/catch; this .catch is a last-resort
       // backstop so a stray rejection can never become an unhandledRejection.
-      void scope.run(store, () => handle(req, res)).catch((err) => {
+      void scope.run(store, () => handle(req, res)).catch((err: unknown) => {
         console.error("[paperboy-mcp] unhandled request error:", err);
         if (!res.headersSent) {
           res.writeHead(500, { "content-type": "application/json" });
@@ -1504,7 +1504,7 @@ process.on("unhandledRejection", (reason) => {
   console.error("[paperboy-mcp] unhandledRejection:", reason);
 });
 
-main().catch((err) => {
+main().catch((err: unknown) => {
   console.error("[paperboy-mcp] fatal:", err);
   process.exit(1);
 });
