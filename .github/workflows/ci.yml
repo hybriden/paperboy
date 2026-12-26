@@ -18,10 +18,76 @@ env:
 
 # Why: A hung step burned a runner for the 360-minute default once, so every job needs its own timeout.
 jobs:
-  ci:
-    name: typecheck · test · build
+  scope:
+    name: choose jobs
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      api: ${{ steps.scope.outputs.api }}
+      browser: ${{ steps.scope.outputs.browser }}
+      quickstart: ${{ steps.scope.outputs.quickstart }}
+      pglite: ${{ steps.scope.outputs.pglite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - id: scope
+        # Why: Without --no-renames, git names only the new path of a moved file and the folder it left goes untested.
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          else
+            : > "$RUNNER_TEMP/changed"
+          fi
+          node scripts/ci-scope.mjs < "$RUNNER_TEMP/changed"
+
+  checks:
+    name: lint · typecheck · unit tests · builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint (oxlint)
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm -r typecheck
+
+      - name: Admin unit tests (Vitest)
+        run: pnpm --filter @paperboy/admin test
+
+      - name: Package + web tests (client, preview, web)
+        run: pnpm --filter @paperboycms/client --filter @paperboycms/preview --filter @paperboy/web test
+
+      - name: Build admin (Vite)
+        run: pnpm --filter @paperboy/admin build
+
+      - name: Build web (Next.js)
+        run: pnpm --filter @paperboy/web build
+
+  api:
+    name: API tests (${{ matrix.part }}/3)
+    needs: scope
+    # Why: GitHub counts a skipped job as passed, so only an explicit "false" may skip one, never a failed scope job.
+    if: ${{ !cancelled() && needs.scope.outputs.api != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
 
     services:
       postgres:
@@ -51,32 +117,72 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Lint (oxlint)
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm -r typecheck
-
-      - name: API tests + coverage (Vitest + Postgres)
-        run: pnpm --filter @paperboy/api test:coverage
+      # Why: One part alone never reaches the coverage limits, so the ci job checks them on the three parts together.
+      - name: API tests (Vitest + Postgres)
+        run: >-
+          pnpm --filter @paperboy/api exec vitest run --shard=${{ matrix.part }}/3
+          --reporter=default --reporter=blob --outputFile.blob=.vitest/blob/part-${{ matrix.part }}.json
+          --coverage --coverage.thresholds.lines=0 --coverage.thresholds.statements=0
+          --coverage.thresholds.functions=0 --coverage.thresholds.branches=0
         env:
           TEST_DATABASE_URL: postgresql://paperboy:paperboy@localhost:5433/paperboy_test
 
-      - name: Admin unit tests (Vitest)
-        run: pnpm --filter @paperboy/admin test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-tests-${{ matrix.part }}
+          path: apps/api/.vitest/blob/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Package + web tests (client, preview, web)
-        run: pnpm --filter @paperboycms/client --filter @paperboycms/preview --filter @paperboy/web test
+  # Why: Branch protection requires this job by name, so it must run and fail whenever one of the jobs it sums up did not pass.
+  ci:
+    name: typecheck · test · build
+    needs: [scope, checks, api]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Lint, typecheck, builds and API tests passed
+        run: |
+          test "${{ needs.scope.result }}" = success
+          test "${{ needs.checks.result }}" = success
+          test "${{ needs.api.result }}" = success || test "${{ needs.scope.outputs.api }}" = false
 
-      - name: Build admin (Vite)
-        run: pnpm --filter @paperboy/admin build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.scope.outputs.api != 'false'
 
-      - name: Build web (Next.js)
-        run: pnpm --filter @paperboy/web build
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: needs.scope.outputs.api != 'false'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.scope.outputs.api != 'false'
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        if: needs.scope.outputs.api != 'false'
+        run: pnpm install --frozen-lockfile
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.scope.outputs.api != 'false'
+        with:
+          pattern: api-tests-*
+          path: apps/api/.vitest/blob
+          merge-multiple: true
+
+      - name: Coverage limits on all API tests together
+        if: needs.scope.outputs.api != 'false'
+        run: |
+          test "$(ls apps/api/.vitest/blob/part-*.json | wc -l)" = 3
+          pnpm --filter @paperboy/api exec vitest run --merge-reports --coverage
 
   # Why: Adding env here would hide a README quickstart that cannot boot; every other job supplies its own secrets.
   quickstart:
     name: quickstart (the documented path, clean checkout)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.quickstart != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -105,6 +211,8 @@ jobs:
 
   pglite:
     name: PGlite mode (suite + image boot)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.pglite != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -151,6 +259,8 @@ jobs:
 
   e2e:
     name: e2e (Playwright vs composed stack)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.browser != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

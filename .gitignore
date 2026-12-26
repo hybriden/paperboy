@@ -3,6 +3,7 @@ dist/
 .next/
 build/
 coverage/
+.vitest/
 *.log
 .env
 .env.*
