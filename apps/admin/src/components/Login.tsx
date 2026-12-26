@@ -145,9 +145,6 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
               <button type="submit" className="btn-primary h-11 w-full text-[15px]" disabled={busy || !email}>
                 {busy ? "Continuing…" : "Continue"}
               </button>
-              <p className="mt-6 text-center text-xs text-muted">
-                Accounts with two-factor sign in with a code; others continue to a password.
-              </p>
             </form>
           )}
 
