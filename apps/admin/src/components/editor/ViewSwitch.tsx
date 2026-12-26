@@ -9,15 +9,8 @@ const VIEWS: readonly (readonly [view: EditorView, label: string, title: string]
 export function ViewSwitch({ editorView, borrowsPage }: { editorView: EditorViewState; borrowsPage: boolean }) {
   const { view, setView, previewable, blockPreview } = editorView;
   return (
-    // The view trio: form / side-by-side / on-page edit. A segmented
-    // track: one grey fill, the active view a white pill, no frame.
     <div className="flex rounded-(--radius) bg-line/70 p-0.5" role="group" aria-label="Editor view">
       {VIEWS.map(([v, label, title]) => {
-        // Disabled rather than hidden: the trio explains the system,
-        // and the title says WHY a view doesn't apply here. Blocks get
-        // Side by side always (standalone preview, or borrow a page
-        // that embeds it) and On-page on the standalone preview only —
-        // a borrowed page's clicks describe that page, not this block.
         const enabled = previewable || v === "props" || (blockPreview && (v === "split" || !borrowsPage));
         const disabledTitle = blockPreview
           ? "On-page editing works on the standalone preview — pick “Standalone” as the preview target."

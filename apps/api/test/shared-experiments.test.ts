@@ -1,8 +1,6 @@
 import { assignArm, compareToControl, estimateDaysLeft, experimentVerdict, requiredSampleSize, sampleRatioPValue } from "@paperboy/shared";
 import { describe, expect, it } from "vitest";
 
-/** The pure half of A/B experiments (#125): assignment and the statistics. */
-
 const AB = [
   { key: "a", weight: 50 },
   { key: "b", weight: 50 },
@@ -65,7 +63,7 @@ describe("statistics", () => {
 });
 
 describe("experimentVerdict never names a winner early", () => {
-  const plan = { baselineRate: 0.1, mde: 0.3 }; // n = 16·.09/.0009 = 1600
+  const plan = { baselineRate: 0.1, mde: 0.3 };
   it("says how far along it is before the planned sample size", () => {
     const { verdict } = experimentVerdict([{ key: "a", weight: 50, exposures: 400, conversions: 30 }, { key: "b", weight: 50, exposures: 420, conversions: 80 }], plan);
     expect(verdict).toMatchObject({ complete: false, leader: null, needed: 1600 });
@@ -97,9 +95,7 @@ describe("experimentVerdict never names a winner early", () => {
 
 describe("estimateDaysLeft", () => {
   it("days until the slowest version reaches the sample size, at the measured traffic", () => {
-    // 100 visitors a day split 50/50 → 50 per version per day; B needs 1000 − 400 = 600 more → 12 days.
     expect(estimateDaysLeft(1000, [{ weight: 50, exposures: 500 }, { weight: 50, exposures: 400 }], 100)).toBe(12);
-    // A smaller share takes longer: 20 % of 100 a day → 20/day for 600 → 30 days.
     expect(estimateDaysLeft(1000, [{ weight: 80, exposures: 800 }, { weight: 20, exposures: 400 }], 100)).toBe(30);
     expect(estimateDaysLeft(1000, [{ weight: 50, exposures: 1000 }, { weight: 50, exposures: 1200 }], 100)).toBe(0);
   });

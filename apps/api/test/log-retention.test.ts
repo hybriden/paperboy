@@ -2,17 +2,12 @@ import { createDb, runAuditRetention, runSessionRetention, runWebhookDeliveryRet
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, setupApi } from "./helpers.js";
 
-/**
- * The two append-only log tables must be prunable — the review flagged both as
- * unbounded (audit_log grows per write, webhook_delivery per publish×hook), with
- * the only sweeper being submission retention. Now there are matching sweeps.
- */
 describe("log retention (P5)", () => {
   let s: Suite;
   const raw = createDb(TEST_DB);
   const now = new Date("2026-08-01T00:00:00.000Z");
-  const old = new Date("2026-01-01T00:00:00.000Z"); // ~212 days before `now`
-  const recent = new Date("2026-07-30T00:00:00.000Z"); // 2 days before `now`
+  const old = new Date("2026-01-01T00:00:00.000Z");
+  const recent = new Date("2026-07-30T00:00:00.000Z");
 
   beforeAll(async () => {
     s = await setupApi();
@@ -30,14 +25,11 @@ describe("log retention (P5)", () => {
     expect((await runAuditRetention(s.app.db, 0, now)).deleted).toBe(0);
     const cnt = async () => Number(((await raw.sql`select count(*)::int as c from audit_log where action like 'test.%'`) as Array<{ c: number }>)[0].c);
     expect(await cnt()).toBe(2);
-    const { deleted } = await runAuditRetention(s.app.db, 90, now); // 90d < 212d, so the old row goes
+    const { deleted } = await runAuditRetention(s.app.db, 90, now);
     expect(deleted).toBe(1);
-    expect(await cnt()).toBe(1); // the recent one survives
+    expect(await cnt()).toBe(1);
   });
 
-  // An expired session row was deleted only when its cookie was presented again;
-  // sessions that simply stopped being used (closed browsers, revoked laptops)
-  // accumulated forever. The hourly sweep must clear anything past expires_at.
   it("session retention deletes expired rows and keeps live ones", async () => {
     const [{ id: userId }] = (await raw.sql`select id from users limit 1`) as Array<{ id: string }>;
     await raw.sql`insert into session (id, user_id, csrf_token, expires_at, idle_expires_at) values

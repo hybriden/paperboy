@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Paperboy 5-minute monitor: api health, public site, admin, disk. Alerts via
-# ntfy with a 1h per-check cooldown so a sustained outage doesn't spam.
 set -u
 TOPIC_FILE=${PAPERBOY_NTFY_TOPIC_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/paperboy/ntfy-topic}
 BACKUP_DIR=${PAPERBOY_BACKUP_DIR:-$HOME/paperboy-backups}
@@ -21,15 +19,11 @@ alert() { # key, title, body
 }
 clear_state() { rm -f "$STATE/$1"; }
 
-# API health (local — independent of Cloudflare). /health/ready, NOT /health:
-# /health is a static {"status":"ok"} that answers fine while Postgres is down or
-# the pool is exhausted, so it would have reported healthy through a real outage.
-# /health/ready pings the DB and 503s when it can't.
+# Why: Plain /health is static and stays green while Postgres is down.
 if ! curl -fsS -m 10 "$API_URL/health/ready" | grep -q '"ready"'; then
   alert api "Paperboy API not ready" "$API_URL/health/ready failed on the box (API up but DB unreachable?)"
 else clear_state api; fi
 
-# Public site + admin through the front door.
 front_door() { # key, label, url
   [ -n "$3" ] || return 0
   local host=${3#*://} code
@@ -40,15 +34,12 @@ front_door() { # key, label, url
 front_door www "Front page" "$SITE_URL"
 front_door cms "Admin" "$ADMIN_URL"
 
-# Disk (uploads + variants + backups all grow). Alert at 90%.
 use=$(df --output=pcent / | tail -1 | tr -dc 0-9)
 if [ "${use:-0}" -ge 90 ]; then
   alert disk "Disk ${use}% full on the Paperboy box" "df / shows ${use}% — prune backups/variants or grow the disk"
 else clear_state disk; fi
 
-# Yesterday's backup must exist (catches a silently-removed cron). BOTH halves of
-# the backup are required for a full restore, so monitor each independently — a
-# silently-failing uploads tar must not hide behind a healthy pg dump.
+# Why: Both files are needed for a restore, so a failing uploads archive must not hide behind a healthy database dump.
 if ! find "$BACKUP_DIR" -name "paperboy-*.dump" -mtime -2 2>/dev/null | grep -q .; then
   alert backup "Paperboy backup is stale" "No pg dump newer than 48h in paperboy-backups/"
 else clear_state backup; fi

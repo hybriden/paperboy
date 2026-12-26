@@ -2,19 +2,6 @@ import { describe, expect, it } from "vitest";
 import { LinkValue } from "@paperboy/shared";
 import { SCRIPT_SCHEME, SCRIPT_URL } from "./script-url.js";
 
-/**
- * A `link` field's `href` used to be `z.string().max(2000)` — any scheme accepted at
- * write and delivered verbatim.
- *
- * The repo already ruled on this for richtext (`rtSafeHref` in packages/client
- * restricts to http/https/mailto/tel//#), but that guard is unreachable for a
- * STRUCTURED link field. React happens to neutralise `javascript:` hrefs, so the
- * reference frontend hid the problem — but `@paperboycms/client` is published for
- * arbitrary frontends (Astro `set:html`, Vue, vanilla), where a stored
- * `javascript:` href is live stored XSS on the customer's public site.
- *
- * Rejected at the write chokepoint, not patched at render.
- */
 describe("LinkValue.href scheme allowlist", () => {
   const ok = (href: string) => LinkValue.safeParse({ href }).success;
 
@@ -26,7 +13,7 @@ describe("LinkValue.href scheme allowlist", () => {
       "tel:+4712345678",
       "/relative/path",
       "#anchor",
-      "", // cleared input — not a link, but not an attack either
+      "",
     ]) {
       expect(ok(href), `expected ${JSON.stringify(href)} to be accepted`).toBe(true);
     }

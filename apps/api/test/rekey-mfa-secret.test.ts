@@ -5,15 +5,6 @@ import { createDb, decryptSecret, encryptSecret, getAccessContext, getStoredAiCo
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * scripts/rekey-mfa-secret.mjs re-encrypts everything under the MFA_SECRET KEK
- * (TOTP seeds, the AI key, the stock key) from an old secret to a new one. It
- * must read BOTH cipher formats the package has ever written — the legacy
- * `iv:tag:ct` and the current purpose-bound `v2:<purpose>:iv:tag:ct` — and
- * always write the current one; a script that only knew the legacy layout
- * aborted on every v2 row ("OLD_MFA_SECRET is not the key"), which is every
- * row written since the AAD change.
- */
 const SCRIPT = join(import.meta.dirname, "..", "..", "..", "scripts", "rekey-mfa-secret.mjs");
 const OLD = "old-mfa-secret-for-rekey-test-xx";
 const NEW = "new-mfa-secret-for-rekey-test-yy";
@@ -22,7 +13,6 @@ const LEGACY_PLAIN = "LEGACYSEEDABCDEF";
 const AI_PLAIN = "sk-ant-rekey-test";
 const STOCK_PLAIN = "unsplash-rekey-test";
 
-/** The pre-AAD layout the package no longer writes: sha256(secret) key, no purpose. */
 function legacyCipher(plain: string, secret: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", createHash("sha256").update(secret).digest(), iv);
@@ -53,7 +43,6 @@ describe("rekey-mfa-secret script", () => {
     const users = (await raw.sql`SELECT id, email FROM users WHERE email IN ('admin@paperboy.test', 'editor@paperboy.test')`) as unknown as { id: string; email: string }[];
     adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     editorId = users.find((u) => u.email === "editor@paperboy.test")!.id;
-    // Everything below is written under OLD: one v2 TOTP seed, one legacy seed, the AI key, the stock key.
     process.env.MFA_SECRET = OLD;
     await raw.sql`UPDATE users SET totp_secret = ${encryptSecret(TOTP_PLAIN, "totp")}, totp_enabled = true WHERE id = ${adminId}`;
     await raw.sql`UPDATE users SET totp_secret = ${legacyCipher(LEGACY_PLAIN, OLD)}, totp_enabled = true WHERE id = ${editorId}`;
@@ -101,7 +90,6 @@ describe("rekey-mfa-secret script", () => {
     expect(stock.value.apiKey.cipher.startsWith("v2:stock.key:")).toBe(true);
     expect(decryptSecret(stock.value.apiKey.cipher, "stock.key")).toBe(STOCK_PLAIN);
 
-    // The old key no longer opens anything.
     process.env.MFA_SECRET = OLD;
     expect(() => decryptSecret(adminRow, "totp")).toThrow();
   });

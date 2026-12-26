@@ -3,11 +3,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
-/**
- * Minimal forward-only migration runner. Executes every .sql file in
- * ../migrations (lexical order) inside a transaction, tracking applied files in
- * a _migrations table. Idempotent and safe to run on every boot.
- */
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = join(__dirname, "..", "migrations");
 
@@ -15,8 +10,7 @@ export async function migrate(connectionString: string): Promise<string[]> {
   const sql = postgres(connectionString, { max: 1 });
   const applied: string[] = [];
   try {
-    // Two replicas booting together must not both run the same file; the lock is
-    // session-level and released with the connection at the end of this run.
+    // Why: Two replicas booting together must not run the same file; the lock is released with the connection.
     await sql`SELECT pg_advisory_lock(hashtext('paperboy_migrate'))`;
     await sql`CREATE TABLE IF NOT EXISTS _migrations (
       name TEXT PRIMARY KEY,
@@ -41,7 +35,6 @@ export async function migrate(connectionString: string): Promise<string[]> {
   }
 }
 
-// Run directly: `tsx src/migrate.ts`
 if (import.meta.url === `file://${process.argv[1]}`) {
   const url = process.env.DATABASE_URL;
   if (!url) {

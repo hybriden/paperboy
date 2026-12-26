@@ -1,17 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * An unknown `blockType` must be REJECTED, not silently emptied.
- *
- * `allowedBlocks` defaults to `[]`, which the schema documents as "any block" — and
- * that used to mean "no check at all". So
- * `{blockType:"HerooBlock", inline:{titel:"Hi"}}` saved 200, PUBLISHED 200, and then
- * delivered `data:{}, fieldTypes:{}`: the inline payload vanished with no error
- * anywhere. Three successes and a blank page is exactly the retry loop agent-API
- * rule #1 ("never garbage-in-success-out") exists to prevent — and a typo'd block
- * name is a mistake real agents make.
- */
 describe("unknown blockType is rejected at the write chokepoint", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -24,7 +13,6 @@ describe("unknown blockType is rejected at the write chokepoint", () => {
     await s.app.close();
   });
 
-  /** A LandingPage whose mainArea lists allowedBlocks, plus a type that doesn't. */
   async function newPage(name: string, type = "LandingPage"): Promise<string> {
     const r = await s.app.inject({
       method: "POST",
@@ -65,7 +53,7 @@ describe("unknown blockType is rejected at the write chokepoint", () => {
     const res = await save(id, { mainArea: [block("HerooBlock")] });
     const message = res.json().message as string;
     expect(message).toContain("HerooBlock");
-    expect(message).toMatch(/CardBlock/); // an actually-installed block
+    expect(message).toMatch(/CardBlock/);
     expect(message).toMatch(/not an installed content type/i);
   });
 
@@ -85,8 +73,6 @@ describe("unknown blockType is rejected at the write chokepoint", () => {
   });
 
   it("an unknown type is refused even when the area declares allowedBlocks", async () => {
-    // LandingPage.mainArea has a non-empty allowedBlocks, so this path was already
-    // covered — assert it still reports the not-installed reason, not just "not allowed".
     const id = await newPage("Unknown Block With Allowlist");
     const res = await save(id, { mainArea: [block("DefinitelyNotAType")] });
     expect(res.statusCode).toBeGreaterThanOrEqual(400);
@@ -94,16 +80,6 @@ describe("unknown blockType is rejected at the write chokepoint", () => {
   });
 });
 
-/**
- * A PART must not land in an area that merely allows "any block".
- *
- * `nestedOnly` says a type is only ever part of another one — a Form's field
- * blocks. "Any block" therefore means any GENERAL block: without this, a Date
- * field dropped into an article body saved 200 and delivered a block no
- * frontend can render, which is the same garbage-in-success-out the unknown
- * blockType case above exists to stop. An area that names the part explicitly
- * in allowedBlocks has opted in and is untouched.
- */
 describe("nested-only parts are rejected where any block goes", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -180,7 +156,6 @@ describe("nested-only parts are rejected where any block goes", () => {
     const id = await typeWithArea("PartsOpenArea", []);
     const res = await save(id, { area: [partBlock] });
     expect(res.statusCode, res.body).toBe(422);
-    // Self-teaching (rule 2): name the type, say what it is, offer the way out.
     expect(res.body).toContain("FormDateField");
     expect(res.body).toMatch(/part|only used inside|allowed blocks/i);
   });
@@ -200,27 +175,6 @@ describe("nested-only parts are rejected where any block goes", () => {
   });
 });
 
-/**
- * The same rule, one level down.
- *
- * `assertAllowedTypes` walked `type.fields` and stopped there, while the schema
- * layer deliberately returns on an unknown block type because "the db layer
- * already refuses it". Both statements were true at the top level and false
- * below it, so TWO GUARDS EACH DEFERRING TO THE OTHER left nested payloads
- * unchecked: a mistyped field inside a Form's `fields` area — `FormTextFeild`,
- * `AccordionItm` — saved 200, PUBLISHED 200, and delivered
- * `{blockType:"FormTextFeild", data:{}, fieldTypes:{}}`. The question silently
- * vanished from the form and the agent collected two successes, which is the
- * HerooBlock incident back one level deeper.
- *
- * The guard runs from `updateContent` and from `assertDraftPublishable`, so
- * fixing it in one place closes save and publish together.
- *
- * The container is a test-defined FieldsetBlock whose `fields` area names the
- * form field parts, not an inline Form: a Form must be a SHARED block (its
- * documentId is what submissions post against), so an inline one is refused
- * before any nesting is looked at — see reference-target-validation.test.ts.
- */
 describe("an unknown blockType is rejected inside a nested block too", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -257,7 +211,6 @@ describe("an unknown blockType is rejected inside a nested block too", () => {
     await s.app.close();
   });
 
-  /** A FieldsetBlock, inline in a page area, holding one field block in `fields`. */
   const formWith = (fieldBlockType: string) => ({
     area: [
       {
@@ -337,8 +290,6 @@ describe("an unknown blockType is rejected inside a nested block too", () => {
     const message = res.json().message as string;
     expect(message).toContain("FormTextFeild");
     expect(message).toMatch(/not an installed content type/i);
-    // Rule #2: an error an agent can act on has to say WHERE, or the fix is a
-    // guess. The path names the outer field and the block it is nested in.
     expect(message).toMatch(/area/);
     expect(message).toMatch(/FieldsetBlock/);
   });
@@ -351,8 +302,6 @@ describe("an unknown blockType is rejected inside a nested block too", () => {
       url: `/api/v1/manage/content/${id}/publish?locale=en`,
       headers: authHeaders(admin),
     });
-    // Nothing valid was ever stored, so publish must not turn the empty draft
-    // into a live page carrying the dropped block either.
     expect(published.statusCode).not.toBe(500);
   });
 
@@ -369,24 +318,12 @@ describe("an unknown blockType is rejected inside a nested block too", () => {
   });
 
   it("still accepts a PART nested in the area that names it", async () => {
-    // FieldsetBlock.fields lists the field parts explicitly, so a part belongs
-    // there — the recursion must not start refusing legitimate nesting.
     const id = await pageWithOpenArea("NestedPartOptedIn");
     const res = await save(id, formWith("FormDateField"));
     expect(res.statusCode, res.body).toBe(200);
   });
 
-  /**
-   * Past the depth cap the payload is REFUSED, not waved through.
-   *
-   * Coercion and schema validation both stop at MAX_INLINE_DEPTH, so anything
-   * below it reaches storage unchecked — which would leave the recursion above
-   * bypassable by the cheapest trick there is: nest one level deeper. The
-   * assertion is on the REFUSAL, not on "did not throw": a guard whose test
-   * would still pass with the guard deleted is not a guard.
-   */
   describe("the nesting depth cap", () => {
-    /** A block type whose own area accepts any block, so it can nest in itself. */
     async function selfNestingType(): Promise<void> {
       const def = {
         name: "SelfNest",
@@ -413,7 +350,6 @@ describe("an unknown blockType is rejected inside a nested block too", () => {
       }
     }
 
-    /** `depth` SelfNest blocks, each inside the previous one's area. */
     const chain = (depth: number): Record<string, unknown> => {
       let inner: Record<string, unknown> = { area: [] };
       for (let i = 0; i < depth; i++) {
@@ -431,12 +367,6 @@ describe("an unknown blockType is rejected inside a nested block too", () => {
       expect(res.statusCode, res.body).toBe(200);
     });
 
-    /**
-     * "At most 10 levels deep" means ten nested inline blocks are legal and the
-     * eleventh is refused — the same ten levels coercion and schema validation
-     * walk (MAX_INLINE_DEPTH). The guard used to refuse the tenth while its
-     * message promised ten, so the three disagreed by one.
-     */
     it("accepts exactly MAX_INLINE_DEPTH (10) nested inline blocks", async () => {
       await selfNestingType();
       const id = await pageWithOpenArea("DepthAtCap");

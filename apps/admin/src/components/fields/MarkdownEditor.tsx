@@ -7,12 +7,6 @@ marked.setOptions({ gfm: true, breaks: false });
 
 type Tab = "write" | "preview";
 
-/**
- * Markdown property editor: a formatting toolbar + a Write/Preview toggle. The
- * stored value stays RAW MARKDOWN (the delivery API returns it verbatim and the
- * front end renders it) — the toolbar just inserts markdown syntax, and the
- * preview renders it (sanitised) for confidence.
- */
 export function MarkdownEditor({
   id,
   value,
@@ -28,30 +22,23 @@ export function MarkdownEditor({
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [tab, setTab] = useState<Tab>("write");
-  // Assigned in an effect, not during render: a render-phase ref write is
-  // invisible to React, and every read below happens later anyway (inside a
-  // requestAnimationFrame, after the commit), so the effect is sufficient.
   const valueRef = useRef(value);
   useEffect(() => {
     valueRef.current = value;
   }, [value]);
 
-  // Click-to-caret (on-page editing): the preview reported the clicked text;
-  // best-effort find it in the RAW markdown (rendered text nodes are usually
-  // verbatim substrings of the source) and move the textarea caret there.
   useEffect(() => {
     if (!id) return;
     const applyCaret = (caret: PbCaret) => {
-      setTab("write"); // the textarea only exists on the write tab
+      setTab("write");
       requestAnimationFrame(() => {
         const el = ref.current;
         if (!el || el.disabled) return;
         const idx = valueRef.current.indexOf(caret.snippet);
-        if (idx < 0) return; // markdown syntax in the way — field focus is still right
+        if (idx < 0) return;
         const target = idx + Math.min(Math.max(caret.offset, 0), caret.snippet.length);
         el.focus();
         el.setSelectionRange(target, target);
-        // Scroll the caret's line into view (monospace textarea: estimate by line).
         const line = valueRef.current.slice(0, target).split("\n").length;
         const lineHeight = Number.parseFloat(getComputedStyle(el).lineHeight) || 20;
         el.scrollTop = Math.max(0, (line - 3) * lineHeight);
@@ -78,7 +65,6 @@ export function MarkdownEditor({
     });
   };
 
-  // Wrap the selection (e.g. ** ** for bold); inserts a placeholder if empty.
   const wrap = (before: string, after = before, placeholder = "") => {
     const el = ref.current;
     if (!el) return;
@@ -89,7 +75,6 @@ export function MarkdownEditor({
     apply(next, s + before.length, s + before.length + sel.length);
   };
 
-  // Prefix every selected line (e.g. "## ", "- ", "> ").
   const prefixLines = (prefix: string) => {
     const el = ref.current;
     if (!el) return;
@@ -113,7 +98,7 @@ export function MarkdownEditor({
     const text = value.slice(s, e) || "link text";
     const snippet = `[${text}](https://)`;
     const next = value.slice(0, s) + snippet + value.slice(e);
-    const urlPos = s + text.length + 3; // inside the (…)
+    const urlPos = s + text.length + 3;
     apply(next, urlPos, urlPos + "https://".length);
   };
 
@@ -161,7 +146,6 @@ export function MarkdownEditor({
         <div
           className="overflow-auto px-3 py-2 text-sm leading-relaxed [&_a]:text-accent-700 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-line [&_blockquote]:pl-3 [&_blockquote]:text-muted [&_code]:rounded [&_code]:bg-line/60 [&_code]:px-1 [&_code]:font-mono [&_code]:text-[12px] [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:my-2 [&_pre]:overflow-auto [&_pre]:rounded [&_pre]:bg-line/60 [&_pre]:p-2 [&_table]:my-2 [&_td]:border [&_td]:border-line [&_td]:px-2 [&_th]:border [&_th]:border-line [&_th]:px-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5"
           style={{ minHeight }}
-          // Rendered from the editor's own markdown and sanitised with DOMPurify.
           // oxlint-disable-next-line react/no-danger -- `html` is DOMPurify output (sanitised above); the fallback is a constant.
           dangerouslySetInnerHTML={{ __html: html || "<p class='text-muted'>Nothing to preview.</p>" }}
         />
@@ -189,10 +173,9 @@ function Btn({
     <button
       type="button"
       title={title}
-      // The visible text must be in the name (WCAG 2.5.3): "Numbered list, 1. List".
       aria-label={label === title ? title : `${title}, ${label}`}
       disabled={disabled}
-      // Keep the textarea selection (don't blur) when clicking a toolbar button.
+      // Why: Taking focus on mousedown would lose the textarea selection the button acts on.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       className={`rounded px-2 py-1 text-xs text-muted hover:bg-line/60 hover:text-fg disabled:opacity-50 ${bold ? "font-bold" : ""} ${italic ? "italic" : ""}`}

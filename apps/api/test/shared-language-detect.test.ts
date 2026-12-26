@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectContentLanguage, expectedLanguageForLocale } from "@paperboy/shared";
 
-/**
- * Pure unit tests of the language detector behind the agent-publish
- * language/branch guard (J9). The contract is CONSERVATIVE: only classify on
- * a strong signal; everything borderline is "unknown" and never blocks.
- */
 describe("detectContentLanguage", () => {
   const NORSK = `Japansk interiørdesign har fascinert verden i generasjoner. Med sin dypt
 rotfestede filosofi om enkelhet, naturlighet og harmoni representerer japansk design noe

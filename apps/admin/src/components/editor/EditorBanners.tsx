@@ -26,10 +26,6 @@ export function EditorBanners({ form, doc, offer, locale, locales, aiEnabled, ca
   );
 }
 
-/**
- * Edits that were on screen when this editor was torn down mid-save (a
- * sign-out in another tab) — the editor chooses whether to put them back.
- */
 function StashedBanner({ doc }: { doc: DocumentForm }) {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-accent/10 px-4 py-2 text-sm">
@@ -59,11 +55,7 @@ function StashedBanner({ doc }: { doc: DocumentForm }) {
   );
 }
 
-/**
- * Concurrent-edit conflict. Deliberately NOT auto-reloading: the editor's
- * own unsaved text is still on screen and reloading would destroy it. They
- * get told what happened, and choose when to take the other version.
- */
+// Why: Reloading automatically on a conflict would destroy the unsaved text still on screen, so the editor chooses when.
 function ConflictBanner({ onReload }: { onReload: () => void }) {
   return (
     <div
@@ -85,7 +77,6 @@ function ConflictBanner({ onReload }: { onReload: () => void }) {
   );
 }
 
-/** Untranslated-locale → offer an AI translation seeded from any locale with content */
 function TranslateBanner({ offer, locale, locales, aiEnabled, canEdit, onDismiss }: { offer: TranslateOffer; locale: string; locales: Locale[]; aiEnabled: boolean | undefined; canEdit: boolean; onDismiss: () => void }) {
   const { translate, sourceLocale } = offer;
   const localeName = (code: string | null) => locales.find((l) => l.code === code)?.displayName ?? code;
@@ -110,7 +101,6 @@ function TranslateBanner({ offer, locale, locales, aiEnabled, canEdit, onDismiss
   );
 }
 
-/** Scheduled publish / expiry banner */
 function ScheduleBanner({ form, canPublish, onEdit }: { form: ContentDetail; canPublish: boolean; onEdit: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-accent/5 px-4 py-1.5 text-xs">

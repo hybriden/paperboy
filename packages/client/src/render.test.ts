@@ -4,8 +4,6 @@ import { blockData, contentAreas, isRichTextDoc, pbAreaAttrs, renderKind, render
 const SCRIPT_SCHEME = ["javascript", ":"].join("");
 const SCRIPT_URL = `${SCRIPT_SCHEME}alert(1)`;
 
-// XSS regression guard for renderRichText — its output is injected via
-// innerHTML/set:html, and CMS content (incl. agent-written via MCP) is untrusted.
 describe("renderRichText — XSS-safe", () => {
   it("escapes script-y text and neutralises javascript: hrefs", () => {
     const doc = {
@@ -52,15 +50,9 @@ describe("blockData / contentAreas", () => {
     expect(blockData({ blockType: "X" })).toEqual({});
   });
 
-  // fieldTypes is the SCHEMA — it exists precisely so frontends stop guessing from
-  // values. Passing it makes area detection exact regardless of the field's name.
-  // Without it the old /area$/i heuristic found an EMPTY area only when the field
-  // happened to be called "…Area", so a customer whose area is named `sections`
-  // got no data-pb-area marker on a fresh page: nothing rendered, and on-page
-  // drag-and-drop onto that page was impossible.
   it("contentAreas: fieldTypes identifies areas by schema, whatever they are named", () => {
     const data = {
-      sections: [], // an EMPTY area not named "…Area" — the case that used to be missed
+      sections: [],
       tags: [],
       stuff: [{ blockType: "CardBlock", shared: false, data: {} }],
       heading: "x",
@@ -92,15 +84,11 @@ describe("blockData / contentAreas", () => {
     expect(contentAreas(data).map((a) => `${a.field}(${a.blocks.length})`)).toEqual(["mainArea(0)", "stuff(1)"]);
   });
 
-  // The drop-zone contract: data-pb-area's VALUE is the FIELD NAME the bridge
-  // posts back as paperboy:drop {field}. A boolean-ish marker breaks every drop.
   it("pbAreaAttrs emits data-pb-area=<field name> in preview, nothing on public pages", () => {
     expect(pbAreaAttrs("mainArea", true)).toEqual({ "data-pb-area": "mainArea" });
     expect(pbAreaAttrs("mainArea", false)).toEqual({});
   });
 
-  // Render decision must come from the DECLARED type (fieldTypes[name]), not a
-  // value sniff — a richtext doc and an empty string both look stringy.
   it("renderKind maps declared field types to a render strategy", () => {
     expect(renderKind("richtext")).toBe("richtext");
     expect(renderKind("markdown")).toBe("markdown");

@@ -29,7 +29,6 @@ function lastEmailText({ status, at, error, nextAttemptAt }: NonNullable<Notify[
   return nextAttemptAt && error ? `last attempt failed (${error}), retrying ${when(nextAttemptAt)}` : "sending…";
 }
 
-/** Who hears about this form's submissions, and how the last email went. */
 function FormNotifyLine({ notify }: { notify: FormRow["notify"] }) {
   const last = notify.lastEmail;
   const email = emailText(notify);
@@ -42,7 +41,6 @@ function FormNotifyLine({ notify }: { notify: FormRow["notify"] }) {
 }
 
 function FormList({ forms, onOpen }: { forms: UseQueryResult<FormRow[]>; onOpen: (formId: string) => void }) {
-  // A failed load must not read as "no forms" — unknown state stays unknown.
   if (forms.isError) {
     return (
       <div className="p-4">
@@ -74,15 +72,9 @@ function FormList({ forms, onOpen }: { forms: UseQueryResult<FormRow[]>; onOpen:
   ));
 }
 
-/* ---------------------------- Form submissions -----------------------------
- * The cross-form entry point: which forms exist and how much each has
- * collected. Opening one shows exactly the panel the Form document's own
- * "Submissions" tab renders — one component, two ways in.
- */
 export function FormSubmissionsPanel() {
   const { user } = useUser();
   const canManage = user.permissions.includes("submission.manage");
-  // The open form lives in the URL (?form=<id>), so a notification email can link straight to it.
   const [params, setParams] = useSearchParams();
   const forms = useQuery({ queryKey: ["forms"], queryFn: ({ signal }) => api.forms(signal) });
   const openForm = forms.data?.find((f) => f.formId === params.get("form")) ?? null;

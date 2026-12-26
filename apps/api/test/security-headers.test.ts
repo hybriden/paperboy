@@ -1,11 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, setupApi } from "./helpers.js";
 
-/**
- * S3-M2: the API set no global security headers (only the media routes set nosniff).
- * A baseline (nosniff, Referrer-Policy, X-Frame-Options; HSTS when COOKIE_SECURE) is
- * now applied to every response via an onSend hook — no new dependency.
- */
 describe("global baseline security headers", () => {
   let s: Suite;
   beforeAll(async () => {

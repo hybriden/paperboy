@@ -28,15 +28,10 @@ describe("Content-type editor (Admin-only, schema writes)", () => {
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: { cookie: admin.cookie } });
     expect(list.json<Array<{ name: string }>>().some((t) => t.name === "Memo")).toBe(true);
 
-    // Usable: create a content item of the new type.
     const made = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(admin), payload: { type: "Memo", locale: "en", name: "First memo" } });
     expect(made.statusCode).toBe(200);
   });
 
-  // A typo'd key on a field or type definition must be REFUSED, not stripped: a
-  // stripped `deliver: "public"` created the field private (and `localised:
-  // true` non-localized) with a 200 — the editor learned only when delivery
-  // omitted it (agent-API rule #2).
   it("refuses an unknown key in a field definition (422 naming the key) instead of silently stripping it", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const typo = { ...memo, name: "Typo", fields: [{ name: "heading", displayName: "Heading", type: "text", deliver: "public" }] };
@@ -77,20 +72,16 @@ describe("Content-type editor (Admin-only, schema writes)", () => {
 
   it("enforces name/kind immutability and 404 on unknown", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // name in body must equal the path
     const mismatch = await s.app.inject({ method: "PUT", url: "/api/v1/manage/content-types/Memo", headers: authHeaders(admin), payload: { ...memo, name: "Renamed" } });
     expect(mismatch.statusCode).toBe(400);
-    // kind change rejected
     const kind = await s.app.inject({ method: "PUT", url: "/api/v1/manage/content-types/Memo", headers: authHeaders(admin), payload: { ...memo, kind: "block" } });
     expect(kind.statusCode).toBe(409);
-    // unknown type → 404 (never upsert)
     const unknown = await s.app.inject({ method: "PUT", url: "/api/v1/manage/content-types/DoesNotExist", headers: authHeaders(admin), payload: { ...memo, name: "DoesNotExist" } });
     expect(unknown.statusCode).toBe(404);
   });
 
   it("flipping a field public/private changes Delivery output (the security crux)", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // Make a Memo with both fields filled, publish it.
     const made = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(admin), payload: { type: "Memo", locale: "en", name: "Leak test" } });
     const id = made.json().documentId;
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(admin), payload: { slug: "leak", data: { heading: "Public heading", secret: "TOP SECRET" } } });
@@ -99,14 +90,12 @@ describe("Content-type editor (Admin-only, schema writes)", () => {
     const pub = { authorization: `Bearer ${PUBLIC_KEY}` };
     const before = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: pub });
     expect(before.json().data.heading).toBe("Public heading");
-    expect(before.json().data).not.toHaveProperty("secret"); // private — hidden
+    expect(before.json().data).not.toHaveProperty("secret");
 
-    // Admin flips `secret` to public.
     const flipped = { ...memo, fields: [memo.fields[0], { ...memo.fields[1], delivery: "public" }] };
     const upd = await s.app.inject({ method: "PUT", url: "/api/v1/manage/content-types/Memo", headers: authHeaders(admin), payload: flipped });
     expect(upd.statusCode).toBe(200);
 
-    // No re-publish needed — delivery re-reads the type at read time.
     const after = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: pub });
     expect(after.json().data.secret).toBe("TOP SECRET");
   });

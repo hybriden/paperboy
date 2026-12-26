@@ -1,13 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type APIRequestContext, type Page, expect, test } from "@playwright/test";
 
-/**
- * A/B experiments in the admin (#125): set one up from a page's content area,
- * give version B a block, start it, see the area badge, pause, end with the
- * winner as a draft, and find it in Settings → Experiments and the dashboard.
- * Counts come in through the real public endpoint (POST /delivery/traffic).
- */
-
 const run = Date.now().toString(36);
 const PAGE = `AB page ${run}`;
 const EXPERIMENT = `Hero test ${run}`;
@@ -27,7 +20,6 @@ async function axeClean(page: Page, context: string) {
   expect(serious, `${context}: ${JSON.stringify(serious.map((v) => v.id))}`).toEqual([]);
 }
 
-/** Visitors and conversions per version, reported the way a frontend does. */
 async function count(request: APIRequestContext, key: string, experimentId: number, tally: Record<string, [number, number]>) {
   const exposures = Object.entries(tally).flatMap(([arm, [n]]) => Array.from({ length: n }, () => ({ experimentId, arm })));
   const conversions = Object.entries(tally).flatMap(([arm, [, c]]) => Array.from({ length: c }, () => ({ experimentId, arm, goal: "form" })));
@@ -37,7 +29,6 @@ async function count(request: APIRequestContext, key: string, experimentId: numb
 
 test("an editor runs an A/B experiment on a content area, end to end", async ({ page }) => {
   const { headers } = await signIn(page);
-  // A published page of its own: version A is the page's PUBLISHED area.
   const created = await page.request.post("/api/v1/manage/content", { headers, data: { type: "LandingPage", parentId: null, locale: "en", name: PAGE } });
   expect(created.ok(), await created.text()).toBe(true);
   const documentId = ((await created.json()) as { documentId: string }).documentId;
@@ -49,19 +40,16 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
   expect(keyRes.ok(), await keyRes.text()).toBe(true);
   const publicKey = ((await keyRes.json()) as { key: string }).key;
 
-  // 1. Set it up from the area's header action.
   await page.goto(`/edit/${documentId}`);
   await expect(page.getByTestId("content-area-mainArea")).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: "A/B test this area" }).click();
   const panel = page.getByRole("dialog", { name: "A/B test: Main content area" });
   await expect(panel).toBeVisible();
   await panel.getByRole("textbox", { name: "Name" }).fill(EXPERIMENT);
-  // A plan small enough to finish here: 50 % today, +100 % to detect → 16 per version.
   await panel.getByRole("spinbutton", { name: "Today’s conversion rate (%)" }).fill("50");
   await panel.getByRole("spinbutton", { name: "Smallest lift worth detecting (%)" }).fill("100");
   await expect(panel.getByText("Needs about 16 visitors per version")).toBeVisible();
 
-  // 2. Version B gets a block, through the same area editor the page uses.
   const versionB = panel.getByRole("region", { name: "Version B" });
   await versionB.getByRole("button", { name: "Add block" }).click();
   await page.getByRole("menuitem", { name: "Card" }).click();
@@ -70,7 +58,6 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
   const dialog = page.getByRole("dialog", { name: EXPERIMENT });
   await expect(dialog.getByRole("status").first()).toHaveText("Experiment draft");
 
-  // Keyboard reachability: the plan's controls and the actions are tabbable.
   await dialog.getByRole("textbox", { name: "Name" }).focus();
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("textbox", { name: /Hypothesis/ })).toBeFocused();
@@ -79,11 +66,9 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
   await expect(startButton).toBeFocused();
   await axeClean(page, "experiment panel");
 
-  // 3. Start, with a confirmation that says what happens.
   await page.keyboard.press("Enter");
   const confirmStart = page.getByRole("dialog", { name: "Start the experiment?" });
   await expect(confirmStart).toContainText("Visitors to the live page are split");
-  // Starting is deliberate but reversible: the primary button, not the red one.
   await expect(confirmStart.getByRole("button", { name: "Start experiment" })).toHaveClass(/btn-primary/);
   await confirmStart.getByRole("button", { name: "Start experiment" }).click();
   await expect(dialog.getByRole("status").first()).toHaveText("Experiment running · not conclusive");
@@ -91,9 +76,7 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
   await expect(dialog.getByRole("textbox", { name: "Name" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Close" }).click();
 
-  // 4. The area badge and the publish menu.
   await expect(page.getByRole("button", { name: "Experiment running · not conclusive" })).toBeVisible();
-  // Publishing mid-test changes version A: the editor says so first (#146).
   await page.getByRole("textbox", { name: "Heading" }).fill("Edited during the test");
   await expect(page.getByText("All changes saved").first()).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: "Publish", exact: true }).click();
@@ -106,7 +89,6 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
   await page.getByRole("menuitem", { name: "View experiment" }).click();
   await expect(dialog).toBeVisible();
 
-  // 5. Pause, then end: no winner is offered before the planned sample size.
   await dialog.getByRole("button", { name: "Pause", exact: true }).click();
   await page.getByRole("dialog", { name: "Pause the experiment?" }).getByRole("button", { name: "Pause experiment" }).click();
   await expect(dialog.getByRole("status").first()).toHaveText("Experiment paused · not conclusive");
@@ -116,7 +98,6 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
   await expect(end.getByRole("button", { name: "Winner as draft" })).toHaveCount(0);
   await end.getByRole("button", { name: "Cancel" }).click();
 
-  // Counts arrive while it runs; then the verdict is complete and B leads.
   const list = await page.request.get(`/api/v1/manage/experiments?documentId=${documentId}`);
   const experimentId = ((await list.json()) as { id: number }[])[0].id;
   await dialog.getByRole("button", { name: "Resume" }).click();
@@ -125,14 +106,12 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
   await count(page.request, publicKey, experimentId, { a: [4, 1], b: [4, 2] });
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Experiment running · not conclusive" }).click();
-  // 8 visitors since the start → 4 a day per version, 12 more each → 3 days.
   await expect(dialog.getByText("About 3 more days at the traffic so far (8 visitors a day).")).toBeVisible();
   await count(page.request, publicKey, experimentId, { a: [16, 3], b: [16, 16] });
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.reload();
   await expect(page.getByRole("button", { name: "Experiment running · B leads · conclusive" })).toBeVisible({ timeout: 20_000 });
 
-  // 6. End with the winner as a draft: B's block becomes the area's draft.
   await page.getByRole("button", { name: "Experiment running · B leads · conclusive" }).click();
   await expect(dialog.getByRole("status").filter({ hasText: "Version B converts better than A" })).toBeVisible();
   await dialog.getByRole("button", { name: "End…" }).click();
@@ -143,7 +122,6 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
   await expect(page.getByTestId("content-area-mainArea")).toContainText("Version B card");
   await expect(page.getByRole("button", { name: "A/B test this area" })).toBeVisible();
 
-  // 7. Settings → Experiments lists it, filtered and searched.
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Experiments", exact: true }).click();
   await page.getByRole("searchbox", { name: "Search experiments" }).fill(run);
@@ -176,11 +154,9 @@ test("the dashboard lists running experiments", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: `Dash test ${run}` });
   await expect(dialog).toBeVisible({ timeout: 20_000 });
   await dialog.getByRole("button", { name: "Close" }).click();
-  // The deep link opened it once: the parameter is gone and it stays closed.
   await expect(dialog).toHaveCount(0);
   await expect(page).not.toHaveURL(/experiment=/);
 
-  // The preview's version picker forces version B in the framed page.
   await page.getByRole("button", { name: "Side by side" }).click();
   await page.getByRole("combobox", { name: "Preview version" }).selectOption(`${id}:b`);
   await expect(page.getByText("On-page editing is off: edit version B in the experiment panel.")).toBeVisible();
@@ -204,7 +180,6 @@ test("ending with a winner first saves the edits still pending in the editor (#1
 
   await page.goto(`/edit/${documentId}`);
   await expect(page.getByRole("button", { name: "Experiment running · B leads · conclusive" })).toBeVisible({ timeout: 20_000 });
-  // Hold the editor's next save in flight, so it is still pending when End runs.
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
   await page.route(`**/api/v1/manage/content/${documentId}?locale=en`, async (route) => {
@@ -222,7 +197,6 @@ test("ending with a winner first saves the edits still pending in the editor (#1
   await expect(dialog.getByRole("status").first()).toHaveText("Experiment ended", { timeout: 15_000 });
   await dialog.getByRole("button", { name: "Close" }).click();
 
-  // Both survive: the heading typed before End, and the winner's block.
   await expect(page.getByText("Someone else changed this page")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Heading" })).toHaveValue("Typed just before ending");
   await expect(page.getByTestId("content-area-mainArea")).toContainText("Flush B card");

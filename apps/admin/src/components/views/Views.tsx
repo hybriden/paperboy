@@ -48,8 +48,6 @@ function EmptyRow({ children }: { children: React.ReactNode }) {
   return <p className="p-5 text-sm text-muted">{children}</p>;
 }
 
-/** The alt-text gaps, fixable IN PLACE: click a thumbnail, write (or generate)
- *  the alt text, save — without leaving the dashboard. */
 function AltTextGaps({ images, total }: { images: DashboardData["imagesMissingAlt"]; total: number }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -130,12 +128,10 @@ function AltTextGaps({ images, total }: { images: DashboardData["imagesMissingAl
 }
 
 interface DashSectionProps {
-  /** Undefined until the dashboard has loaded. */
   data: DashboardData | undefined;
   loading: boolean;
 }
 
-/** What was I doing? Unpublished drafts, newest edits first. */
 function InProgress({ data: d, loading }: DashSectionProps) {
   const navigate = useNavigate();
   return (
@@ -162,7 +158,6 @@ function InProgress({ data: d, loading }: DashSectionProps) {
   );
 }
 
-/** Timed go-lives and expiries — the invisible queue, made visible. */
 function Scheduled({ data: d, loading }: DashSectionProps) {
   const navigate = useNavigate();
   return (
@@ -185,8 +180,6 @@ function Scheduled({ data: d, loading }: DashSectionProps) {
   );
 }
 
-/** Per-language coverage: the missing pages themselves, each a click away from the editor at that locale — where
- *  the "Translate from …" offer creates the AI-translated draft. */
 function Translations({ data: d, loading }: DashSectionProps) {
   const navigate = useNavigate();
   const gaps = (d?.translation ?? []).filter((t) => t.missing > 0);
@@ -221,7 +214,6 @@ function Translations({ data: d, loading }: DashSectionProps) {
   );
 }
 
-/** The unused blocks themselves: open one to place it on a page or trash it. */
 function UnusedBlocks({ rows, total }: { rows: DashboardData["unusedBlocksList"]; total: number }) {
   const navigate = useNavigate();
   return (
@@ -250,7 +242,6 @@ function UnusedBlocks({ rows, total }: { rows: DashboardData["unusedBlocksList"]
   );
 }
 
-/** The empty types themselves: open one in the model editor, where an unused type can be deleted (or keep it and create its first content). */
 function EmptyTypes({ rows, total }: { rows: DashboardData["emptyTypesList"]; total: number }) {
   const navigate = useNavigate();
   return (
@@ -287,8 +278,6 @@ interface HousekeepingItem {
   alarm?: boolean;
 }
 
-// Unused blocks and empty types render as their own groups below (the items
-// themselves, not a bare count) — only trash and webhooks stay simple rows.
 function housekeepingItems(hk: DashboardData["housekeeping"]): HousekeepingItem[] {
   const items: HousekeepingItem[] = [{ label: hk.trash === 1 ? "item in trash" : "items in trash", count: hk.trash, to: "/trash" }];
   if (hk.failingWebhooks != null) {
@@ -297,7 +286,6 @@ function housekeepingItems(hk: DashboardData["housekeeping"]): HousekeepingItem[
   return items;
 }
 
-/** Tidy-up signals: trash, orphans, alt-text gaps, dead webhooks. */
 function Housekeeping({ data: d, loading }: DashSectionProps) {
   const navigate = useNavigate();
   if (!d) return <DashSection title="Housekeeping">{loading && <SkeletonRows rows={2} />}</DashSection>;
@@ -329,7 +317,6 @@ function RunningExperiments() {
   const navigate = useNavigate();
   const experiments = useQuery({ queryKey: ["experiments", "all"], queryFn: ({ signal }) => api.experiments({}, signal) });
   const experimentSettings = useQuery({ queryKey: ["experiment-settings"], queryFn: ({ signal }) => api.experimentSettings(signal) });
-  // Running ones, plus agent-made ones waiting for a human to review and start.
   const liveExperiments = (experiments.data ?? []).filter((e) => e.status === "running" || (e.needsReview && e.status !== "ended"));
   const overdue = new Set(experimentSettings.data?.overdue ?? []);
   return (
@@ -368,8 +355,6 @@ export function DashboardView() {
   const nodes = tree.data ?? [];
   const pages = nodes.filter((n) => n.kind === "page");
   const blocks = nodes.filter((n) => n.kind === "block");
-  // Dateline for the masthead — a newspaper carries the date. Read once, on
-  // mount: reading the clock during render is impure (react/purity).
   const [today] = useState(() => new Date().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" }));
 
   return (
@@ -410,7 +395,6 @@ export function DashboardView() {
   );
 }
 
-/** Form submissions and Trash: everyday site work, so they live in the main nav, not Settings. */
 function SitePage({ title, children }: { title: string; children: React.ReactNode }) {
   const { setCrumb } = useOutletContext<ShellOutlet>();
   useEffect(() => setCrumb(null), [setCrumb]);
@@ -438,10 +422,8 @@ interface SettingsTab {
   render: () => React.ReactNode;
 }
 
-/** The tab the URL hash names, without its ":" suffix. */
 function hashTabKey(): string {
   const key = window.location.hash.slice(1).replace(/:.*/, "");
-  // #mcp (the old tokens tab) lands on Agent access.
   return key === "mcp" ? "agents" : key;
 }
 
@@ -452,11 +434,9 @@ export function SettingsView() {
   const has = (p: Permission) => user.permissions.includes(p);
   const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.sites() });
   const activeSiteName = sites.data?.sites.find((x) => x.id === sites.data?.activeSiteId)?.name;
-  // A one-site Admin's users and audit log are this site's, so they sit under Site.
   const adminScope = has("user.manage") ? "Instance" : "Site";
 
   const allTabs: SettingsTab[] = [
-    // Grouped by what a tab applies to: the active site, what every site shares, the instance, or you.
     { key: "site", label: "General", group: "Site", show: has("site.manage"), render: () => <SiteGeneralPanel /> },
     { key: "redirects", label: "Redirects", group: "Site", show: true, render: () => <RedirectsPanel /> },
     { key: "experiments", label: "Experiments", group: "Site", show: true, render: () => <ExperimentsPanel /> },
@@ -467,7 +447,6 @@ export function SettingsView() {
     { key: "languages", label: "Languages", group: "Content model", show: true, render: () => <LanguagesPanel /> },
     { key: "sites", label: "Sites", group: "Instance", show: has("user.manage"), render: () => <SitesPanel /> },
     { key: "users", label: "Users & roles", group: adminScope, show: has("siteuser.manage"), render: () => <UsersPanel /> },
-    // MCP tokens are an admin instrument; everyone else connects agents with OAuth (You → Connected apps).
     {
       key: "agents",
       label: "Agent access",
@@ -484,24 +463,12 @@ export function SettingsView() {
   ];
   const tabs = allTabs.filter((t) => t.show);
 
-  // Deep-link a tab via the URL hash (e.g. /settings#site from the site
-  // switcher). A suffix after ":" addresses something INSIDE the tab — e.g.
-  // #model:BlogPost from the dashboard opens that type's editor (the panel
-  // itself consumes the suffix).
   const hashTab = hashTabKey();
-  // One home for "does the hash name a tab this user can see" — active and the
-  // mobile drill below must agree on it or a deep-link opens the wrong screen.
   const hashIsTab = tabs.some((t) => t.key === hashTab);
-  // Content types is the landing tab (every role sees it), not whatever is listed first.
   const [active, setActive] = useState(hashIsTab ? hashTab : "model");
   const current = tabs.find((t) => t.key === active) ?? tabs[0];
   const groups: SettingsTab["group"][] = ["Site", "Content model", "Instance", "You"];
 
-  // Phones drill instead of splitting: the w-56 rail beside a panel left ~165px
-  // of content on a 390px screen. List ⇄ panel, one at a time. A hash deep-link
-  // lands on the panel directly, with Back available — deep-links arrive as
-  // fresh mounts (dashboard navigate(), the site switcher's full page load),
-  // or as a same-document fragment change, which the hashchange listener below follows.
   const isMobile = useIsMobile();
   const [mobilePanel, setMobilePanel] = useState(hashIsTab);
   const tabKeys = tabs.map((t) => t.key).join(",");
@@ -527,7 +494,6 @@ export function SettingsView() {
     }
     const prev = prevPanelRef.current;
     prevPanelRef.current = mobilePanel;
-    // Don't shift focus on initial list mount; only focus on deep links or view transitions.
     if (prev === null) {
       if (mobilePanel) panelHeadingRef.current?.focus();
       return;
@@ -540,7 +506,6 @@ export function SettingsView() {
   return (
     <div className="h-full overflow-hidden">
       <div className="flex h-full">
-        {/* Left section nav — on phones it IS the screen until a section is picked. */}
         {(!isMobile || !mobilePanel) && (
           <nav
             aria-label="Settings sections"
@@ -575,7 +540,6 @@ export function SettingsView() {
           </nav>
         )}
 
-        {/* Active section */}
         {(!isMobile || mobilePanel) && (
           <section className="min-w-0 flex-1 overflow-auto">
             <div className="mx-auto max-w-4xl animate-slide-up p-4 sm:p-8">
@@ -584,8 +548,6 @@ export function SettingsView() {
                   type="button"
                   aria-label="Back to settings"
                   onClick={() => setMobilePanel(false)}
-                  // py-2: the most-tapped control on the phone screen must not
-                  // be its smallest target (bare text-sm is ~20px).
                   className="-ml-1 mb-2 flex items-center gap-1.5 rounded-(--radius) px-1 py-2 text-sm font-medium text-accent-700"
                 >
                   <Icon.Chevron width={14} height={14} className="rotate-180" />

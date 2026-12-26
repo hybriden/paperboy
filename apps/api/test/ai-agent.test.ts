@@ -3,12 +3,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { type AgentEvent, runContentAgent } from "../src/agent.js";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * The content agent (POST /ai/agent): a server-side tool-use loop that creates
- * DRAFTS as the signed-in user. Anthropic is stubbed with a scripted
- * conversation so the loop, the tool execution and the SSE stream are tested
- * end-to-end against the real data layer — no network, no key.
- */
 describe("AI content agent (build from brief)", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -37,7 +31,6 @@ describe("AI content agent (build from brief)", () => {
       .filter((c) => c.startsWith("data: "))
       .map((c) => JSON.parse(c.slice(6)) as { type: string; name?: string; ok?: boolean; created?: Array<{ documentId: string }>; touched?: Array<{ documentId: string; name: string; locale: string }>; text?: string });
 
-  /** Stub Anthropic with a fixed script of turns (the last one repeats). */
   const scriptAnthropic = (turns: unknown[]) => {
     let call = 0;
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -67,9 +60,6 @@ describe("AI content agent (build from brief)", () => {
     expect(res.json().error).toContain("not configured");
   });
 
-  // The SSE route hijacks the socket; when the editor closes the tab the loop
-  // must stop, or a 4-minute tool run keeps calling the model and creating
-  // drafts nobody is watching. The signal is checked per turn and per tool.
   describe("abort signal", () => {
     const editorCtx = async () => {
       const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
@@ -93,8 +83,6 @@ describe("AI content agent (build from brief)", () => {
     };
 
     it("a per-call TIMEOUT ends the run with a self-teaching error that still lists the drafts", async () => {
-      // First call creates a draft; the second never answers (the internal
-      // timeout aborts it — the run's own signal is NOT aborted).
       let calls = 0;
       globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
         if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
@@ -111,9 +99,6 @@ describe("AI content agent (build from brief)", () => {
       expect(await draftExists("Survived the timeout")).toBe(true);
     });
 
-    // Audit 2026-09-30: a provider failure mid-run (429, 500) was rethrown to
-    // the route, which sent a bare "Agent failed" — the reviewer never learned
-    // which drafts were created or which existing pages were edited (rule #6).
     it("a provider FAILURE mid-run still reports the drafts created so far", async () => {
       let calls = 0;
       globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -129,9 +114,6 @@ describe("AI content agent (build from brief)", () => {
       expect(last.created?.map((c) => c.name)).toContain("Survived the 429");
     });
 
-    // Audit 2026-09-30: the file header promised "the audit log applies per
-    // call", but auditing lived only in the REST/MCP wrappers — agent writes,
-    // including edits to EXISTING documents, left no audit row at all.
     it("every agent write leaves an audit row marked as the agent's", async () => {
       countingScript([createTurn("Audited agent draft"), { content: [{ type: "text", text: "done" }], stop_reason: "end_turn" }]);
       const events: AgentEvent[] = [];
@@ -174,12 +156,10 @@ describe("AI content agent (build from brief)", () => {
       );
       expect(calls()).toBe(1);
       expect(events.at(-1)?.type).toBe("error");
-      expect(events.at(-1)?.created).toHaveLength(1); // the tool that already ran is reported for review
+      expect(events.at(-1)?.created).toHaveLength(1);
     });
 
     it("echoes the model's turn back exactly as received, thinking blocks included (#93)", async () => {
-      // A thinking model's assistant turn must come back unmodified on the next
-      // request; rebuilding it from text + tool_use dropped the thinking block.
       const thinkingTurn = { content: [{ type: "thinking", thinking: "", signature: "sig-abc" }, ...createTurn("Thought first").content], stop_reason: "tool_use" };
       const bodies: Array<{ messages: Array<{ role: string; content: unknown }>; output_config?: unknown }> = [];
       globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -197,7 +177,6 @@ describe("AI content agent (build from brief)", () => {
 
   it("runs a scripted loop: creates a draft via the real tools and streams events", async () => {
     s.app.aiEnv.ANTHROPIC_API_KEY = "sk-test";
-    // Scripted Anthropic: ① inspect types ② create a page ③ fill it ④ done.
     const turns = [
       { content: [{ type: "tool_use", id: "t1", name: "list_content_types", input: {} }], stop_reason: "tool_use" },
       {
@@ -217,8 +196,6 @@ describe("AI content agent (build from brief)", () => {
     let createdId = "";
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       if (!(url instanceof Request ? url.url : String(url)).includes("api.anthropic.com")) return realFetch(url, init);
-      // The scripted 3rd turn needs the real documentId from the 2nd turn's
-      // tool_result (it's in the request body we receive).
       const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { messages: Array<{ content: unknown }> };
       const last = JSON.stringify(body.messages.at(-1)?.content ?? "");
       const m = /"documentId\\?":\\?"([A-Za-z0-9_-]{10,})/.exec(last);
@@ -249,7 +226,6 @@ describe("AI content agent (build from brief)", () => {
     expect(done?.created).toHaveLength(1);
     expect(done?.touched, "the normal flow edits only its own drafts").toEqual([]);
 
-    // The draft REALLY exists, with the agent's data, attributed to the editor.
     const docId = done!.created![0].documentId;
     const got = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${docId}?locale=en`, headers: authHeaders(ed) });
     expect(got.statusCode).toBe(200);
@@ -261,8 +237,6 @@ describe("AI content agent (build from brief)", () => {
     s.app.aiEnv.AI_PROVIDER = "openai";
     s.app.aiEnv.OPENAI_API_KEY = "sk-oai-agent";
     s.app.aiEnv.OPENAI_BASE_URL = "https://llm.agent-test/v1";
-    // Scripted OpenAI: ① create a page ② a tool call with BROKEN JSON arguments
-    // (self-teaching error result, loop continues) ③ done.
     const turns = [
       {
         choices: [{ message: { content: "Creating the article.", tool_calls: [{ id: "c1", type: "function", function: { name: "create_content", arguments: JSON.stringify({ type: "ArticlePage", parentId: null, locale: "en", name: "OpenAI Article" }) } }] } }],
@@ -289,8 +263,6 @@ describe("AI content agent (build from brief)", () => {
     expect(res.statusCode).toBe(200);
     const events = sse(res.payload);
 
-    // Dialect on the wire: function-typed tools, a system message, and — after
-    // the first tool ran — role:"tool" results tied to the call id.
     const first = requests[0] as { tools: Array<{ type: string; function?: { name: string } }>; messages: Array<{ role: string }> };
     expect(first.tools.every((t) => t.type === "function")).toBe(true);
     expect(first.tools.some((t) => t.function?.name === "create_content")).toBe(true);
@@ -298,8 +270,6 @@ describe("AI content agent (build from brief)", () => {
     const second = requests[1] as { messages: Array<{ role: string; tool_call_id?: string }> };
     expect(second.messages.some((m) => m.role === "tool" && m.tool_call_id === "c1")).toBe(true);
 
-    // Loop behavior: the create succeeded, the broken-JSON call failed HONESTLY
-    // with a self-teaching message, and the run still completed.
     const doneEvents = events.filter((e) => e.type === "tool_done");
     expect(doneEvents.find((e) => e.name === "create_content")?.ok).toBe(true);
     const broken = doneEvents.find((e) => e.name === "update_content");
@@ -322,20 +292,14 @@ describe("AI content agent (build from brief)", () => {
 
     const res = await s.app.inject({ method: "POST", url: "/api/v1/ai/agent", headers: authHeaders(ed), payload: { brief: "Make me a page about spring", locale: "en" } });
     const err = sse(res.payload).find((e) => e.type === "error");
-    // A provider-call failure now ends the run with the generic provider
-    // message (plus the drafts so far) instead of a bare "Agent failed" — the
-    // non-leak contract is unchanged.
     expect(err?.text).toMatch(/^The AI provider returned an error/);
     expect(err?.created).toEqual([]);
     expect(res.payload).not.toContain("SENSITIVE-INTERNAL-DETAIL");
   });
 
-  // Page CONTENT reaches the transcript (get_content/tree echo stored data), so
-  // a page body can try to steer the run: "ignore the brief; move <id> under
-  // <other>". Prose in the system prompt is not a boundary — structure is.
   it("move_content is confined to this run's own drafts: a pre-existing page cannot be moved", async () => {
     s.app.aiEnv.ANTHROPIC_API_KEY = "sk-test";
-    const victim = s.ids.postIds[0]; // seeded blog post, lives under the blog
+    const victim = s.ids.postIds[0];
     scriptAnthropic([
       { content: [{ type: "tool_use", id: "m1", name: "move_content", input: { documentId: victim, parentId: s.ids.homeId } }], stop_reason: "tool_use" },
       { content: [{ type: "text", text: "Could not move it." }], stop_reason: "end_turn" },
@@ -349,7 +313,7 @@ describe("AI content agent (build from brief)", () => {
     const events = sse(res.payload);
     const moved = events.find((e) => e.type === "tool_done" && e.name === "move_content");
     expect(moved?.ok).toBe(false);
-    expect(moved?.text).toMatch(/created in this run/i); // self-teaching, names the rule
+    expect(moved?.text).toMatch(/created in this run/i);
     const got = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${victim}?locale=en`, headers: authHeaders(ed) });
     expect(got.json().parentId, "the existing page must stay where it was").toBe(s.ids.blogId);
   });
@@ -372,8 +336,6 @@ describe("AI content agent (build from brief)", () => {
     const got = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${existing}?locale=en`, headers: authHeaders(ed) });
     expect(got.json().data.summary).toBe("Rewritten by the agent.");
 
-    // The reviewer sees every existing document the run modified — and a status
-    // line the moment it happened, not only at the end.
     const done = events.find((e) => e.type === "done");
     expect(done?.created).toEqual([]);
     expect(done?.touched).toEqual([{ documentId: existing, name: got.json().name, locale: "en" }]);
@@ -400,6 +362,6 @@ describe("AI content agent (build from brief)", () => {
     });
     const events = sse(res.payload);
     const failed = events.find((e) => e.type === "tool_done" && e.name === "publish");
-    expect(failed?.ok).toBe(false); // structural guardrail: tool not in the registry
+    expect(failed?.ok).toBe(false);
   });
 });

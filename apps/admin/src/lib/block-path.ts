@@ -1,27 +1,9 @@
 import type { BlockInstance, ContentTypeDef } from "@paperboy/shared";
 import { isRecord } from "./narrow.js";
 
-/**
- * Where the properties pane currently is inside a document's block tree.
- *
- * A content area used to render every block's whole form inline, which meant a
- * field could sit two bordered containers deep with its own padding and radius
- * and no rhythm survived it (measured 2026-08-25). Now a block is one compact
- * row and opening it navigates the pane INTO that block — so there is only ever
- * one form on screen, whatever the nesting depth.
- *
- * A step names the content-area field it walked through and the block it opened.
- * The block's `key` is the identity, not its index: a step must survive the
- * block being dragged to a different position while the pane is open.
- *
- * Not a modal, deliberately. A modal covers the live preview, which is the point
- * of the side-by-side view, and it stacks: a Form block holds ten FormField
- * parts, so "edit the email field" would be two dialogs deep. A path just grows.
- */
+// Why: The step holds the block's key, not its index, so it survives the block being dragged while the pane is open.
 export interface BlockPathStep {
-  /** The contentArea field this block lives in. */
   field: string;
-  /** The block instance's own key. */
   key: string;
 }
 
@@ -31,7 +13,6 @@ function isBlockList(value: unknown[]): value is BlockInstance[] {
   return value.every(isRecord);
 }
 
-/** A stored content-area value as its blocks; an unset area holds none. */
 export function blocksOf(value: unknown): BlockInstance[] {
   if (!Array.isArray(value)) return [];
   const items: unknown[] = value;
@@ -39,16 +20,10 @@ export function blocksOf(value: unknown): BlockInstance[] {
   return items;
 }
 
-/** The blocks held by one content-area field of a data object. */
 function areaOf(data: Record<string, unknown>, field: string): BlockInstance[] {
   return blocksOf(data[field]);
 }
 
-/**
- * Walk a path and return the block it points at, or null if any step is stale —
- * which happens legitimately: the block was removed, or another editor's save
- * arrived. Callers treat null as "go back to the top", never as an error.
- */
 export function blockAtPath(data: Record<string, unknown>, path: BlockPath): BlockInstance | null {
   let current = data;
   let block: BlockInstance | null = null;
@@ -61,11 +36,6 @@ export function blockAtPath(data: Record<string, unknown>, path: BlockPath): Blo
   return block;
 }
 
-/**
- * Map an index-based path from preview messages ({ field, blockIndex }[]) to a
- * key-based BlockPath ({ field, key }[]).
- * Returns null if any step cannot be resolved (e.g. index out of bounds or block missing).
- */
 export function resolveBlockPath(
   data: Record<string, unknown>,
   path: { field: string; blockIndex: number }[],
@@ -82,11 +52,6 @@ export function resolveBlockPath(
   return result;
 }
 
-/**
- * Immutably update the block targeted by a BlockPath.
- * Calls `update(targetBlock)` and re-embeds the updated block up to the root.
- * If any step along path does not exist, returns original data unchanged.
- */
 export function updateBlockAtPath(
   data: Record<string, unknown>,
   path: BlockPath,
@@ -113,15 +78,6 @@ export function updateBlockAtPath(
   return { ...data, [head.field]: nextArr };
 }
 
-/**
- * The line of text a compact row shows under (or beside) the block's type name.
- *
- * A row that says only "Hero" makes you open it to find out which hero it is, so
- * the row carries the block's own most-identifying value instead. Preference
- * order matches what the frontends treat as a block's title, and it falls back
- * to the first non-empty string field so a type nobody anticipated still says
- * something useful.
- */
 const SUMMARY_FIELDS = ["heading", "title", "name", "label", "question", "topic", "quote", "text", "intro"];
 
 export function blockSummary(block: BlockInstance, type?: ContentTypeDef): string {
@@ -132,7 +88,6 @@ export function blockSummary(block: BlockInstance, type?: ContentTypeDef): strin
     const found = asText(data[name]);
     if (found) return found;
   }
-  // Anything else the type declares as single-line text, in declared order.
   for (const f of type?.fields ?? []) {
     if (f.type !== "text" && f.type !== "select") continue;
     const found = asText(data[f.name]);

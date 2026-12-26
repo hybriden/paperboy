@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { numberInputValue } from "./number-input.js";
 
-// A number field's onChange did `Number(e.target.value)`: `Number("")` is 0, so
-// emptying the input wrote a zero and the field could never be cleared (browsers
-// hand back "" for partial input like "-" or "1e" too, so those also saved 0).
 describe("numberInputValue", () => {
   it("stores the number the browser parsed", () => {
     expect(numberInputValue({ value: "12", valueAsNumber: 12 })).toBe(12);

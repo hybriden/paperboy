@@ -12,14 +12,6 @@ import {
   detectContentLanguage,
 } from "@paperboy/shared";
 
-/**
- * Property-based hardening of the pure shared layer (no DB). These assert
- * INVARIANTS over generated adversarial input, not fixed cases: the coercion
- * chokepoint and the markdown/richtext/language helpers must never throw, never
- * hang, and never emit a structure the next layer (validation / the TipTap
- * editor / the publish guard) chokes on.
- */
-
 const f = (type: FieldType, extra: Partial<FieldDef> = {}): FieldDef => ({
   name: "fld",
   displayName: "Fld",
@@ -61,7 +53,7 @@ describe("coerceFieldValue — property: never throws, terminates, sane output",
     fc.assert(
       fc.property(fc.constantFrom(...ALL_TYPES), nested, (type, value) => {
         const out = coerceFieldValue(f(type), value);
-        return out === undefined ? value === undefined : true; // never invents undefined
+        return out === undefined ? value === undefined : true;
       }),
       { numRuns: 2000 },
     );
@@ -71,8 +63,6 @@ describe("coerceFieldValue — property: never throws, terminates, sane output",
     fc.assert(
       fc.property(fc.constantFrom<"text" | "markdown">("text", "markdown"), fc.jsonValue(), (type, value) => {
         const out = coerceFieldValue(f(type), value);
-        // Acceptable outputs: a string, or an object/array/number/bool/null passed through.
-        // The forbidden outcome is silently dropping to undefined when input wasn't undefined.
         if (value !== undefined && out === undefined) return false;
         return true;
       }),
@@ -109,16 +99,12 @@ describe("richtext coercion (markdown→TipTap + sanitizer) — property", () =>
       fc.property(evil, (s) => {
         const start = Date.now();
         const out = coerceFieldValue(f("richtext"), s);
-        return isDoc(out) && Date.now() - start < 500; // bounded — a backtracking spiral would blow past this
+        return isDoc(out) && Date.now() - start < 500;
       }),
       { numRuns: 300 },
     );
   });
 
-  // A nested quantifier over spaced markers (/^(\s*[-*_]\s*){3,}$/) backtracks
-  // exponentially on "- - - … x" (1.3 s at 27 markers, doubling per marker), and
-  // the thematic-break matcher runs per line on every Markdown string an Author
-  // or MCP token sends to a richtext field — a 60-byte body freezes the event loop.
   it("a run of spaced markers ending in a non-marker is parsed in bounded time", () => {
     const start = performance.now();
     const out = coerceFieldValue(f("richtext"), "- ".repeat(40) + "x");
@@ -133,7 +119,6 @@ describe("richtext coercion (markdown→TipTap + sanitizer) — property", () =>
   });
 
   it("every regex in the Markdown→TipTap parser passes safe-regex (no nested quantifiers)", () => {
-    // safe-regex is a dependency of @paperboy/shared, not of this package.
     const safe = createRequire(new URL("../../../packages/shared/package.json", import.meta.url))("safe-regex") as (re: string) => boolean;
     expect(Object.keys(MD_PATTERNS).length).toBeGreaterThan(10);
     for (const [name, re] of Object.entries(MD_PATTERNS)) expect(safe(re.source), `${name}: ${re.source}`).toBe(true);
@@ -164,16 +149,7 @@ describe("richtext coercion (markdown→TipTap + sanitizer) — property", () =>
     );
   });
 
-  // FIDELITY — the 2026-06-07 "feilutformet body" class, generically: an agent
-  // writes Markdown to a richtext field (set_field is a plain string) and the
-  // old code wrapped it as LITERAL plaintext, so "##", "**" and "- " rendered
-  // verbatim. This locks the whole class rather than one fixed example: for ANY
-  // Markdown assembled from plain letter-words, the doc's visible text must keep
-  // every word and contain NO leftover syntax markers. (Fails loudly on both the
-  // literal-plaintext bug and any future regression that drops/glues content.)
   it("markdown→richtext preserves every word and leaves no literal syntax markers", () => {
-    // Letter-only words (incl. æøå) can never themselves be a markdown marker,
-    // so a marker in the rendered text can only be leaked syntax.
     const word = fc
       .array(fc.constantFrom(..."abcdefghijklmnopqrstuvwxyzæøå".split("")), { minLength: 2, maxLength: 7 })
       .map((cs) => cs.join(""));
@@ -185,7 +161,6 @@ describe("richtext coercion (markdown→TipTap + sanitizer) — property", () =>
       fc.record({ kind: fc.constant("ol"), items: fc.array(words(1, 4), { minLength: 1, maxLength: 4 }) }),
     );
 
-    // Collect every text node's text, depth-first.
     const renderText = (node: unknown): string => {
       if (!node || typeof node !== "object") return "";
       const n = node as { type?: string; text?: string; content?: unknown[] };
@@ -220,12 +195,10 @@ describe("richtext coercion (markdown→TipTap + sanitizer) — property", () =>
         if (!isDoc(doc)) return false;
         const rendered = renderText(doc).toLowerCase();
 
-        // No markdown syntax leaked into the visible text.
-        if (/[#*`>]/.test(rendered)) return false; // headings/bold/code/quote markers
-        if (/(^|\s)[-+]\s/.test(rendered)) return false; // bullet markers
-        if (/(^|\s)\d+\.\s/.test(rendered)) return false; // ordered-list markers
+        if (/[#*`>]/.test(rendered)) return false;
+        if (/(^|\s)[-+]\s/.test(rendered)) return false;
+        if (/(^|\s)\d+\.\s/.test(rendered)) return false;
 
-        // Every source word survives (no dropped or glued content).
         const tokens = new Set(rendered.split(/\s+/).filter(Boolean));
         return expected.every((w) => tokens.has(w));
       }),
@@ -241,12 +214,12 @@ describe("detectContentLanguage — property: no false 'nb' (it gates the publis
     fc.assert(
       fc.property(
         fc.array(fc.constantFrom(...EN_WORDS), { minLength: 40, maxLength: 120 }),
-        fc.integer({ min: 0, max: 2 }), // a few stray Norwegian chars (names, quotes)
+        fc.integer({ min: 0, max: 2 }),
         (words, accents) => {
           let text = words.join(" ") + ".";
           for (let i = 0; i < accents; i++) text += " Møller";
           const r = detectContentLanguage(text);
-          return r === "en" || r === "unknown"; // crucially NOT "nb"
+          return r === "en" || r === "unknown";
         },
       ),
       { numRuns: 800 },
@@ -272,7 +245,6 @@ describe("coerceData → dataSchemaFor(draft) — property: coerced output never
         fc.dictionary(fc.constantFrom(...type.fields.map((x) => x.name)), fc.jsonValue(), { maxKeys: 6 }),
         (data) => {
           const coerced = coerceData(type, data, "en");
-          // safeParse must never throw (it returns {success}); a throw = a crash bug.
           const r = dataSchemaFor(type, false).safeParse(coerced);
           return typeof r.success === "boolean";
         },

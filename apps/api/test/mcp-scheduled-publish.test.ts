@@ -2,18 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { McpClient } from "./mcp-stdio-client.js";
 
-/**
- * Reported bug (harmonix automation, 2026-08-04): scheduled publishing exists
- * end-to-end (schedulePublish, the ticker, the manage /schedule route, the
- * dashboard panel) — but NO MCP tool accepted a go-live time; `publish` took
- * only documentId/locale/allowLanguageMismatch. An automation wanting "go live
- * at 09:00" was forced to publish immediately and gate visibility on a data
- * field, ending in a state the CMS itself misreports: status "published",
- * dashboard "Nothing scheduled", yet no reader can see the page. The MCP
- * `publish` tool must carry publishAt/expireAt through the SAME schedulePublish
- * chokepoint the manage route uses.
- */
-
 describe("MCP publish carries publishAt/expireAt (scheduled publishing over MCP)", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -35,7 +23,6 @@ describe("MCP publish carries publishAt/expireAt (scheduled publishing over MCP)
     await s.app.close();
   });
 
-  /** Create a publishable ArticlePage draft via the MCP surface itself. */
   async function makeDraft(name: string): Promise<string> {
     const created = await mcp.call("create_content", { type: "ArticlePage", name, data: { heading: name } });
     expect(created.isError).toBe(false);
@@ -59,16 +46,12 @@ describe("MCP publish carries publishAt/expireAt (scheduled publishing over MCP)
     const res = await mcp.call("publish_content", { documentId: id, locale: "en", publishAt: future });
     expect(res.isError).toBe(false);
 
-    // The draft holds the schedule — it is NOT live.
     const d = await detail(id);
     expect(d.status).toBe("draft");
     expect(d.publishAt).toBe(future);
 
-    // No reader can see it (published delivery perspective)...
     expect((await delivered(id)).statusCode).toBe(404);
 
-    // ...and the dashboard reports it under Scheduled publishing (the report's
-    // "Nothing scheduled" gap).
     const dash = (await s.app.inject({ method: "GET", url: "/api/v1/manage/dashboard", headers: authHeaders(admin) })).json<{
       scheduled: Array<{ documentId: string; action: string }>;
     }>();
@@ -90,15 +73,13 @@ describe("MCP publish carries publishAt/expireAt (scheduled publishing over MCP)
 
   it("a bare local datetime (the reporter's exact format) is rejected with a self-teaching error", async () => {
     const id = await makeDraft("Ambiguous Time");
-    // Depending on SDK version, invalid args come back in-band (isError) or as a
-    // JSON-RPC error (the client rejects) — treat both as the error path.
+    // Why: Depending on the SDK version, invalid arguments come back in the result or as a rejected JSON-RPC call.
     const res = await mcp
       .call("publish_content", { documentId: id, locale: "en", publishAt: "2026-08-04T09:00" })
       .catch((e: unknown) => ({ text: (e as Error).message, json: null, isError: true }));
     expect(res.isError).toBe(true);
     expect(res.text).toContain("publishAt");
     expect(res.text).toMatch(/ISO 8601/);
-    // And nothing was published or scheduled by the failed call.
     const d = await detail(id);
     expect(d.status).toBe("draft");
     expect(d.publishAt).toBeNull();

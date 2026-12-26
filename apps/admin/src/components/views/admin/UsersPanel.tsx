@@ -8,12 +8,10 @@ import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 import { UserDialog } from "./UserDialog.js";
 
-/* --------------------------------- Users ---------------------------------- */
 export function UsersPanel() {
   const qc = useQueryClient();
   const toast = useToast();
   const { user } = useUser();
-  // An every-site Admin manages everyone; a site Admin only this site's members.
   const everySite = user.permissions.includes("user.manage");
   const users = useQuery({ queryKey: ["users"], queryFn: ({ signal }) => api.users(signal) });
   const pages = useQuery({ queryKey: ["pages"], queryFn: ({ signal }) => api.pages(signal) });

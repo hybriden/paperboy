@@ -12,7 +12,6 @@ import { PanelShell } from "./PanelShell.js";
 
 const isSlug = (s: string) => s !== "" && s === slugifyValue(s);
 
-/** Instance → Sites: every site's name and slug, which one is active, add and delete. */
 export function SitesPanel() {
   const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.sites() });
   const [wizard, setWizard] = useState(false);
@@ -33,8 +32,6 @@ export function SitesPanel() {
   );
 }
 
-/** Two-step "Add a site" wizard: name + slug, then default language (+ optional
- *  preview URL). Keeps creation guided instead of a single bare name field. */
 function CreateSiteWizard({ defaultLocale, onClose }: { defaultLocale: string; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -124,8 +121,6 @@ function CreateSiteWizard({ defaultLocale, onClose }: { defaultLocale: string; o
   );
 }
 
-/** One row in Instance → Sites: name and slug edited in place, make active, delete.
- *  Writes target THIS site (per-call x-paperboy-site override), not the working site. */
 function SiteIdentityRow({ site, active }: { site: SiteRow; active: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -133,8 +128,6 @@ function SiteIdentityRow({ site, active }: { site: SiteRow; active: boolean }) {
   const saved = `${site.name}\u0000${site.slug}`;
   const [name, setName] = useState(site.name);
   const [slug, setSlug] = useState(site.slug);
-  // React's documented "adjust state when a prop changes", which needs a value
-  // React itself tracks: a render-phase ref write is invisible to it.
   const [lastSaved, setLastSaved] = useState(saved);
   if (lastSaved !== saved) {
     setLastSaved(saved);
@@ -178,8 +171,6 @@ function SiteIdentityRow({ site, active }: { site: SiteRow; active: boolean }) {
           <button className="btn-primary" disabled={!dirty || invalid || save.isPending}>{save.isPending ? "Saving…" : "Save"}</button>
         </div>
       </div>
-      {/* Below the row, not inside the slug column — an in-column error makes
-          that column taller and shoves the whole items-end row out of line. */}
       {slug.trim() !== "" && !slugValid && (
         <p className="text-xs text-danger">Short name: lowercase letters, numbers and single hyphens only.</p>
       )}
@@ -188,8 +179,6 @@ function SiteIdentityRow({ site, active }: { site: SiteRow; active: boolean }) {
   );
 }
 
-/** Deleting a site wipes all of its content, media and delivery keys, so the
- *  confirm dialog requires typing the site's name before the button arms. */
 function DeleteSiteDialog({ site, active, onClose }: { site: SiteRow; active: boolean; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -202,7 +191,6 @@ function DeleteSiteDialog({ site, active, onClose }: { site: SiteRow; active: bo
     mutationFn: () => api.deleteSite(site.id, site.slug),
     onSuccess: (r) => {
       if (active) {
-        // The working site is gone — fall back to the Default site and reload.
         localStorage.removeItem(ACTIVE_SITE_KEY);
         window.location.href = "/settings";
         return;

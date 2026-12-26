@@ -1,12 +1,6 @@
 import { type PgliteServer, createDb, isPgliteUrl, pgliteDataDir, startPglite } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-/**
- * PGlite mode's socket (#124). @electric-sql/pglite-socket 0.2.14 failed 45 API
- * tests: it interleaved two connections' extended-protocol messages outside a
- * transaction ("unnamed prepared statement does not exist") and stopped serving
- * after a failed query. Both are pinned here.
- */
 describe("PGlite socket server", () => {
   let pg: PgliteServer;
   type Sql = ReturnType<typeof createDb>["sql"];
@@ -33,7 +27,7 @@ describe("PGlite socket server", () => {
   });
 
   it("many concurrent parameterized queries from several connections never interleave", async () => {
-    // unsafe() sends UNNAMED statements: Parse/Bind/Execute/Sync must reach Postgres as one unit.
+    // Why: unsafe() sends unnamed statements, which is what broke when two connections' messages were interleaved.
     const rows = await Promise.all(Array.from({ length: 200 }, (_, i) => (i % 2 ? a : b).unsafe("select $1::int as n, $2::text as s", [i, `s${i}`])));
     rows.forEach((r, i) => expect(r[0]).toEqual({ n: i, s: `s${i}` }));
   });

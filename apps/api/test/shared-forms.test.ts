@@ -12,12 +12,6 @@ import {
 } from "@paperboy/shared";
 import { describe, expect, it } from "vitest";
 
-/**
- * Pure unit tests for the form contract in @paperboy/shared — no database, no
- * HTTP. This is the piece every other surface depends on: delivery renders from
- * the spec it builds, and the submit endpoint enforces the schema it compiles.
- */
-
 const form = (fields: { blockType: string; inline: Record<string, unknown> }[], extra: Record<string, unknown> = {}) =>
   formSpecFrom({
     title: "Contact",
@@ -95,8 +89,6 @@ describe("formSpecFrom", () => {
   });
 
   it("reads the delivered shape (`data`) as well as the stored one (`inline`)", () => {
-    // Delivery serializes an inline block as { blockType, data }, and the spec is
-    // computed on both sides of that boundary.
     const spec = formSpecFrom({
       title: "T",
       fields: [{ key: "k", blockType: "FormTextField", display: "automatic", data: { name: "x", label: "X" } }],
@@ -105,10 +97,6 @@ describe("formSpecFrom", () => {
   });
 
   it("reads the delivered SHARED shape, and asks the resolver for a shallow entry", () => {
-    // Delivery serializes a shared field block as { shared:true, content } — the
-    // resolved item at populate ≥ 1, a shallow { documentId, type } at populate 0.
-    // A form whose consent box is a shared block delivered a spec without it, so
-    // the submit validator accepted a submission with no consent.
     const spec = formSpecFrom(
       {
         title: "T",
@@ -184,11 +172,6 @@ describe("submissionSchemaFor", () => {
   });
 
   it("uses the editor's own error copy when a required field is ABSENT, not just empty", () => {
-    // Found while building the demo site: the editor wrote a message, the visitor
-    // got "Invalid input: expected string, received undefined". An omitted key
-    // failed the TYPE check before the presence refine could run, so the copy the
-    // editor wrote was never reached — the one case where a helpful message
-    // matters most, since the field is the one they forgot.
     const withCopy = form([
       { blockType: "FormTextField", inline: { name: "message", label: "Message", required: true, errorMessage: "A sentence or two is plenty." } },
     ]);
@@ -203,21 +186,11 @@ describe("submissionSchemaFor", () => {
   });
 
   it("treats an empty string as UNANSWERED for an optional field", () => {
-    // The other half of the case above, and the half that shipped broken. A
-    // browser submits every control it renders, so an optional field the visitor
-    // skipped arrives as "": apps/web sends `data.get(name) ?? ""` for every
-    // non-checkbox field and its select's placeholder option is value="".
-    // `.optional().nullable()` accepts undefined and null but NOT "", so an
-    // optional email, number, select or pattern field made the whole form
-    // unsubmittable — 422 on every attempt, with a message that never said the
-    // field was optional.
     const res = parse({ ...valid, age: "", topic: "", phone: "" });
     expect(res.success, JSON.stringify(res.error?.issues)).toBe(true);
   });
 
   it("records a skipped optional field as absent, not as an empty string", () => {
-    // A blank answer is "not answered". Persisting "" in a number slot would be
-    // a type lie in the record that field_snapshot freezes as evidence.
     const res = parse({ ...valid, age: "", topic: "" });
     expect(res.success).toBe(true);
     expect("age" in (res.data as Record<string, unknown>)).toBe(false);
@@ -225,8 +198,6 @@ describe("submissionSchemaFor", () => {
   });
 
   it("still rejects an unknown key when its value is blank", () => {
-    // Blank-means-unanswered must not become a hole in the strict rule: an
-    // unknown key is stale or hostile whatever it carries.
     const res = parse({ ...valid, surprise: "" });
     expect(res.success).toBe(false);
   });
@@ -287,8 +258,6 @@ describe("submissionSchemaFor", () => {
     });
 
     it("rejects a value that is clearly not a date", () => {
-      // Date.parse("1") is a valid instant in V8 (year 2001), so a lone digit
-      // used to be stored as an answer to "When?".
       for (const bad of ["1", "next tuesday", "31/05/2026", "2026-13-45"]) {
         expect(parseDates({ when: bad }).success, bad).toBe(false);
       }
@@ -398,7 +367,6 @@ describe("coerceSubmissionValues", () => {
   });
 
   it("leaves an ambiguous value alone so validation can reject it", () => {
-    // Guessing here would be the meaning-destroying coercion rule #1 forbids.
     expect(coerceSubmissionValues(spec, { n: "twelve" }).n).toBe("twelve");
   });
 
@@ -411,8 +379,6 @@ describe("coerceSubmissionValues", () => {
   });
 
   it("reads every spelling of a ticked box, case-insensitively", () => {
-    // A checkbox posted as value="1" was stored as FALSE with a 202, and a
-    // required consent posted as "1" failed "Please confirm" although ticked.
     for (const v of ["1", "true", "yes", "on", "TRUE", " on "]) {
       expect(coerceSubmissionValues(spec, { ok: v }).ok, JSON.stringify(v)).toBe(true);
     }

@@ -8,8 +8,6 @@ import { contentItem, contentVersion } from "./schema.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { currentContentTypes } from "./type-cache.js";
 
-/* --------------------------------- tree ----------------------------------- */
-
 interface TreeSort {
   rule: string;
   dataField: string | null;
@@ -18,8 +16,6 @@ interface TreeSort {
 
 function treeSortOf(rule: string): TreeSort {
   const bareRule = rule.startsWith("-") ? rule.slice(1) : rule;
-  // publishedAt/modifiedAt read the LIVE version (dates and any datePublished
-  // field), exactly as delivery orders the public list.
   return { rule, dataField: bareRule.startsWith("data.") ? bareRule.slice(5) : null, dateRule: bareRule === "publishedAt" || bareRule === "modifiedAt" };
 }
 
@@ -77,11 +73,6 @@ export async function getTree(
   parentId: string | null,
 ): Promise<TreeNode[]> {
   requirePermission(ctx, "content.read");
-  // The content pane is the PAGE tree. Blocks are assets and
-  // are listed separately (listBlocks); globals are config, not in the tree.
-  // The level and the parent's declared child ordering at once. 'manual' keeps
-  // the sortIndex order the query already applied; a computed rule re-sorts
-  // this level below.
   const [items, rule] = await Promise.all([
     db
       .select()
@@ -91,7 +82,7 @@ export async function getTree(
           parentId === null ? isNull(contentItem.parentId) : eq(contentItem.parentId, parentId),
           eq(contentItem.kind, "page"),
           isNull(contentItem.deletedAt),
-          eq(contentItem.siteId, ctx.siteId), // multisite: only the active site's tree
+          eq(contentItem.siteId, ctx.siteId),
         ),
       )
       .orderBy(asc(contentItem.sortIndex), asc(contentItem.id)),
@@ -105,10 +96,6 @@ export async function getTree(
   );
   const sort = treeSortOf(rule);
 
-  // Batched reads instead of 2 per node, all at once: every variant state, one
-  // grouped count of which nodes have page children, and (for a data.<field>
-  // or date rule) the site's default locale, whose version the value is read
-  // from — the same variant whose name the tree displays.
   const visibleIds = visible.map((i) => i.documentId);
   const [defaultLocale, statesById, childCounts, types] = await Promise.all([
     sort.dataField || sort.dateRule ? resolveDefaultLocale(db, ctx.siteId) : Promise.resolve(null),
@@ -130,21 +117,10 @@ export async function getTree(
   return ordered.map((r) => r.node);
 }
 
-/* ------------------------------ asset pane -------------------------------- */
-
-/** Shared blocks (kind=block) for the assets pane — flat list with per-locale status. */
-/** Shared blocks — the asset pane's library. */
 export async function listBlocks(db: Database, ctx: AccessContext): Promise<BlockSummary[]> {
   return listOfKind(db, ctx, "block");
 }
 
-/**
- * Globals — the per-site config singletons (header, footer, site settings).
- *
- * They are deliberately outside the page tree, which left them reachable only by
- * searching for a name you already knew: nothing listed them, so an editor with
- * three globals in the database saw none of them.
- */
 export async function listGlobals(db: Database, ctx: AccessContext): Promise<BlockSummary[]> {
   return listOfKind(db, ctx, "global");
 }
@@ -176,7 +152,6 @@ async function listOfKind(db: Database, ctx: AccessContext, kind: "block" | "glo
   return out;
 }
 
-/** Flat list of all pages in scope (id, name, parentId) — powers the "Move to" picker. */
 export async function listPages(db: Database, ctx: AccessContext): Promise<PageSummary[]> {
   requirePermission(ctx, "content.read");
   const items = await db
@@ -204,8 +179,6 @@ export async function listPages(db: Database, ctx: AccessContext): Promise<PageS
   return out;
 }
 
-/* -------------------------------- search ---------------------------------- */
-
 export interface SearchHit {
   documentId: string;
   type: string;
@@ -215,17 +188,6 @@ export interface SearchHit {
   urlPath: string | null;
 }
 
-/**
- * Content search (⌘K): case-insensitive substring match on the CURRENT versions'
- * name/URL segment (working draft or live published — never history) across
- * every in-scope document (pages + blocks), not just the loaded tree.
- * Deny-by-default scope (siteWide or section-scoped); excludes trash. One hit
- * per document, preferring the published-then-latest matching version.
- *
- * ILIKE on name/slug rather than the `fts` column: the palette promises
- * substring matches on titles, while fts is word-prefix matching over body text
- * too — different results, not a faster path to the same ones.
- */
 export async function searchContent(
   db: Database,
   ctx: AccessContext,
@@ -237,7 +199,6 @@ export async function searchContent(
   if (q.length < 1) return [];
   if (!ctx.readSiteWide && ctx.sections.length === 0) return [];
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 50);
-  // Escape LIKE metacharacters (Postgres default ESCAPE is backslash).
   const pattern = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
 
   const rows = await db
@@ -253,7 +214,7 @@ export async function searchContent(
     .where(
       and(
         isNull(contentItem.deletedAt),
-        eq(contentItem.siteId, ctx.siteId), // multisite: search is confined to the active site
+        eq(contentItem.siteId, ctx.siteId),
         ctx.readSiteWide ? undefined : inArray(sql`coalesce(${contentItem.sectionId}, ${contentItem.documentId})`, ctx.sections),
         or(eq(contentVersion.status, "draft"), eq(contentVersion.isCurrentPublished, true)),
         or(ilike(contentVersion.name, pattern), ilike(contentVersion.slug, pattern)),
@@ -270,7 +231,6 @@ export async function searchContent(
     locale: r.locale,
     urlPath: null,
   }));
-  // Hierarchical URL only for the (bounded) page hits, all at once.
   await Promise.all(hits.map(async (h) => {
     if (h.kind === "page") h.urlPath = await computePath(db, h.documentId, h.locale);
   }));

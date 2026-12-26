@@ -17,7 +17,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerContentTypeRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* --------------------------- content types ---------------------------- */
   app.get(
     "/content-types",
     { schema: { tags: ["manage"], response: { 200: z.array(ContentTypeDef) } } },
@@ -31,12 +30,7 @@ export function registerContentTypeRoutes(appBase: FastifyInstance): void {
   app.get(
     "/content-types-usage",
     {
-      // Authenticated-only, deliberately: the admin's type panel shows these counts
-      // to Editors, so gating on contenttype.manage (Admin-only) would break a
-      // legitimate caller.
-      // Counts span every site (types are shared) and the walk runs in Postgres
-      // over current rows only; the rate limit bounds how often one caller can
-      // trigger it.
+      // Why: Editors see these counts in the admin's type panel, so requiring contenttype.manage would break them.
       config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
       schema: {
         tags: ["manage"],
@@ -44,8 +38,6 @@ export function registerContentTypeRoutes(appBase: FastifyInstance): void {
       },
     },
     async (req) => {
-      // Counts span every site (types are shared), but only for the types this
-      // site can see: another site's own type names stay in that site (#159).
       const [usage, visible] = await Promise.all([contentTypeUsage(app.db), listContentTypes(app.db, accessCtxOf(req).siteId)]);
       return Object.fromEntries(
         visible.flatMap((t) => {

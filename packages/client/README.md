@@ -294,6 +294,17 @@ waitUntil(cms.reportTraffic({ exposures }));     // server-side, public key, nev
 - `assignArm(experimentId, visitorKey, arms)` is the assignment itself, the
   same function the CMS uses (pinned by a test).
 
+## Details worth knowing
+- `normalizeRedirectPath(raw)` returns the form in which rule sources are stored: decoded, lowercase, one leading slash, no trailing slash, no query. A malformed escape is kept as written. `matchRedirect` calls it itself.
+- `renderKind(fieldTypes[name])` returns `richtext` (use `renderRichText`), `markdown` (run your own markdown renderer), `text` (plain text) or `other` (image, reference, boolean, content area and so on).
+- `renderRichText` returns an HTML string. A framework that renders nodes should walk the TipTap doc itself.
+- `mediaUrl` and `mediaSrcset`: a URL that isn't from the CMS passes through `mediaUrl` untouched, and `mediaSrcset` returns an empty string for it. The server snaps widths and quality to fixed steps and never enlarges.
+- `ListOptions.sort` takes `name`, `createdAt` (made in the CMS), `publishedAt` (first published, or the type's datePublished field), `modifiedAt` (last published change) or `data.<field>`; prefix `-` for descending.
+- `ListOptions.filter`: an empty string is a real filter and matches items whose field is empty or absent.
+- `populate` runs from 0 to 4, and the server clamps it.
+- `etagCache` keeps at most 500 URLs, and preview responses are never cached.
+- `applyExperiments({ force })` takes `<experimentId>:<arm>[,…]`. Honour it only after the preview check; forced views are never counted.
+
 ## Types
 
 | Type | What it is |

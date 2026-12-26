@@ -2,19 +2,8 @@ import type { ContentTypeDef } from "@paperboy/shared";
 import type { VersionDetail } from "./api.js";
 import { inputText, isRecord, isString, itemAt } from "./narrow.js";
 
-/**
- * Field-by-field comparison of two content versions, with an inline word diff
- * for the text of each field.
- *
- * The word diff is an LCS over tokens, which is quadratic in the token count —
- * fine for a heading, a frozen tab for two versions of a long article. So a
- * richtext body is diffed PARAGRAPH BY PARAGRAPH (a doc is paragraph-structured,
- * and an edit rarely touches more than a few), and any single matrix that would
- * exceed DIFF_CELL_CAP cells makes the whole field fall back to a plain
- * before/after rendering instead of freezing the tab.
- */
+// Why: The word diff is quadratic in tokens and froze the tab on long articles, so it runs per paragraph with a cap.
 
-/** Plain text of a TipTap doc: block nodes on their own lines, inline text run together. */
 export function docToText(doc: unknown): string {
   if (!isRecord(doc)) return "";
   if (typeof doc.text === "string") return doc.text;
@@ -61,7 +50,6 @@ function contentAreaText(value: unknown): string {
   return `${types} (${blocks.length} block${blocks.length === 1 ? "" : "s"})`;
 }
 
-/** Render any field value as comparable plain text (uniform word-diff input). */
 function textOf(fieldType: string, value: unknown): string {
   if (value == null) return "";
   switch (fieldType) {
@@ -97,10 +85,8 @@ export interface DiffSegment {
   s: string;
 }
 
-/** Largest LCS matrix (cells) diffed inline; past it the field shows plain before/after. */
 export const DIFF_CELL_CAP = 250_000;
 
-/** LCS diff of two token lists, or null when the matrix would exceed DIFF_CELL_CAP. */
 function lcsDiff(a: string[], b: string[]): DiffSegment[] | null {
   const n = a.length;
   const m = b.length;
@@ -134,21 +120,13 @@ function lcsDiff(a: string[], b: string[]): DiffSegment[] | null {
   return out;
 }
 
-/** Paragraphs and the newlines between them, both kept as tokens so each side re-joins to its input. */
 const lines = (s: string) => s.split(/(\n)/).filter(Boolean);
-/** Words and the whitespace between them, likewise. */
 const tokens = (s: string) => s.split(/(\s+)/).filter(Boolean);
 
-/**
- * Word-level diff of two texts, paragraph by paragraph. Null when some paragraph
- * pair (or the paragraph lists themselves) is too large to diff inline.
- */
 export function wordDiff(aText: string, bText: string): DiffSegment[] | null {
   const paragraphs = lcsDiff(lines(aText), lines(bText));
   if (!paragraphs) return null;
   const out: DiffSegment[] = [];
-  // Changed paragraphs between two matches are paired up in order and diffed
-  // word by word; whatever is left over is a whole inserted/deleted paragraph.
   let dels: string[] = [];
   let inss: string[] = [];
   const flush = (): boolean => {

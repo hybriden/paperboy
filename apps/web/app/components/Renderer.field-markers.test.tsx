@@ -8,13 +8,11 @@ function page(data: Record<string, unknown>, fieldTypes: Record<string, string>)
 }
 
 describe("Renderer — on-page-editing markers follow the SCHEMA", () => {
-  // The heading got data-pb-field on every non-BlogPost type, even one with no
-  // `heading` field — a click then opened an editor for a field the type lacks.
   it("marks the heading editable only when the type declares a heading field", () => {
     const withHeading = renderToStaticMarkup(<Renderer content={page({ heading: "Hi", mainArea: [] }, { heading: "text", mainArea: "contentArea" })} />);
     expect(withHeading).toContain('data-pb-field="heading"');
     const without = renderToStaticMarkup(<Renderer content={page({ mainArea: [] }, { mainArea: "contentArea" })} />);
-    expect(without).toContain("Test"); // the name still renders as the title
+    expect(without).toContain("Test");
     expect(without).not.toContain('data-pb-field="heading"');
   });
 });

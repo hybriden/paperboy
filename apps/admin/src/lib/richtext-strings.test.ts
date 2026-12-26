@@ -35,7 +35,6 @@ describe("applyRichTextStrings", () => {
   it("swaps text in order while preserving structure and marks", () => {
     const out = applyRichTextStrings(doc(), ["Title", "Hello ", "world", "Item"]) as ReturnType<typeof doc>;
     expect(collectRichTextStrings(out)).toEqual(["Title", "Hello ", "world", "Item"]);
-    // structure + marks untouched
     expect(out.content[0]!.type).toBe("heading");
     expect(out.content[0]!.attrs!.level).toBe(2);
     const bold = (out.content[1]!.content as Array<{ marks?: unknown[] }>)[1]!.marks;
@@ -50,7 +49,7 @@ describe("applyRichTextStrings", () => {
   });
 
   it("keeps the original text where a replacement is missing (short/failed batch)", () => {
-    const out = applyRichTextStrings(doc(), ["Title"]); // only first provided
+    const out = applyRichTextStrings(doc(), ["Title"]);
     expect(collectRichTextStrings(out)).toEqual(["Title", "Hei ", "verden", "Punkt"]);
   });
 

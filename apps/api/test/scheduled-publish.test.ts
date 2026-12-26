@@ -16,7 +16,6 @@ describe("Scheduled publish (timed go-live + expiry)", () => {
   const pub = { authorization: `Bearer ${PUBLIC_KEY}` };
   const prev = { authorization: `Bearer ${PREVIEW_KEY}` };
 
-  /** Create a ArticlePage with a valid (publishable) draft. */
   async function makeDraft(name: string, data: Record<string, unknown> = { heading: name }): Promise<string> {
     const created = await s.app.inject({
       method: "POST",
@@ -47,17 +46,14 @@ describe("Scheduled publish (timed go-live + expiry)", () => {
     expect(sched.json().status).toBe("draft");
     expect(sched.json().publishAt).toBeTruthy();
 
-    // Not in the published Delivery API yet.
     const before = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: pub });
     expect(before.statusCode).toBe(404);
 
-    // Simulate the publisher running after the scheduled time.
     const res = await runScheduledPublish(s.app.db, new Date(Date.now() + 2 * 60 * 60 * 1000));
     expect(res.published).toBeGreaterThanOrEqual(1);
 
     const after = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: pub });
     expect(after.statusCode).toBe(200);
-    // The schedule is cleared once promoted.
     const detail = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed) });
     expect(detail.json().status).toBe("published");
     expect(detail.json().publishAt).toBeNull();
@@ -77,19 +73,13 @@ describe("Scheduled publish (timed go-live + expiry)", () => {
     });
     expect(sched.statusCode).toBe(200);
 
-    // Read-time delivery guard hides it immediately (no publisher run needed).
     expect((await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: pub })).statusCode).toBe(404);
-    // Preview (privileged) still sees it.
     expect((await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: prev })).statusCode).toBe(200);
 
-    // The publisher demotes the expired row (fires the unpublish webhook).
     const res = await runScheduledPublish(s.app.db, new Date());
     expect(res.expired).toBeGreaterThanOrEqual(1);
   });
 
-  // Nothing cleared an expiry once it had passed. Publish re-promoted the row
-  // WITH its old expire_at: "published" and a content.published webhook, a 404
-  // for visitors, and the next tick unpublished it again.
   describe("publishing again after an expiry has passed", () => {
     async function expiredPage(name: string): Promise<string> {
       const id = await makeDraft(name);
@@ -126,7 +116,7 @@ describe("Scheduled publish (timed go-live + expiry)", () => {
       const id = await expiredPage("Expired draft published");
       const edit = await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed), payload: { merge: true, data: { heading: "Back again" } } });
       expect(edit.statusCode, edit.body).toBe(200);
-      await expire(id); // sets it on the draft AND the live row
+      await expire(id);
       await runScheduledPublish(s.app.db, new Date());
       const again = await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(ed) });
       expect(again.statusCode, again.body).toBe(200);
@@ -146,9 +136,7 @@ describe("Scheduled publish (timed go-live + expiry)", () => {
   });
 
   it("re-validation failure at fire time leaves the item a draft (never publishes invalid content)", async () => {
-    // ArticlePage requires `heading` at publish; this draft omits it.
     const id = await makeDraft("Invalid Scheduled", { intro: { type: "doc", content: [] } });
-    // Force a due publish_at directly, bypassing schedule's strict validation.
     const { createDb } = await import("@paperboy/db");
     const { sql } = createDb(TEST_DB);
     await sql`UPDATE content_version SET publish_at = now() - interval '1 minute' WHERE document_id = ${id} AND status = 'draft'`;
@@ -157,7 +145,6 @@ describe("Scheduled publish (timed go-live + expiry)", () => {
     const res = await runScheduledPublish(s.app.db, new Date());
     expect(res.failed).toBeGreaterThanOrEqual(1);
 
-    // Still not public, still a draft, schedule cleared.
     expect((await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: pub })).statusCode).toBe(404);
     const detail = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed) });
     expect(detail.json().status).toBe("draft");

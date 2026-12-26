@@ -32,14 +32,12 @@ export function deliverySiteOf(req: FastifyRequest): string {
   return req.deliverySiteId;
 }
 
-/** Require an authenticated session. */
 export async function requireAuth(req: FastifyRequest): Promise<void> {
   if (!req.user || !req.accessCtx) {
     throw unauthenticated();
   }
 }
 
-/** Coarse RBAC verb gate (object-level scope is re-checked in the data layer). */
 export function requirePermission(perm: Permission) {
   return async (req: FastifyRequest): Promise<void> => {
     await requireAuth(req);
@@ -49,11 +47,6 @@ export function requirePermission(perm: Permission) {
   };
 }
 
-/**
- * CSRF defense for cookie-authenticated mutations: a synchronizer token bound
- * to the server-side session, echoed by the SPA in X-CSRF-Token, plus an
- * Origin/Referer allowlist check. SameSite is defense-in-depth on top.
- */
 export async function requireCsrf(req: FastifyRequest, _reply: FastifyReply): Promise<void> {
   await requireAuth(req);
   const header = req.headers["x-csrf-token"];
@@ -61,19 +54,13 @@ export async function requireCsrf(req: FastifyRequest, _reply: FastifyReply): Pr
   if (!token || !req.sessionCsrf || !ctEq(String(token), req.sessionCsrf)) {
     throw new AppError(403, "csrf_failed", "Invalid or missing CSRF token");
   }
-  // Origin/Referer check (independent of the token), FAIL-CLOSED: a
-  // state-changing request must carry a matching Origin or Referer. Accepted if
-  // it equals the configured CORS origin OR is genuinely same-origin with this
-  // request (its host matches the Host header). The same-origin clause lets the
-  // SPA work behind any hostname (localhost, LAN IP, a domain) — the admin and
-  // API share an origin (the api serves the admin) — while still blocking true
-  // cross-site requests (their Origin host won't match our Host).
+  // Why: The same-origin case lets the admin work on any hostname; a request with neither Origin nor Referer must be refused.
   const allowed = req.server.corsOrigin;
-  const host = req.headers.host; // the public host (an edge proxy in front must preserve it)
+  const host = req.headers.host;
   const origin = req.headers.origin;
   const referer = req.headers.referer;
   const refererOrigin = referer ? safeOrigin(referer) : null;
-  const hostName = host?.split(":")[0]; // tolerate a proxy that dropped the port
+  const hostName = host?.split(":")[0]; // Why: Some proxies drop the port from the Host header.
   const matches = (o: string | null | undefined): boolean => {
     if (!o) return false;
     if (o === allowed) return true;

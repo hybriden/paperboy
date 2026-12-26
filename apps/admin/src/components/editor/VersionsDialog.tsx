@@ -59,19 +59,11 @@ export function VersionsDialog({
   });
   const rows = useMemo(() => versions.data ?? [], [versions.data]);
 
-  // A↔B selection for the compare view. Default to the two most recent versions
-  // (rows are sorted newest-first): A = older of the two, B = newest.
   const [selA, setSelA] = useState<number | null>(null);
   const [selB, setSelB] = useState<number | null>(null);
   const [comparing, setComparing] = useState(false);
-  // Seeded during render rather than in an effect, which painted one frame with
-  // nothing selected. The guard is self-terminating: the first pass sets both
-  // ends, so the immediate re-render falls straight through it.
   const [newest, previous] = rows;
   if (newest && previous && selA == null && selB == null) {
-    // Review mode jumps straight to the published → draft diff (the pre-publish
-    // "what am I about to ship?"). Falls back to the two newest if there's no
-    // clean published/draft pair.
     const published = mode === "review" ? rows.find((r) => r.isCurrentPublished) : undefined;
     const draft = mode === "review" ? rows.find((r) => r.status === "draft") : undefined;
     if (published && draft && published.id !== draft.id) {
@@ -192,11 +184,7 @@ function VersionRow({
         <button
           className="btn-subtle px-2 py-0.5 text-xs"
           disabled={restoring}
-          // Restore OVERWRITES the working draft in place (restoreVersion
-          // UPDATEs the draft row; it does not append a version), so an
-          // editor peeking at an old version could silently destroy hours
-          // of unpublished work. The toast used to say it merely "Loaded
-          // into a draft", which made it read as harmless.
+          // Why: Restoring overwrites the working draft in place and adds no version, so unpublished work would be lost without a warning.
           onClick={onRestore}
         >
           <Icon.History width={13} height={13} /> Restore

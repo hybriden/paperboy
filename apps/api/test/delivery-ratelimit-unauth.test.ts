@@ -1,22 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, setupApi } from "./helpers.js";
 
-/**
- * Rate limiting must apply to REJECTED delivery requests too.
- *
- * The delivery plugin resolved the credential in an instance-level `onRequest`
- * hook, and Fastify runs instance hooks before the per-route hooks that
- * @fastify/rate-limit installs. So a 401 short-circuited the limiter entirely:
- * unauthenticated callers got unmetered request volume — free delivery-key
- * guessing and unmetered load on the credential lookup (which is a DB query),
- * with nothing in the metrics to show it.
- *
- * Verified before the fix: 700 requests with invalid keys → 700x 401, zero 429s.
- *
- * The fix moves credential resolution to `preHandler`, which still runs before
- * any handler — so "fails before any content read" is preserved — but after the
- * limiter.
- */
 describe("invalid delivery credentials are rate limited", () => {
   let s: Suite;
 
@@ -29,7 +13,6 @@ describe("invalid delivery credentials are rate limited", () => {
 
   it("starts returning 429 instead of unbounded 401s", async () => {
     const codes: Record<number, number> = {};
-    // The route's limit is 600/min; 700 crosses it with margin.
     for (let i = 0; i < 700; i++) {
       const res = await s.app.inject({
         method: "GET",
@@ -43,7 +26,6 @@ describe("invalid delivery credentials are rate limited", () => {
   });
 
   it("a valid request still works (the limiter is per-key, not a global block)", async () => {
-    // A fresh app instance: the previous test exhausted the window for its IP.
     const fresh = await setupApi();
     try {
       const res = await fresh.app.inject({

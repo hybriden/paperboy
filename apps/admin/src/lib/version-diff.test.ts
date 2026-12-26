@@ -3,8 +3,6 @@ import type { ContentTypeDef } from "@paperboy/shared";
 import type { VersionDetail } from "./api.js";
 import { DIFF_CELL_CAP, type DiffSegment, diffFields, docToText, wordDiff } from "./version-diff.js";
 
-/** The A side is every eq+del token, the B side every eq+ins token — a diff
- *  that does not reproduce both inputs is wrong whatever it highlights. */
 function sides(segments: DiffSegment[]): { a: string; b: string } {
   return {
     a: segments.filter((s) => s.t !== "ins").map((s) => s.s).join(""),

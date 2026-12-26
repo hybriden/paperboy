@@ -2,12 +2,6 @@ import { createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * Azure App Service's front end puts the client's PORT in X-Forwarded-For
- * ("203.0.113.7:9577", found live on cms.skya.no). req.ip then differed per
- * TCP connection, so every per-IP rate limit and the login lockout counted
- * connections instead of visitors, and audit rows carried a port.
- */
 describe("a forwarded address with a port is the address", () => {
   let s: Suite;
   const { sql } = createDb(TEST_DB);

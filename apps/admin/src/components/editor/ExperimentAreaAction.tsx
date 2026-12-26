@@ -3,8 +3,6 @@ import { experimentBadge, experimentFor } from "../../lib/experiments.js";
 import { Badge } from "../ui/badge.js";
 import type { ExperimentEntry } from "./useExperimentEntry.js";
 
-// A content area's experiment entry: its badge when one exists, else the
-// "A/B test this area" action for whoever may prepare one.
 export function ExperimentAreaAction({ field: f, locale, experiments, canEdit }: { field: FieldDef; locale: string; experiments: ExperimentEntry; canEdit: boolean }) {
   const { pageExperiments, setExperimentPanel } = experiments;
     const e = experimentFor(pageExperiments, f.name, locale);

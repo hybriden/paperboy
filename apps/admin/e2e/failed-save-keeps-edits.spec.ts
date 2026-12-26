@@ -1,13 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
 
-/**
- * Audit 2026-11-10: a failed autosave (network error, 500, a colleague's 409)
- * left the editor in the "error" state with the edits no longer marked
- * pending, and every guard asked only "dirty or saving?". So Publish skipped
- * the save and published the OLDER server draft, then put that text on screen;
- * leaving the page neither saved nor warned. The edits were simply gone.
- */
-
 async function draftPage(page: Page, name: string): Promise<string> {
   const login = await page.request.post("/api/v1/auth/login", { data: { email: "editor@paperboy.test", password: "Editor!Passw0rd" } });
   expect(login.ok()).toBe(true);
@@ -20,7 +12,6 @@ async function draftPage(page: Page, name: string): Promise<string> {
   return ((await created.json()) as { documentId: string }).documentId;
 }
 
-/** Fail the FIRST save of this page at the network level; let later ones through. */
 async function failFirstSave(page: Page, documentId: string): Promise<() => number> {
   let puts = 0;
   await page.route(`**/api/v1/manage/content/${documentId}?locale=en`, async (route) => {
@@ -72,7 +63,6 @@ test("after a conflict, taking their version and leaving keeps their version", a
   const heading = page.locator("#f-heading");
   await expect(heading).toHaveValue("start", { timeout: 15_000 });
 
-  // A colleague saves first (their own session), so our next save is a 409.
   const theirs = await browser.newContext({ baseURL });
   const login = await theirs.request.post("/api/v1/auth/login", { data: { email: "admin@paperboy.test", password: "Admin!Passw0rd" } });
   const { csrfToken } = (await login.json()) as { csrfToken: string };
@@ -89,7 +79,7 @@ test("after a conflict, taking their version and leaving keeps their version", a
   await expect(heading).toHaveValue("their version");
 
   await page.getByRole("link", { name: "Dashboard" }).click();
-  await page.waitForTimeout(2500); // any leave-page save would have landed by now
+  await page.waitForTimeout(2500);
   expect((await serverDraft(page, documentId)).data.heading).toBe("their version");
 });
 

@@ -6,15 +6,10 @@ import { contentItem, contentType, site } from "./schema.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { announceDeliveryChange } from "./webhooks.js";
 
-/* ----------------------------- content types ----------------------------- */
-
-/** A stored row as callers see it: the normalized definition (the reserved SEO
- *  group injected into every page kind) plus its scope. */
 function typeFromRow(r: { definition: unknown; siteId: string | null }): ContentTypeDef {
   return { ...parseStoredContentTypeDef(r.definition), siteId: r.siteId };
 }
 
-/** A site sees the shared types plus its own (#159). */
 const visibleTo = (siteId: string) => or(isNull(contentType.siteId), eq(contentType.siteId, siteId));
 
 export async function listContentTypes(db: Database, siteId: string): Promise<ContentTypeDef[]> {
@@ -22,10 +17,6 @@ export async function listContentTypes(db: Database, siteId: string): Promise<Co
   return rows.map(typeFromRow);
 }
 
-/** Per-type usage: standalone items of that type, plus pages/blocks that embed
- *  it INLINE in a content area. `inlineIn` counts distinct documents — current
- *  published + working draft only, unless `includeHistory` (the delete guard:
- *  a historical version can be restored). */
 export interface ContentTypeUsage {
   items: number;
   inlineIn: number;
@@ -36,7 +27,6 @@ export async function contentTypeUsage(db: Database, opts: { includeHistory?: bo
     (usage[t] ??= { items: 0, inlineIn: 0 })[k]++;
   };
 
-  // Standalone instances (pages, shared blocks, globals).
   const counts = await db
     .select({ type: contentItem.type, n: sql<number>`count(*)::int` })
     .from(contentItem)
@@ -44,15 +34,12 @@ export async function contentTypeUsage(db: Database, opts: { includeHistory?: bo
     .groupBy(contentItem.type);
   for (const c of counts) (usage[c.type] ??= { items: 0, inlineIn: 0 }).items = c.n;
 
-  // Inline block usage: Postgres walks each version's JSONB for every nested
-  // `blockType` (any depth), so only the type names cross the wire, never the
-  // documents. A document counts once per block type it embeds (any locale).
   const rows = await db.execute<{ document_id: string; block_types: unknown[] }>(sql`
     SELECT document_id, jsonb_path_query_array(data, '$.**.blockType') AS block_types
     FROM content_version
     ${opts.includeHistory ? sql`` : sql`WHERE status = 'draft' OR is_current_published`}
   `);
-  const byDoc = new Map<string, Set<string>>(); // documentId -> block types it embeds
+  const byDoc = new Map<string, Set<string>>();
   for (const r of rows) {
     const set = byDoc.get(r.document_id) ?? new Set<string>();
     for (const t of r.block_types) if (typeof t === "string") set.add(t);
@@ -64,12 +51,8 @@ export async function contentTypeUsage(db: Database, opts: { includeHistory?: bo
   return usage;
 }
 
-// Self-teaching (rule 2): agents guess casings ("blog-post" for BlogPost —
-// real 2026-06-07 run). Hand them the actual names so one retry lands.
 export const typeNotFound = (name: string, available: string[]) => Errors.notFound(`Content type '${name}' (available: ${available.join(", ")})`);
 
-/** A type by name; with `siteId`, only one that site can see (a type bound to
- *  another site reads as not found there, like a cross-site document). */
 export async function getContentType(db: Queryable, name: string, siteId?: string): Promise<ContentTypeDef> {
   const scope = siteId === undefined ? undefined : visibleTo(siteId);
   const rows = await db.select().from(contentType).where(and(eq(contentType.name, name), scope)).limit(1);
@@ -85,8 +68,6 @@ const siteLabel = async (db: Queryable, ids: string[]): Promise<string> => {
   return ids.map((id) => rows.find((r) => r.id === id)?.slug ?? id).join(", ");
 };
 
-/** The scope a write asks for must name a real site, and a type bound to one
- *  site may only allow shared blocks or that site's own (#159). */
 async function assertScope(db: Queryable, def: ContentTypeDef, siteId: string | null): Promise<void> {
   if (siteId === null) return;
   const found = await db.select({ id: site.id }).from(site).where(eq(site.id, siteId)).limit(1);
@@ -112,9 +93,7 @@ async function assertScope(db: Queryable, def: ContentTypeDef, siteId: string | 
   }
 }
 
-/** Binding a type to `siteId` must not strand what other sites already hold:
- *  their documents or embedded blocks of the type (version history included,
- *  since a restore brings it back), or their own types allowing it as a block. */
+// Why: Version history counts too, since a restore brings the type's content back.
 async function assertUnusedOutside(db: Queryable, name: string, siteId: string): Promise<void> {
   const items = await db
     .selectDistinct({ siteId: contentItem.siteId })
@@ -139,7 +118,6 @@ async function assertUnusedOutside(db: Queryable, name: string, siteId: string):
   throw Errors.conflict(`'${name}' can't be bound to site ${await siteLabel(db, [siteId])}: ${parts.join("; ")}. Keep it shared, or move or remove that content first.`);
 }
 
-/** Admin-only: create a new content type. The body must already be schema-valid. */
 export async function createContentType(
   db: Queryable,
   ctx: AccessContext,
@@ -148,14 +126,11 @@ export async function createContentType(
   requirePermission(ctx, "contenttype.manage");
   const existing = await db.select().from(contentType).where(eq(contentType.name, def.name)).limit(1);
   if (existing[0]) {
-    // Names are instance-wide (content rows name their type), so say where the clash lives.
     const where = existing[0].siteId ? ` (on site ${await siteLabel(db, [existing[0].siteId])}; names are unique across every site)` : "";
     throw Errors.conflict(`Content type '${def.name}' already exists${where}`);
   }
   const siteId = def.siteId ?? null;
   await assertScope(db, def, siteId);
-  // The reserved SEO group is system-managed: strip it from what we store so
-  // it's defined once (in shared) and injected on read — never duplicated/stale.
   const stored = toStoredDefinition(def);
   await db.insert(contentType).values({
     name: stored.name,
@@ -169,13 +144,6 @@ export async function createContentType(
   return { ...withSeoGroup(stored), siteId };
 }
 
-/**
- * Delete a content type — only when NOTHING uses it. Guard is server-side: any
- * standalone item or inline embedding — in ANY version, history included, since
- * a restore would resurrect it — refuses the delete (409), so a type in use can
- * never be removed out from under existing content. Forward-only; a reseed
- * would recreate seed types.
- */
 export async function deleteContentType(db: Database, ctx: AccessContext, name: string): Promise<void> {
   requirePermission(ctx, "contenttype.manage");
   const rows = await db.select().from(contentType).where(eq(contentType.name, name)).limit(1);
@@ -189,12 +157,6 @@ export async function deleteContentType(db: Database, ctx: AccessContext, name: 
   announceDeliveryChange(db, rows[0].siteId, "content-type");
 }
 
-/**
- * Admin-only: update a content type. `name` and `kind` are immutable (they key
- * existing content rows). Existing content is NOT migrated — renaming/retyping a
- * field orphans its stored JSONB value and adding a required field will block the
- * next re-publish of existing items (documented; the UI warns).
- */
 export async function updateContentType(
   db: Database,
   ctx: AccessContext,
@@ -202,14 +164,11 @@ export async function updateContentType(
   def: ContentTypeDef,
 ): Promise<{ next: ContentTypeDef; prev: ContentTypeDef }> {
   const result = await applyContentTypeUpdate(db, ctx, name, def);
-  // Only that site hears a change to a type it alone has (before and after).
   const only = result.next.siteId ?? null;
   announceDeliveryChange(db, only !== null && only === result.prev.siteId ? only : null, "content-type");
   return result;
 }
 
-/** updateContentType without the announcement, for a caller inside a
- *  transaction — it announces once the transaction has committed. */
 export async function applyContentTypeUpdate(
   db: Queryable,
   ctx: AccessContext,
@@ -225,7 +184,6 @@ export async function applyContentTypeUpdate(
   const siteId = def.siteId === undefined ? rows[0].siteId : def.siteId;
   await assertScope(db, def, siteId);
   if (siteId !== null && siteId !== rows[0].siteId) await assertUnusedOutside(db, name, siteId);
-  // Strip the reserved SEO group before storing (system-managed, injected on read).
   const stored = toStoredDefinition(def);
   await db
     .update(contentType)
@@ -234,7 +192,6 @@ export async function applyContentTypeUpdate(
   return { next: { ...withSeoGroup(stored), siteId }, prev };
 }
 
-/** Which public/private exposure flags changed between two type versions (for audit). */
 export function deliveryFlagDelta(prev: ContentTypeDef, next: ContentTypeDef): Record<string, string> {
   const prevMap = new Map(prev.fields.map((f) => [f.name, f.delivery]));
   const delta: Record<string, string> = {};

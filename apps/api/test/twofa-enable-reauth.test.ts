@@ -2,20 +2,6 @@ import { currentCode } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * /2fa/enable had no re-auth gate, while /2fa/disable did (`verifyReauth`).
- *
- * That asymmetry turns a stolen session into a permanent account takeover:
- *  1. the attacker calls /2fa/setup + /2fa/enable, enrolling THEIR authenticator;
- *  2. the same call runs evictOtherSessions(keep = the attacker's session), so the
- *     legitimate owner is signed out and the attacker stays in;
- *  3. because 2FA login is PASSWORDLESS (email → code), the owner's password no
- *     longer reaches any login path at all, and /2fa/disable needs a session they
- *     can't get. Recovery requires a second Admin.
- *
- * Enabling 2FA is a credential-posture change, so it needs the same password gate
- * as disabling it.
- */
 describe("/2fa/enable requires the account password (re-auth)", () => {
   let s: Suite;
   let ctx: Awaited<ReturnType<typeof login>>;
@@ -29,7 +15,6 @@ describe("/2fa/enable requires the account password (re-auth)", () => {
     await s.app.close();
   });
 
-  /** Begin enrolment and return a valid current code for the issued secret. */
   async function beginSetup(): Promise<string> {
     const setup = await s.app.inject({ method: "POST", url: "/api/v1/auth/2fa/setup", headers: authHeaders(ctx) });
     expect(setup.statusCode, setup.body).toBe(200);
@@ -44,8 +29,6 @@ describe("/2fa/enable requires the account password (re-auth)", () => {
       headers: authHeaders(ctx),
       payload: { code },
     });
-    // 422 from the route schema (password is now required) — any refusal is fine,
-    // what must not happen is a 200 with backup codes.
     expect(res.statusCode, res.body).not.toBe(200);
     expect(res.statusCode).toBeGreaterThanOrEqual(400);
   });

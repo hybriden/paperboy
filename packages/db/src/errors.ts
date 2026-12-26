@@ -1,7 +1,3 @@
-/** Domain error carrying an HTTP status + stable code, mapped by the API layer.
- *  `fields` optionally names the content fields a validation error refers to, so
- *  the admin can surface the message inline on those fields (not just in a toast)
- *  and an agent can see exactly which fields to fix. */
 export class AppError extends Error {
   constructor(
     public status: number,
@@ -14,12 +10,7 @@ export class AppError extends Error {
   }
 }
 
-/**
- * The Postgres SQLSTATE of a driver error, or null. drizzle-orm ≥0.44 wraps the
- * driver error in a DrizzleQueryError with the Postgres error as `cause`, so the
- * cause chain is walked (bounded). Lets a losing concurrent write become a
- * self-teaching 409 instead of an opaque 500.
- */
+// Why: drizzle wraps the driver error, so the Postgres code sits further down the `cause` chain.
 export function pgErrorCode(err: unknown, depth = 0): string | null {
   if (typeof err !== "object" || err === null || depth > 5) return null;
   const code = (err as { code?: unknown }).code;

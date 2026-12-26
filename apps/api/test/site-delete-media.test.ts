@@ -4,18 +4,6 @@ import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * deleteSite removed the `asset` ROWS but never the files.
- *
- * The static media mount serves by filename with no DB lookup, so every image of a
- * deleted site stayed downloadable at its previously-published (CDN-cached,
- * sitemap-listed, externally-linked) URL — forever. "Delete Brand B" for an
- * offboarded client therefore could not satisfy a right-to-erasure request through
- * the product, and the cached transform variants under _variants/ stayed too.
- *
- * The SINGLE-asset delete route already does this correctly (unlink + variant
- * sweep, S3-M3), so the bulk path was strictly weaker than the per-item one.
- */
 function multipart(filename: string, contentType: string, data: Buffer) {
   const boundary = "----paperboysitedelete123";
   const head = Buffer.from(
@@ -47,7 +35,6 @@ describe("deleting a site removes its media from disk", () => {
     const siteId = created.json().id as string;
     const siteHeaders = { ...authHeaders(admin), "x-paperboy-site": siteId };
 
-    // Upload an asset INTO that site (assets are per-site, decision D2).
     const png = await sharp({ create: { width: 240, height: 160, channels: 3, background: { r: 9, g: 9, b: 9 } } })
       .png()
       .toBuffer();
@@ -61,7 +48,6 @@ describe("deleting a site removes its media from disk", () => {
     expect(asset.statusCode, asset.body).toBe(200);
     const file = new URL(asset.json().url as string).pathname.replace("/api/v1/media/", "");
 
-    // Materialise a cached transform variant too.
     expect((await s.app.inject({ method: "GET", url: `/api/v1/media/${file}?w=48&format=webp` })).statusCode).toBe(200);
 
     const listFiles = async () => readdir(s.app.uploadsDir).catch(() => [] as string[]);
@@ -83,7 +69,6 @@ describe("deleting a site removes its media from disk", () => {
     expect(await listFiles(), "the original file must be gone from disk").not.toContain(file);
     expect(await listVariants(), "cached variants must be gone too").toHaveLength(0);
 
-    // And it must no longer be servable (the static mount has no DB lookup).
     expect((await s.app.inject({ method: "GET", url: `/api/v1/media/${file}` })).statusCode).toBe(404);
   });
 });

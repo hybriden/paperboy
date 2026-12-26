@@ -19,7 +19,6 @@ const REDIRECT_KEEP_QUERY_ARG = z.boolean().optional().describe("Carry the reque
 const REDIRECT_NOTE_ARG = z.string().nullable().optional().describe("Free-text note for editors, e.g. 'old WordPress URL'.");
 
 export function registerRedirectTools(): void {
-  /* ------------------------------- redirects ------------------------------ */
   tool(
     "list_redirects", "content.read",
     "List this site's redirect rules, most recently changed first and all at once (no paging), each with its target's live URL, hit count and problems (target-missing, target-unpublished, shadowed, chain, loop). Rules apply on the frontend ONLY where no published page answers the path. Pass targetDocumentId to see which old URLs point at one page. To check how one URL resolves use test_redirect; for old URLs that still 404, list_not_found.",

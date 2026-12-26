@@ -1,10 +1,5 @@
 import type { ReactNode } from "react";
 
-/**
- * EmptyState — a centred "nothing here yet" placeholder for panes and sections.
- * For dense list rows inside a card, prefer a compact inline message; this is
- * for pane-level empties.
- */
 export function EmptyState({
   title,
   className = "",

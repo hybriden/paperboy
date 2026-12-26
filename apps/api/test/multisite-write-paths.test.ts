@@ -2,25 +2,6 @@ import { createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Multisite partition on the write paths OTHER than create.
- *
- * The partition was verified for createContent and the broad scans, but duplicate
- * and move were never exercised with an `x-paperboy-site` header — so two
- * cross-tenant bugs hid there:
- *
- *  - cloneContent omitted `siteId` from its content_item insert, so the column
- *    DEFAULT ('site_default') applied: duplicating inside a non-default site wrote
- *    the copy into the DEFAULT site, and then 404'd because loadAuthorized found it
- *    outside the active site. The user saw a failure; a copy of their page was
- *    silently live in another site's tree.
- *
- *  - moveContent's destination sibling renumber matched roots with
- *    `isNull(parentId)` and NO site filter, so reordering a root page in one site
- *    rewrote every OTHER site's root sortIndex — changing their nav order and
- *    deliveryList ordering. (slugTakenBySibling already filters by site, so this
- *    was an omission, not a design choice.)
- */
 describe("multisite — duplicate and move stay inside the active site", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -51,7 +32,6 @@ describe("multisite — duplicate and move stay inside the active site", () => {
     await raw.sql.end();
   });
 
-  /** Create a root page in `siteId` and return its documentId. */
   async function createRoot(siteId: string, name: string): Promise<string> {
     const r = await s.app.inject({
       method: "POST",
@@ -71,8 +51,6 @@ describe("multisite — duplicate and move stay inside the active site", () => {
       url: `/api/v1/manage/content/${original}/duplicate?locale=en`,
       headers: siteHeaders(admin, brandId),
     });
-    // The 404 here was the visible symptom: the copy was committed into
-    // site_default, then read back through the active site and not found.
     expect(dup.statusCode, dup.body).toBe(200);
     const copyId = dup.json().documentId as string;
 
@@ -104,11 +82,10 @@ describe("multisite — duplicate and move stay inside the active site", () => {
       url: `/api/v1/manage/content/${copyId}?locale=en`,
       headers: siteHeaders(admin, "site_default"),
     });
-    expect(inDefault.statusCode).toBe(404); // partition holds both ways
+    expect(inDefault.statusCode).toBe(404);
   });
 
   it("reordering a root in one site does NOT renumber another site's roots", async () => {
-    // Two roots in the brand site, plus whatever the Default site already has.
     const a = await createRoot(brandId, "Brand Root A");
     const b = await createRoot(brandId, "Brand Root B");
 
@@ -118,7 +95,6 @@ describe("multisite — duplicate and move stay inside the active site", () => {
       ORDER BY sort_index, id
     `) as unknown as { document_id: string; sort_index: number }[];
 
-    // Move B above A, inside the brand site only.
     const moved = await s.app.inject({
       method: "POST",
       url: `/api/v1/manage/content/${b}/move`,
@@ -135,7 +111,6 @@ describe("multisite — duplicate and move stay inside the active site", () => {
 
     expect(defaultOrderAfter).toEqual(defaultOrderBefore);
 
-    // …and the intended reorder really happened in the brand site.
     const brandOrder = (await raw.sql`
       SELECT document_id FROM content_item
       WHERE site_id = ${brandId} AND parent_id IS NULL AND deleted_at IS NULL
@@ -155,8 +130,6 @@ describe("multisite — duplicate and move stay inside the active site", () => {
       headers: siteHeaders(admin, brandId),
       payload: { parentId: null, beforeId: defaultRoot },
     });
-    // The cross-site anchor must simply not apply (it isn't a sibling); it must
-    // never pull the other site's row into this site's sibling group.
     expect(moved.statusCode, moved.body).toBe(200);
 
     const stillDefault = (await raw.sql`

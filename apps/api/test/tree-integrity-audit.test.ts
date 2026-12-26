@@ -2,18 +2,6 @@ import { createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Audit 2026-09-30 — three ways the page tree lost an invariant:
- *
- *  1. Sibling-slug uniqueness compared only WORKING versions. A published page
- *     whose draft slug had moved on still served its published URL, yet a
- *     sibling could take that URL and publish it — two live pages at one path.
- *  2. Restoring from trash never re-checked the slug, so a page created at the
- *     trashed page's URL and the restored page ended up sharing it.
- *  3. A move cascaded the new section only over LIVE descendants; a trashed
- *     child kept the old section and, once restored, was editable by the old
- *     section's Authors and invisible to the new one's.
- */
 describe("page tree integrity", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -43,7 +31,6 @@ describe("page tree integrity", () => {
     const parent = await page("Slug Parent", null, "slug-parent-audit");
     const a = await page("About A", parent, "about-audit");
     expect((await publish(a)).statusCode).toBe(200);
-    // A's draft moves to a new segment, unpublished: /about-audit is still A's live URL.
     expect((await api("PUT", `/content/${a}?locale=en`, { slug: "about-audit-new", merge: true, data: {} })).statusCode).toBe(200);
 
     const b = await api("POST", "/content", { type: "ArticlePage", locale: "en", name: "About B", parentId: parent, data: { heading: "B" } });
@@ -61,7 +48,6 @@ describe("page tree integrity", () => {
     const restore = await api("POST", `/content/${old}/restore`);
     expect(restore.statusCode).toBe(409);
     expect(restore.json().message).toContain("restore-about");
-    // Still exactly one live page at that path.
     const byPath = await s.app.inject({
       method: "GET",
       url: "/api/v1/delivery/content/by-path?path=/restore-parent-audit/restore-about&locale=en&preview=true",

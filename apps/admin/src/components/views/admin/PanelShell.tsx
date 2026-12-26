@@ -1,6 +1,5 @@
 import { Surface } from "../../ui/surface.js";
 
-/** A titled section. Leave `title` out when the panel is its tab's only section: the tab label is already its heading. */
 export function PanelShell({ title, hint, action, children }: { title?: string; hint?: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="mb-8">

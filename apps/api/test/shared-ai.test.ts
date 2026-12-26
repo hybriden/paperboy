@@ -1,23 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AiUnavailableError, aiAssist, aiImageAltText, aiTranslateBatch, listAiModels } from "@paperboy/shared";
 
-/**
- * The AI provider's honesty contract (pure unit — no DB, no network).
- *
- * Rule #1 (never garbage-in-success-out) applies to the provider itself: with
- * no API key, tasks that REQUIRE a model (improve/rewrite/translate/variants/
- * alt_text) must REFUSE with a self-teaching error — not return the input
- * dressed up as a result. The old behavior returned "improved" text that was
- * just the source with a capital letter, and an MCP translate call returned
- * the untranslated source as success.
- *
- * Deterministic truncation stays for the SEO-ish tasks (meta_title/
- * meta_description/summarize) — genuinely useful offline, and labeled
- * provider:"fallback" so the UI can say "basic". aiTranslateBatch, by contrast,
- * now REFUSES without a key (AiUnavailableError): echoing the source as a
- * "translation" was the rule #1 violation, not honest workflow seeding.
- */
-
 const NO_KEY = { model: "claude-test" };
 
 afterEach(() => {
@@ -39,8 +22,6 @@ describe("aiAssist — no API key", () => {
     expect(sum.result).toBe("First sentence.");
   });
 
-  // alt_text is refused on a DEDICATED path (points to the vision route) — see the
-  // "with a key" describe; the loop covers the other model-requiring tasks.
   for (const task of ["improve", "rewrite", "translate", "variants", "write"] as const) {
     it(`refuses '${task}' with a self-teaching error instead of fake success`, async () => {
       await expect(aiAssist({ task, input: "some text", targetLocale: "nb" }, NO_KEY)).rejects.toThrow(AiUnavailableError);
@@ -77,14 +58,12 @@ describe("aiAssist — write (draft prose about a topic)", () => {
     expect(r).toEqual({ result: "First paragraph.\n\nSecond paragraph.", provider: "anthropic" });
     const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as { messages: { content: string }[] };
     expect(body.messages[0].content).toContain("The history of the printing press");
-    expect(body.messages[0].content).toMatch(/plain prose/i); // no markdown — TipTap inserts paragraphs
+    expect(body.messages[0].content).toMatch(/plain prose/i);
   });
 });
 
 describe("aiTranslateBatch — refuses without a key", () => {
   it("no key → throws AiUnavailableError (never echoes the source as a result)", async () => {
-    // translate is model-requiring; returning the source dressed as output is the
-    // rule #1 violation this file's header says was removed for aiAssist.
     await expect(aiTranslateBatch(["a", "b"], "nb", NO_KEY)).rejects.toBeInstanceOf(AiUnavailableError);
   });
 });
@@ -102,7 +81,6 @@ describe("Anthropic reasoning effort (#93)", () => {
     const sent = [0, 1, 2, 3, 4].map((i) => bodyOf(fetchMock, i));
     expect(sent.map((b) => b.output_config)).toEqual([{ effort: "low" }, { effort: "low" }, { effort: "medium" }, { effort: "high" }, undefined]);
     expect(sent.map((b) => b.thinking)).toEqual([undefined, undefined, { type: "adaptive" }, { type: "adaptive" }, undefined]);
-    // Thinking tokens count against max_tokens: a thinking request gets room for an answer too.
     expect(sent[3].max_tokens as number).toBeGreaterThanOrEqual(4096);
   });
 
@@ -133,7 +111,7 @@ describe("OpenAI-compatible provider (dialect mapping)", () => {
     const r = await aiAssist({ task: "improve", input: "some text" }, CFG);
     expect(r).toEqual({ result: "Better text.", provider: "openai" });
     const [url, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string>; body: string }];
-    expect(url).toBe("https://llm.example/v1/chat/completions"); // trailing slash stripped
+    expect(url).toBe("https://llm.example/v1/chat/completions");
     expect(init.headers.authorization).toBe("Bearer sk-oai-test");
     const body = JSON.parse(init.body) as { model: string; messages: Array<{ role: string; content: string }> };
     expect(body.model).toBe("gpt-test");
@@ -165,10 +143,10 @@ describe("OpenAI-compatible provider (dialect mapping)", () => {
     await aiAssist({ task: "improve", input: "x" }, { ...CFG, reasoningEffort: "low" });
     const low = JSON.parse((fetchMock.mock.calls[1][1] as { body: string }).body) as Record<string, unknown>;
     expect(low.reasoning_effort).toBeUndefined();
-    expect(low.thinking).toEqual({ type: "disabled" }); // minimal/low = don't think
+    expect(low.thinking).toEqual({ type: "disabled" });
     await aiAssist({ task: "improve", input: "x" }, { ...CFG, reasoningEffort: "high" });
     const high = JSON.parse((fetchMock.mock.calls[3][1] as { body: string }).body) as Record<string, unknown>;
-    expect(high.thinking).toEqual({ type: "enabled" }); // medium/high = think
+    expect(high.thinking).toEqual({ type: "enabled" });
   });
 
   it("drops the preference entirely when the endpoint rejects thinking too", async () => {
@@ -258,7 +236,7 @@ describe("listAiModels — endpoint model catalog probe", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const models = await listAiModels({ provider: "openai", apiKey: "sk-o", model: "m", baseUrl: "https://openrouter.ai/api/v1/" });
-    expect(models).toEqual(["a-model", "z-model"]); // sorted, deduped, non-strings dropped
+    expect(models).toEqual(["a-model", "z-model"]);
     const [url, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
     expect(url).toBe("https://openrouter.ai/api/v1/models");
     expect(init.headers.authorization).toBe("Bearer sk-o");
@@ -314,9 +292,9 @@ describe("aiImageAltText — vision alt text", () => {
     );
     const r = await aiImageAltText({ imageBase64: "aGk=", mediaType: "image/jpeg" }, { apiKey: "k", model: "m" });
     expect(r.result.length).toBeLessThanOrEqual(200);
-    expect(r.result.endsWith("bicyclette")).toBe(false); // the whole word would overflow
+    expect(r.result.endsWith("bicyclette")).toBe(false);
     expect(r.result.endsWith("…")).toBe(false);
-    expect(r.result.endsWith("word")).toBe(true); // cut at the last full space
+    expect(r.result.endsWith("word")).toBe(true);
   });
 });
 
@@ -344,7 +322,7 @@ describe("prompt contract (pinned — weakening these phrasings is a regression)
 
   it("translate names the target language in full (a bare code is model-dependent)", async () => {
     const { user } = await run({ task: "translate", input: "x", targetLocale: "nb" });
-    expect(user).toContain("Norwegian Bokmål"); // English name pinned — not the code, not an endonym
+    expect(user).toContain("Norwegian Bokmål");
     expect(user).not.toMatch(/into nb\b/);
     const batch = vi.fn().mockResolvedValue({
       ok: true,

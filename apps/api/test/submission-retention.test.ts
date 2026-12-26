@@ -2,11 +2,6 @@ import { createDb, runSubmissionRetention } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, setupApi } from "./helpers.js";
 
-/**
- * The hourly submission sweep. It is wired from app.ts and disabled under test,
- * so nothing exercised it: a retention setting that silently does nothing is
- * the Umbraco failure the forms design explicitly refuses to repeat.
- */
 describe("submission retention", () => {
   let s: Suite;
   const raw = createDb(TEST_DB);

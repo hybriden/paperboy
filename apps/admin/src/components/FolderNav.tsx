@@ -7,12 +7,6 @@ import { parseDragPayload } from "../lib/drag-payload.js";
 import { Icon } from "../lib/icons.js";
 import { useToast } from "./ui/toast.js";
 
-/**
- * Folder navigator for an asset-pane tab (Media or Shared blocks). Owns the
- * folders query + CRUD for one tree (`kind`); the parent tracks the current
- * folder and filters its items by it. Folders accept drops of items of the
- * matching kind (drag payload DRAG_MIME) to file them.
- */
 export function FolderNav({
   kind,
   currentFolderId,
@@ -22,7 +16,6 @@ export function FolderNav({
   kind: FolderKind;
   currentFolderId: string | null;
   onNavigate: (folderId: string | null) => void;
-  /** Move an item (matching this tree's kind) into a folder. null = root. */
   onMoveItem: (documentId: string, folderId: string | null) => void;
 }) {
   const qc = useQueryClient();
@@ -34,7 +27,6 @@ export function FolderNav({
   const byId = new Map(all.map((f) => [f.documentId, f]));
   const children = all.filter((f) => (f.parentId ?? null) === currentFolderId);
 
-  // Breadcrumb: walk parentId up from the current folder to the root.
   const trail: Folder[] = [];
   let cur = currentFolderId ? byId.get(currentFolderId) : undefined;
   const guard = new Set<string>();
@@ -65,7 +57,6 @@ export function FolderNav({
     onError: (e) => toast.error("Couldn’t delete folder", (e).message),
   });
 
-  // Accept a drop only if the dragged item belongs to this tree's kind.
   const itemKind = kind === "media" ? "media" : "block";
   const parsePaperboy = (e: React.DragEvent): { documentId: string } | null => {
     const raw = e.dataTransfer.getData(DRAG_MIME);
@@ -88,7 +79,6 @@ export function FolderNav({
 
   return (
     <div className="mb-1.5 px-1.5">
-      {/* Breadcrumb — Root is also a drop target (move an item out of folders). */}
       <div className="flex flex-wrap items-center gap-0.5 text-[11px] text-muted">
         <button
           type="button"
@@ -124,7 +114,6 @@ export function FolderNav({
         </button>
       </div>
 
-      {/* Subfolders of the current folder. */}
       {children.length > 0 && (
         <ul className="mt-1.5 flex flex-col gap-0.5">
           {children.map((f) => (

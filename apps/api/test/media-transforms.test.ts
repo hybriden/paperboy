@@ -2,7 +2,6 @@ import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/** Build a real, decodable PNG so sharp can transform it. */
 async function testPng(width = 300, height = 200): Promise<Buffer> {
   return sharp({ create: { width, height, channels: 3, background: { r: 200, g: 30, b: 30 } } })
     .png()
@@ -21,7 +20,7 @@ function multipart(filename: string, contentType: string, data: Buffer) {
 describe("Media: on-the-fly image transforms (?w=&format=&q=)", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
-  let imagePath: string; // /api/v1/media/<file>
+  let imagePath: string;
   let pdfPath: string;
 
   beforeAll(async () => {
@@ -66,14 +65,14 @@ describe("Media: on-the-fly image transforms (?w=&format=&q=)", () => {
     expect(res.headers["content-type"]).toBe("image/webp");
     const meta = await sharp(res.rawPayload).metadata();
     expect(meta.format).toBe("webp");
-    expect(meta.width).toBe(128); // 100 snaps UP to the 128 step
+    expect(meta.width).toBe(128);
   });
 
   it("never enlarges beyond the source width", async () => {
     const res = await s.app.inject({ method: "GET", url: `${imagePath}?w=2000` });
     expect(res.statusCode).toBe(200);
     const meta = await sharp(res.rawPayload).metadata();
-    expect(meta.width).toBe(300); // source is 300px — withoutEnlargement
+    expect(meta.width).toBe(300);
   });
 
   it("serves the cached variant on a repeat request (identical bytes)", async () => {

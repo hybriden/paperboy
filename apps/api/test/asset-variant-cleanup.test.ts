@@ -4,12 +4,6 @@ import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * S3-M3: the asset DELETE route unlinked only the original file, never the cached
- * transform variants under _variants/. Since @fastify/static serves that dir, the
- * derived bytes of a "deleted" asset stayed publicly downloadable (and leaked disk).
- * Deleting an asset must remove its variants too.
- */
 function multipart(filename: string, contentType: string, data: Buffer) {
   const boundary = "----paperboyvariant123456";
   const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`);
@@ -35,18 +29,16 @@ describe("asset delete removes cached transform variants", () => {
     const documentId = created.json().documentId as string;
     const file = new URL(created.json().url).pathname.replace("/api/v1/media/", "");
 
-    // Materialize a transform variant on disk.
     const t = await s.app.inject({ method: "GET", url: `/api/v1/media/${file}?w=64&format=webp` });
     expect(t.statusCode).toBe(200);
     const vdir = join(s.app.uploadsDir, "_variants");
     const before = (await readdir(vdir).catch(() => [] as string[])).filter((v) => v.startsWith(`${file}.`));
-    expect(before.length).toBeGreaterThan(0); // a variant exists
+    expect(before.length).toBeGreaterThan(0);
 
-    // Delete the asset.
     const del = await s.app.inject({ method: "DELETE", url: `/api/v1/manage/assets/${documentId}`, headers: authHeaders(admin) });
     expect(del.statusCode).toBe(200);
 
     const after = (await readdir(vdir).catch(() => [] as string[])).filter((v) => v.startsWith(`${file}.`));
-    expect(after).toEqual([]); // variants removed
+    expect(after).toEqual([]);
   });
 });

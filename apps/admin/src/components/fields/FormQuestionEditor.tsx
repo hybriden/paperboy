@@ -3,25 +3,7 @@ import { fieldKeyFromLabel, fieldSpecFromBlock, parseChoices } from "@paperboy/s
 import type { BlockInstance, ContentTypeDef, FieldDef, FormFieldSpec } from "@paperboy/shared";
 import { Icon } from "../../lib/icons.js";
 
-/**
- * The forms builder's question editor: a purpose-built arrangement of a form
- * field block's OWN fields (docs/plans/2026-08-22-forms.md §9 still governs — same storage,
- * same ordering, no parallel model; this is presentation over the identical
- * BlockInstance).
- *
- * Essentials first (Label, Required, the type's extras), the technical half
- * (submission key, length/pattern rules, error copy) behind a disclosure —
- * a question is its label and whether it's required 95% of the time. The
- * visitor-eye preview at the top renders from `fieldSpecFromBlock`, the same
- * function delivery compiles specs with, so the preview can't drift from what
- * the frontend will actually receive.
- */
-
-/** Essentials, in the order an editor thinks about a question. Anything a
- *  future field type adds lands here too (unknown-name fallthrough), so a new
- *  knob is never silently hidden behind the disclosure. */
 const ESSENTIALS = ["label", "required", "choices", "placeholder", "helpText", "rows", "min", "max", "heading", "text"];
-/** The technical half: the storage key and the answer's validation contract. */
 const RULES = ["name", "minLength", "maxLength", "pattern", "errorMessage"];
 
 interface Props {
@@ -29,10 +11,6 @@ interface Props {
   block: BlockInstance;
   disabled: boolean;
   onUpdate: (patch: Partial<BlockInstance>) => void;
-  /** ContentArea's generic leaf editor (keeps the label→key commit wiring and
-   *  on-page-editing attributes in their one home). `custom` swaps the inner
-   *  control while keeping that wrapper — how the choices editor stays wired
-   *  for on-page-editing focus like every other field. */
   renderField: (f: FieldDef, custom?: React.ReactNode) => React.ReactNode;
 }
 
@@ -40,15 +18,9 @@ export function FormQuestionEditor({ type, block, disabled, onUpdate, renderFiel
   const [rulesOpen, setRulesOpen] = useState(false);
   const inline = block.inline ?? {};
 
-  // The key answers are stored under: the saved one, else what leaving the
-  // Label will derive (the editor should never have to guess).
   const storedKey = typeof inline.name === "string" ? inline.name.trim() : "";
   const keyPreview = storedKey || fieldKeyFromLabel(typeof inline.label === "string" ? inline.label : "");
 
-  // fieldSpecFromBlock is the DELIVERY compiler, which rightly drops a field
-  // with no key (it can't store an answer). A question mid-authoring has no
-  // key until the label commits — substitute the derived one so the preview
-  // shows the work in progress; nothing is written.
   const spec = fieldSpecFromBlock(block.blockType, { ...inline, name: keyPreview || "draft" });
 
   const byName = new Map(type.fields.map((f) => [f.name, f]));
@@ -106,12 +78,6 @@ export function FormQuestionEditor({ type, block, disabled, onUpdate, renderFiel
   );
 }
 
-/**
- * What the visitor will see, rendered from the delivery spec. Deliberately
- * DIVS styled as controls, not real inputs: it is a picture, never a control
- * (no focus, no labels-for-inputs machinery), and aria-hidden because every
- * value it mirrors is editable right below.
- */
 function QuestionPreview({ spec }: { spec: FormFieldSpec }) {
   return (
     <div data-testid="question-preview" className="rounded-(--radius) border border-line bg-canvas/60 px-3 pb-3 pt-2">
@@ -194,13 +160,6 @@ function PreviewControl({ spec }: { spec: FormFieldSpec }) {
   return <div className="field-input mt-1.5 bg-panel">{ghost}</div>;
 }
 
-/**
- * Options for dropdowns and radio groups: the same one-line-per-option
- * `value|Label` text the delivery parser reads (`parseChoices` IS that parser,
- * so the chips below are exactly the options the visitor will get) — in a
- * plain textarea instead of the markdown editor that used to render a
- * formatting toolbar over option lines.
- */
 function ChoicesEditor({
   field,
   value,
@@ -217,10 +176,6 @@ function ChoicesEditor({
   const choices = parseChoices(raw);
   const values = choices.map((c) => c.value);
   const dupes = [...new Set(values.filter((v, i) => values.indexOf(v) !== i))];
-  // A line starting or ending with "|" is a half-typed split: parseChoices
-  // coalesces it (one side becomes BOTH value and label), which is absorbing
-  // but rarely what the bar meant — detectable only on the raw lines, since
-  // the parsed choice looks like any bare-line option.
   const halfBar = raw
     .split("\n")
     .map((l) => l.trim())

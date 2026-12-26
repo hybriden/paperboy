@@ -29,7 +29,6 @@ import { DocParams } from "./params.js";
 export function registerAssetRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ------------------------------- media -------------------------------- */
   app.get(
     "/assets",
     { schema: { tags: ["manage"], response: { 200: z.array(Asset) } } },
@@ -70,15 +69,12 @@ export function registerAssetRoutes(appBase: FastifyInstance): void {
     "/assets/:documentId",
     { preHandler: [requireCsrf, requirePermission("content.delete")], schema: { tags: ["manage"], params: DocParams, response: { 200: z.object({ ok: z.boolean() }) } } },
     async (req) => {
-      // uploadsDir passed → deleteAsset unlinks the bytes itself, so the API and
-      // MCP surfaces erase identically.
       await deleteAsset(app.db, accessCtxOf(req), req.params.documentId, app.uploadsDir);
       await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: userOf(req).id, action: "asset.delete", documentId: req.params.documentId, ip: req.ip });
       return { ok: true };
     },
   );
 
-  // Move an asset into a media folder (null = root/unfiled).
   app.put(
     "/assets/:documentId/folder",
     { preHandler: [requireCsrf, requirePermission("content.update")], schema: { tags: ["manage"], params: DocParams, body: SetFolderRequest, response: { 200: z.object({ ok: z.boolean() }) } } },
@@ -88,9 +84,6 @@ export function registerAssetRoutes(appBase: FastifyInstance): void {
     },
   );
 
-  /* ----------------------------- asset-pane folders --------------------- */
-  // Nested, per-site folders organizing the Media ('media') and Shared-blocks
-  // ('block') libraries — two separate trees discriminated by `kind`.
   app.get(
     "/folders",
     { schema: { tags: ["manage"], querystring: z.object({ kind: FolderKind }), response: { 200: z.array(Folder) } } },

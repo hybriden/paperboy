@@ -13,19 +13,12 @@ import { useToast } from "./ui/toast.js";
 
 const ACCEPT = "image/png,image/jpeg,image/gif,image/webp";
 
-/**
- * Seed for the stock-image search in image pickers — the page name/heading,
- * provided by the editor so every nested image field (incl. content-area
- * blocks) opens the Stock tab with a relevant query pre-filled.
- */
 export const StockQueryContext = createContext("");
 
 function useAssets() {
   return useQuery({ queryKey: ["assets"], queryFn: ({ signal }) => api.assets(signal) });
 }
 
-/** Hidden file input + button that uploads and refreshes the ["assets"] cache.
- *  When `folderId` is set, the new image is filed into that media folder. */
 function UploadButton({ onUploaded, label = "Upload", folderId }: { onUploaded?: (a: Asset) => void; label?: string; folderId?: string | null }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -82,7 +75,6 @@ function AssetThumb({ asset, selected, onClick }: { asset: Asset; selected?: boo
   );
 }
 
-/** Assets pane → Media tab: grid + upload + per-image alt text + stock import. */
 export function MediaTab() {
   const assets = useAssets();
   const qc = useQueryClient();
@@ -100,7 +92,7 @@ export function MediaTab() {
     mutationFn: (v: { id: string; alt: string }) => api.updateAssetAlt(v.id, v.alt),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["assets"] });
-      void qc.invalidateQueries({ queryKey: ["dashboard"] }); // alt text drives the dashboard missingAlt count
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
       setEditing(null);
       toast.success("Alt text saved");
     },
@@ -110,14 +102,12 @@ export function MediaTab() {
     mutationFn: (id: string) => api.deleteAsset(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["assets"] });
-      void qc.invalidateQueries({ queryKey: ["dashboard"] }); // a deleted image changes the missingAlt count
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
       setEditing(null);
       toast.success("Image deleted");
     },
     onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
-  // Vision: the server looks at the ACTUAL IMAGE (downscaled) — a filename can't
-  // describe a picture, so without a configured key the button is simply off.
   const aiEnabled = useAiEnabled();
   const suggestAlt = useMutation({
     mutationFn: (documentId: string) => api.aiAltText(documentId),
@@ -128,7 +118,6 @@ export function MediaTab() {
     onError: (e) => toast.error("Couldn’t describe the image", (e).message),
   });
 
-  // Only the images in the current folder (null = root/unfiled).
   const visible = assets.data?.filter((a) => (a.folderId ?? null) === folderId);
 
   return (
@@ -150,7 +139,6 @@ export function MediaTab() {
       )}
       {mode === "stock" && (
         <div className="overflow-auto px-1.5">
-          {/* Imported photos land in the library — drag them into richtext/image fields. */}
           <StockTab cols="grid-cols-2" onPick={() => setMode("library")} />
         </div>
       )}
@@ -213,7 +201,6 @@ export function MediaTab() {
   );
 }
 
-/** Image picker dialog (used by the `image` field + richtext toolbar): library + stock search. */
 export function MediaPicker({ onPick, onClose }: { onPick: (a: Asset) => void; onClose: () => void }) {
   const assets = useAssets();
   const [tab, setTab] = useState<"library" | "stock">("library");
@@ -247,7 +234,6 @@ export function MediaPicker({ onPick, onClose }: { onPick: (a: Asset) => void; o
   );
 }
 
-/** Stock search: query the configured provider, import-on-select into the library. */
 function StockTab({ onPick, cols = "grid-cols-3" }: { onPick: (a: Asset) => void; cols?: string }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -263,7 +249,7 @@ function StockTab({ onPick, cols = "grid-cols-3" }: { onPick: (a: Asset) => void
     queryKey: ["stock-search", debounced],
     queryFn: ({ signal }) => api.stockSearch(debounced, signal),
     enabled: debounced.trim().length > 1,
-    staleTime: 5 * 60_000, // protects the provider's request budget
+    staleTime: 5 * 60_000,
     retry: false,
   });
   const [importing, setImporting] = useState<string | null>(null);
@@ -290,7 +276,6 @@ function StockTab({ onPick, cols = "grid-cols-3" }: { onPick: (a: Asset) => void
       />
       {search.isLoading && <div className={`grid ${cols} gap-2`}>{[0, 1, 2, 3].map((i) => <div key={i} className="aspect-square animate-pulse rounded bg-line/50" />)}</div>}
       {search.isError && (
-        // Unconfigured/key errors are self-teaching (they point at Settings → Stock images).
         <p className="py-8 text-center text-sm text-muted">{(search.error).message}</p>
       )}
       {!search.isError && debounced.trim().length <= 1 && <p className="py-8 text-center text-sm text-muted">Type to search stock photos.</p>}
@@ -310,7 +295,7 @@ function StockTab({ onPick, cols = "grid-cols-3" }: { onPick: (a: Asset) => void
                 <span className="absolute inset-0 grid place-items-center bg-canvas/70 text-xs font-medium">Importing…</span>
               )}
             </button>
-            {/* Required provider attribution (e.g. Unsplash guidelines). */}
+            {/* Why: Providers such as Unsplash require this attribution. */}
             <figcaption className="mt-0.5 truncate text-[10px] text-muted">
               Photo by <a href={r.creditUrl} target="_blank" rel="noopener noreferrer" className="underline hover:text-fg" onClick={(e) => e.stopPropagation()}>{r.credit}</a>
               {" "}on <a href={r.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline hover:text-fg" onClick={(e) => e.stopPropagation()}>Unsplash</a>
@@ -322,7 +307,6 @@ function StockTab({ onPick, cols = "grid-cols-3" }: { onPick: (a: Asset) => void
   );
 }
 
-/** The `image` content-type field: thumbnail + choose/clear. Stores asset documentId. */
 export function ImageField({ id, value, disabled, onChange }: { id: string; value: unknown; disabled?: boolean; onChange: (v: string | null) => void }) {
   const assets = useAssets();
   const qc = useQueryClient();
@@ -334,27 +318,19 @@ export function ImageField({ id, value, disabled, onChange }: { id: string; valu
   const onDrop = (e: React.DragEvent) => {
     setDropOver(false);
 
-    // An in-app asset reference (dragging a library/stock thumbnail) is checked
-    // FIRST and wins over any file: the browser's native <img> drag tags the
-    // image along in dataTransfer.files too, and taking that file path would
-    // RE-UPLOAD a duplicate of an asset that already exists (the reported bug —
-    // import a stock photo, drag it into an image field, end up with two).
+    // Why: A native image drag also carries the image as a file, so checking files first would upload a duplicate of the asset.
     const raw = e.dataTransfer.getData(DRAG_MIME);
     if (raw) {
       const p = parseDragPayload(raw);
       if ((p?.kind === "media" || p?.kind === "image") && p.documentId) {
         e.preventDefault();
-        e.stopPropagation(); // handled here — don't let the content area also act on it
+        e.stopPropagation();
         onChange(p.documentId);
       }
-      // Block/page payloads fall through on purpose: dropping a shared block
-      // over an image field should still reach the content area.
+      // Why: Block and page payloads fall through on purpose, so the content area around the field still gets them.
       return;
     }
 
-    // No in-app payload → a genuine OS file drop from the desktop: upload it.
-    // stopPropagation: this field usually sits INSIDE a content area whose own
-    // drop handler would otherwise see the same event and upload AGAIN.
     const file = e.dataTransfer.files[0];
     if (file) {
       e.preventDefault();

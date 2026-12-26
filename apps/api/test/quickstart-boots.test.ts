@@ -5,20 +5,6 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEnv } from "../src/env.js";
 
-/**
- * The documented quickstart must actually boot.
- *
- * Before scripts/setup.sh existed, `docker compose up -d` from a clean checkout
- * could not start: compose injects `SESSION_SECRET: ${SESSION_SECRET:-prod-session-
- * secret-please-override-32+chars}`, env.ts refuses that placeholder under
- * NODE_ENV=production, api crash-looped, and because web/admin wait on
- * `service_healthy` the whole stack never came up. The README's literal command
- * (and the Windows walkthrough) therefore led every new user into a crash-loop.
- *
- * This pins BOTH halves: the compose defaults are still refused (the guard must
- * not be weakened to "fix" the quickstart), and the config scripts/setup.sh
- * generates is accepted by the same guard.
- */
 const REPO = resolve(import.meta.dirname, "../../..");
 
 function runSetup(cwd: string): void {
@@ -26,7 +12,6 @@ function runSetup(cwd: string): void {
   execFileSync("sh", ["scripts/setup.sh"], { cwd, stdio: "pipe" });
 }
 
-/** Parse the KEY=value lines of a generated .env (no quoting/escaping is emitted). */
 function parseEnvFile(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of text.split("\n")) {
@@ -55,7 +40,6 @@ describe("documented quickstart produces a bootable configuration", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  // The repro: this is what a clean `docker compose up -d` used to hand the api.
   it("REPRO: compose's shipped placeholder secrets are refused in production", () => {
     expect(() =>
       loadEnv({
@@ -84,8 +68,6 @@ describe("documented quickstart produces a bootable configuration", () => {
         SESSION_SECRET: generated.SESSION_SECRET,
         CSRF_SECRET: generated.CSRF_SECRET,
         MFA_SECRET: generated.MFA_SECRET,
-        // The generated .env targets localhost, where a Secure cookie would be
-        // dropped — so it opts into the documented insecure-cookie escape hatch.
         COOKIE_SECURE: generated.COOKIE_SECURE,
         ALLOW_INSECURE_COOKIES: generated.ALLOW_INSECURE_COOKIES,
       }),
@@ -93,7 +75,6 @@ describe("documented quickstart produces a bootable configuration", () => {
   });
 
   it("generates seed credentials that satisfy the production seed guard", () => {
-    // Same conditions as assertSeedCredentialsSafe in packages/db/src/seed.ts.
     expect(generated.SEED_ADMIN_PASSWORD).toBeTruthy();
     expect(generated.SEED_ADMIN_PASSWORD).not.toBe("Admin!Passw0rd");
     expect(generated.PAPERBOY_PUBLIC_KEY).not.toBe("pk_live_seed_public_key_value");

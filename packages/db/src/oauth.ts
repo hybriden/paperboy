@@ -9,16 +9,10 @@ import type { AccessContext } from "./scope.js";
 
 const CODE_TTL_MS = 10 * 60_000;
 
-/* ------------------------------- clients -------------------------------- */
-
 const BLOCKED_SCHEMES = new Set(["javascript", "data", "file", "vbscript", "blob", "about"]);
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/**
- * A redirect URI we will send authorization codes to: https, http only on the
- * loopback interface (native clients listening locally), or a private-use
- * scheme (e.g. `cursor://`). Never a fragment — the code would leak into it.
- */
+// Why: Authorization codes are sent here, so plain http is for loopback only and a fragment, which would leak the code, is refused.
 function assertRedirectUri(uri: string): void {
   let url: URL;
   try {
@@ -63,14 +57,6 @@ export async function registerOAuthClient(
   return { clientId, clientName, redirectUris: uris, tokenEndpointAuthMethod: method, clientSecret };
 }
 
-/* ------------------------------- consent -------------------------------- */
-
-/**
- * The sites a user may connect an MCP client to, and whether "every site" is
- * on offer. Only a site-wide reader (Admin, Editor, Viewer) held in EVERY site
- * may pick "every site" — it also reaches sites added later. Everyone else is
- * offered the sites they hold a one-site role or a section in.
- */
 export async function sitesForConsent(
   db: Database,
   userId: string,
@@ -94,11 +80,7 @@ export interface AuthorizeParams {
   scope?: string;
 }
 
-/**
- * Validate an authorization request. Errors about the client or its redirect
- * URI are shown to the user and NEVER redirected (the redirect target is not
- * trusted yet); anything else is reported back to the client's redirect URI.
- */
+// Why: Errors about the client or its redirect URI are never redirected, since that target is not trusted yet.
 export async function validateAuthorizeRequest(
   db: Database,
   params: AuthorizeParams,
@@ -123,11 +105,7 @@ export async function validateAuthorizeRequest(
   return base;
 }
 
-/**
- * Record the user's consent and mint a one-time authorization code. The site
- * choice is checked against what the user can see HERE, on the server — the
- * picker only offers the allowed ones, but a forged request must not widen it.
- */
+// Why: The picker offers only allowed sites, but a forged request must not widen the choice, so it is checked here.
 export async function createAuthorizationCode(
   db: Database,
   input: { clientId: string; userId: string; siteId: string | null; redirectUri: string; codeChallenge: string; resource: string },
@@ -154,9 +132,6 @@ export async function createAuthorizationCode(
   return code;
 }
 
-/* ------------------------- connected apps (admin) ------------------------ */
-
-/** The caller's own connections — or everyone's, for a user manager. */
 export async function listOAuthGrants(db: Database, ctx: AccessContext) {
   const everyone = ctx.permissions.includes("user.manage");
   const rows = await db
@@ -183,13 +158,6 @@ export async function listOAuthGrants(db: Database, ctx: AccessContext) {
   }));
 }
 
-/**
- * Delete clients that registered (anyone may: RFC 7591 is open) and never got
- * a grant in 30 days, once even their codes are gone. Without it oauth_client
- * only grows. Not sooner: a client keeps its client_id, and a user who comes
- * back days later to finish connecting must still find it known.
- * Swept hourly with the other retention jobs.
- */
 export async function runOAuthClientRetention(db: Database, now: Date = new Date()): Promise<{ deleted: number }> {
   const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60_000);
   const res = await db

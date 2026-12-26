@@ -34,28 +34,11 @@ import { isRecord, must } from "./narrow.js";
 import { asset, contentItem, contentVersion, locale } from "./schema.js";
 import { currentContentTypes } from "./type-cache.js";
 
-/**
- * The Delivery read chokepoint. EVERY public/preview read — including every
- * reference expansion and every nested block — flows through `resolveContent`
- * with a single `perspective`. This is the structural no-leak guarantee:
- *
- *   - perspective "published": only `is_current_published` rows are ever
- *     selected, at the top level AND through the whole reference graph. A draft
- *     is physically unreachable.
- *   - perspective "preview": the working draft (else published) is selected,
- *     consistently across the graph (so draft-references-draft renders).
- *
- * Field-level exposure is FAIL-CLOSED: only fields whose content-type def marks
- * `delivery: "public"` are emitted; everything else is stripped regardless of
- * populate depth.
- */
+// Why: Every delivery read goes through resolveContent; a second read path would bypass the draft and private-field rules.
 export type Perspective = "published" | "preview";
 
 export const MAX_POPULATE_DEPTH = 4;
-// Per-request resolve budget (S2-M4): caps the TOTAL nodes one delivery read
-// expands so a wide reference/contentArea graph can't fan out into a resource-DoS
-// (O(B^depth) distinct resolves + SEO compute). Past the cap, nested refs come back
-// shallow ({documentId, type}) instead of recursing. Generous for real content.
+// Why: Work grows exponentially with depth in a wide reference graph, so one request has a total limit.
 const MAX_RESOLVE_NODES = 500;
 
 export type VersionRow = typeof contentVersion.$inferSelect;
@@ -66,32 +49,17 @@ const versionOf = (documentIds: string[] | SQLWrapper): SQL =>
 
 export class DeliveryCtx {
   types = new Map<string, ContentTypeDef>();
-  assets = new Map<string, typeof asset.$inferSelect | null>(); // documentId -> asset row
-  // `${perspective}:${documentId}` -> the content_version rows that perspective may
-  // select (every locale). Avoids the N+1 of re-querying per document per
-  // locale-chain step.
+  assets = new Map<string, typeof asset.$inferSelect | null>();
   versionsByDoc = new Map<string, (typeof contentVersion.$inferSelect)[]>();
   locales: (typeof locale.$inferSelect)[] | null = null;
-  // Total nodes resolved this request — the fan-out budget (S2-M4).
   nodesResolved = 0;
-  /**
-   * Highest `cv` of ANY row resolved this request — the cache version of the whole
-   * representation (embedded blocks, ancestor slugs, breadcrumbs, siteName), not
-   * just its root row: an ETag from the root alone 304s a page whose embedded block
-   * or ancestor changed, and `stale-while-revalidate` then keeps a CDN on the stale
-   * copy indefinitely. Folded in `variantRow`, the one funnel every row passes.
-   */
+  // Why: Covers every row in the response: an ETag from the root row alone leaves a CDN on stale embedded blocks and ancestors.
   maxCv = 0;
-  /** Still within the per-request resolve budget? Past it, callers emit shallow refs. */
   withinResolveBudget(): boolean {
     return this.nodesResolved < MAX_RESOLVE_NODES;
   }
-  // Clock for the scheduled-publish window check (published perspective only).
   constructor(
     public db: Database,
-    // The site this delivery request is scoped to (multisite). Every content_item
-    // lookup is confined to it — including the reference/contentArea graph (which
-    // flows through `item()`), so a cross-site reference resolves to null.
     public siteId: string,
     public now: Date = new Date(),
   ) {}
@@ -99,22 +67,12 @@ export class DeliveryCtx {
   async asset(documentId: string): Promise<typeof asset.$inferSelect | null> {
     const hit = this.assets.get(documentId);
     if (hit !== undefined) return hit;
-    // Per-site media (D2): an image referencing a cross-site asset resolves to null.
     const row = await getAssetRow(this.db, documentId, this.siteId);
     this.assets.set(documentId, row);
     return row;
   }
 
-  /**
-   * The version rows `perspective` can select for these documents. Under
-   * PUBLISHED, `selectRow` can only ever return an `isCurrentPublished` row, so
-   * history rows (full `data` JSONB each) are not loaded — on 2,000 articles that
-   * is ~42 MB of heap per `?limit=10` request on a 600 req/min PUBLIC key.
-   * PREVIEW still needs everything: its last-resort fallback is "the latest
-   * version of any status".
-   */
-  // `documentIds` may be a subquery, so the versions of a set can be read in
-  // the same round trip as the set itself (see cacheVersions).
+  // Why: Never load history for published reads: on 2,000 articles that was about 42 MB of heap per request with a public key.
   selectableVersions(documentIds: string[] | SQLWrapper, perspective: Perspective) {
     return this.db
       .select()
@@ -122,9 +80,7 @@ export class DeliveryCtx {
       .where(
         perspective === "published"
           ? and(versionOf(documentIds), eq(contentVersion.isCurrentPublished, true))
-          : // Preview selects (per locale) the draft, else the live row, else the
-            // latest version (selectRow): only those rows, never the history
-            // (a page with 60 old versions shipped all their data every request).
+          :
             and(
               versionOf(documentIds),
               or(
@@ -136,7 +92,6 @@ export class DeliveryCtx {
       );
   }
 
-  /** The version rows `perspective` may select for one document (cached). */
   async docVersions(documentId: string, perspective: Perspective): Promise<(typeof contentVersion.$inferSelect)[]> {
     const key = `${perspective}:${documentId}`;
     const hit = this.versionsByDoc.get(key);
@@ -146,14 +101,12 @@ export class DeliveryCtx {
     return rows;
   }
 
-  /** Cache already-read selectable rows for these documents (as primeVersions would). */
   cacheVersions(documentIds: string[], rows: (typeof contentVersion.$inferSelect)[], perspective: Perspective): void {
     const grouped = new Map<string, (typeof contentVersion.$inferSelect)[]>(documentIds.map((id) => [id, []]));
     for (const r of rows) grouped.get(r.documentId)?.push(r);
     for (const [id, rs] of grouped) if (!this.versionsByDoc.has(`${perspective}:${id}`)) this.versionsByDoc.set(`${perspective}:${id}`, rs);
   }
 
-  /** Bulk-prime version rows for many documents in ONE query (batches the N+1). */
   async primeVersions(documentIds: string[], perspective: Perspective): Promise<void> {
     const missing = documentIds.filter((id) => !this.versionsByDoc.has(`${perspective}:${id}`));
     if (!missing.length) return;
@@ -164,8 +117,6 @@ export class DeliveryCtx {
     for (const [id, rs] of grouped) this.versionsByDoc.set(`${perspective}:${id}`, rs);
   }
 
-  // The site's SiteSettings global, looked up once per request (siteName and
-  // siteIdentity both need it).
   private _siteSettings: Promise<Array<{ documentId: string }>> | undefined;
   private siteSettingsRows(): Promise<Array<{ documentId: string }>> {
     this._siteSettings ??= this.db
@@ -174,17 +125,12 @@ export class DeliveryCtx {
       .where(and(eq(contentItem.type, "SiteSettings"), eq(contentItem.kind, "global"), isNull(contentItem.deletedAt), eq(contentItem.siteId, this.siteId)))
       .orderBy(asc(contentItem.id))
       .limit(1)
-      // A real Promise: a drizzle query is a lazy thenable that runs again on every await.
+      // Why: A drizzle query is a lazy thenable that runs again on every await; then() turns it into a real promise.
       .then((rows) => rows);
     return this._siteSettings;
   }
 
-  // Site name from the SiteSettings global (public field), for og:siteName /
-  // jsonLd publisher. Cached per request; resolved through the same perspective
-  // so a draft sitename never leaks into a published seo block.
   private _siteName: string | null | undefined;
-  // warm()'s priming of the SiteSettings rows; awaited before reading them, or a
-  // read racing it fetches the same rows a second time.
   private siteSettingsPrimed: Promise<void> | undefined;
   async siteName(perspective: Perspective, loc: string): Promise<string | null> {
     if (this._siteName !== undefined) return this._siteName;
@@ -193,13 +139,7 @@ export class DeliveryCtx {
     let name: string | null = null;
     if (rows[0]) {
       const found = await variantRow(this, perspective, rows[0].documentId, loc);
-      // Read siteName from the SANITIZED map, not the raw row. Reading it raw
-      // bypassed the field-exposure gate entirely, so a SiteSettings.siteName marked
-      // delivery:"private" was correctly absent from /delivery/globals/SiteSettings
-      // yet still surfaced as seo.og.siteName on EVERY page — and apps/web renders
-      // that straight into <meta property="og:site_name">. That contradicts the
-      // stated contract ("computed post-sanitize, so a private role-tagged field can
-      // never leak") and this module's own fail-closed header.
+      // Why: The sanitized value, not the raw row: a siteName marked private otherwise shows up as og:site_name on every page.
       if (found) {
         const publicData = await sanitize(
           this,
@@ -207,7 +147,6 @@ export class DeliveryCtx {
           "SiteSettings",
           found.row.data,
           found.usedLocale,
-          // depth 0: siteName is a scalar; no reference/contentArea graph to walk.
           0,
         );
         const sn = publicData.siteName;
@@ -218,9 +157,6 @@ export class DeliveryCtx {
     return name;
   }
 
-  // The site's identity: the SiteSettings global's schema.org node, when its
-  // type declares a schemaType (see resolveContent). Cached per request, and
-  // resolved through the same chokepoint and perspective as everything else.
   private _siteIdentity: Record<string, unknown> | null | undefined;
   async siteIdentity(perspective: Perspective, loc: string): Promise<Record<string, unknown> | null> {
     if (this._siteIdentity !== undefined) return this._siteIdentity;
@@ -231,7 +167,6 @@ export class DeliveryCtx {
     return this._siteIdentity;
   }
 
-  // The site's live A/B experiments, loaded once per request (usually none).
   private _experiments = new Map<Perspective, Promise<LiveExperiment[]>>();
   async experimentsOn(perspective: Perspective, documentId: string, loc: string): Promise<LiveExperiment[]> {
     const loading = this._experiments.get(perspective) ?? liveExperiments(this.db, this.siteId, perspective === "preview");
@@ -239,8 +174,6 @@ export class DeliveryCtx {
     return (await loading).filter((e) => e.documentId === documentId && e.locale === loc);
   }
 
-  // Every content type, read in ONE query on the first lookup (a page with
-  // twenty block types used to cost twenty round trips; the table is small).
   private typesLoaded: Promise<void> | null = null;
   private loadTypes(): Promise<void> {
     this.typesLoaded ??= currentContentTypes(this.db).then((types) => {
@@ -264,18 +197,8 @@ export class DeliveryCtx {
     return this.localesLoaded;
   }
 
-  /**
-   * Start the lookups almost every single-item response needs (all content
-   * types, the locales, the site's SiteSettings) at once, so they cost one
-   * round trip instead of three in a row. Consumers await the same promises, so
-   * an error still surfaces where it is used; here it is only kept from being
-   * an unhandled rejection.
-   */
   warm(perspective: Perspective, opts: { page?: boolean } = {}): this {
     const started: Promise<unknown>[] = [this.loadTypes(), this.loadLocales()];
-    // A page's SEO block needs the site's name and identity (the SiteSettings
-    // document and its versions, primed as soon as its id is known), and a page
-    // may carry experiments; a global needs neither.
     if (opts.page !== false) {
       this.siteSettingsPrimed = this.siteSettingsRows().then(async (rows) => {
         if (rows[0]) await Promise.all([this.primeItems([rows[0].documentId]), this.primeVersions([rows[0].documentId], perspective)]);
@@ -286,7 +209,7 @@ export class DeliveryCtx {
     return this;
   }
 
-  /** Bulk-prime item rows for many documents in ONE query (same filter as item()). */
+  // Why: The filter must match item(), or priming the cache changes what is delivered.
   async primeItems(documentIds: string[]): Promise<void> {
     const missing = [...new Set(documentIds)].filter((id) => !this.items.has(id));
     if (!missing.length) return;
@@ -298,12 +221,6 @@ export class DeliveryCtx {
     for (const r of rows) this.items.set(r.documentId, { type: r.type, kind: r.kind, parentId: r.parentId });
   }
 
-  /**
-   * Bulk-prime the parent chains of these documents (items, then their
-   * selectable versions): one recursive query plus one version query, instead of
-   * two round trips per ancestor in urlPathOf and breadcrumbOf. Same filter as
-   * item(): this site, not deleted; a chain stops where item() would return null.
-   */
   async primeAncestors(documentIds: string[], perspective: Perspective): Promise<void> {
     const needed = documentIds.filter((id) => {
       for (let cur: string | null = id, n = 0; cur && n < 64; n++) {
@@ -327,7 +244,6 @@ export class DeliveryCtx {
     await this.primeVersions(rows.map((r) => r.document_id), perspective);
   }
 
-  /** Bulk-prime asset rows in ONE query (same filter as asset(): this site only). */
   async primeAssets(documentIds: string[]): Promise<void> {
     const missing = [...new Set(documentIds)].filter((id) => !this.assets.has(id));
     if (!missing.length) return;
@@ -336,7 +252,6 @@ export class DeliveryCtx {
     for (const r of rows) this.assets.set(r.documentId, r);
   }
 
-  // documentId -> item row essentials (type/kind/parentId), cached.
   items = new Map<string, ItemRow | null>();
   async item(documentId: string): Promise<ItemRow | null> {
     const hit = this.items.get(documentId);
@@ -351,12 +266,6 @@ export class DeliveryCtx {
     return row;
   }
 
-  /**
-   * The fallback chain for `code`. Published reads skip DISABLED locales (an
-   * editor disables one to withdraw it; the request then falls back as for an
-   * untranslated locale). Preview keeps them, so a locale can be prepared
-   * before it is switched on.
-   */
   async localeChain(code: string, perspective: Perspective): Promise<string[]> {
     const locales = this.locales ?? (await this.loadLocales());
     const chain = localeChainFrom(locales, code);
@@ -365,7 +274,6 @@ export class DeliveryCtx {
     return chain.filter((c) => !disabled.has(c));
   }
 
-  /** Every enabled locale code in stable (sortIndex) order. */
   async enabledLocaleCodes(): Promise<string[]> {
     const locales = this.locales ?? (await this.loadLocales());
     return [...locales]
@@ -380,13 +288,8 @@ function selectRow(
   perspective: Perspective,
 ): (typeof contentVersion.$inferSelect) | null {
   if (perspective === "published") {
-    // STRICT: only the live published row is ever reachable publicly.
     return rows.find((r) => r.isCurrentPublished) ?? null;
   }
-  // preview (privileged editors): working perspective — draft, else live
-  // published, else the latest version of any status. The final fallback keeps
-  // UNPUBLISHED content previewable (it has no draft and no current-published
-  // row) so editors can still preview a page they've taken down.
   const draft = rows.find((r) => r.status === "draft");
   if (draft) return draft;
   const published = rows.find((r) => r.isCurrentPublished);
@@ -395,19 +298,12 @@ function selectRow(
   return rows.reduce((a, b) => (b.versionNumber > a.versionNumber ? b : a));
 }
 
-/**
- * Scheduled-publish window: a published row is only PUBLICLY visible while
- * `publish_at <= now < expire_at` (either bound NULL = unbounded). Defence in
- * depth — an expired/early item is unreachable under the public key the instant
- * it should be, independent of the publisher ticker's cadence.
- */
 export function publishWindowOpen(r: typeof contentVersion.$inferSelect, now: Date): boolean {
   if (r.publishAt && r.publishAt > now) return false;
   if (r.expireAt && r.expireAt <= now) return false;
   return true;
 }
 
-/** The visible row for ONE specific locale code (perspective + window rules). */
 function rowForLocale(
   all: (typeof contentVersion.$inferSelect)[],
   perspective: Perspective,
@@ -415,8 +311,6 @@ function rowForLocale(
   now: Date,
 ): (typeof contentVersion.$inferSelect) | null {
   let candidates = all.filter((r) => r.locale === code);
-  // Public perspective also enforces the scheduled-publish window; preview
-  // (privileged editors) ignores it so editors can preview anytime.
   if (perspective === "published") candidates = candidates.filter((r) => publishWindowOpen(r, now));
   return selectRow(candidates, perspective);
 }
@@ -431,7 +325,6 @@ export async function variantRow(
   for (const code of await ctx.localeChain(loc, perspective)) {
     const row = rowForLocale(all, perspective, code, ctx.now);
     if (row) {
-      // Every resolved row bumps the request's cache version — see ctx.maxCv.
       if (row.cv > ctx.maxCv) ctx.maxCv = row.cv;
       return { row, usedLocale: code };
     }
@@ -439,15 +332,7 @@ export async function variantRow(
   return null;
 }
 
-/**
- * Enforce the `localized:false` contract at the read chokepoint: a
- * non-localized field holds ONE value across every language branch, but values
- * are stored per locale-version. When the resolved variant lacks such a field,
- * fill it from the next visible variant along the fallback chain — under the
- * SAME perspective/window rules, so a draft-only value never leaks publicly.
- * (2026-06-07: tags/publishDate written in en never reached the published nb
- * article — defined as shared, served as locale-private.)
- */
+// Why: Shared fields are stored per locale, so gaps are filled from the others, under the same perspective so no draft leaks.
 export async function fillNonLocalizedFields(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -461,9 +346,6 @@ export async function fillNonLocalizedFields(
   if (!def) return data;
   const missing = def.fields.filter((f) => !f.localized && data[f.name] === undefined);
   if (!missing.length) return data;
-  // Priority: the rest of the fallback chain first, then every other enabled
-  // locale (stable order) — sharing is bidirectional (an en request must also
-  // see a value published only in nb), the chain just decides precedence.
   const chain = await ctx.localeChain(loc, perspective);
   const others = (await ctx.enabledLocaleCodes()).filter((c) => !chain.includes(c));
   const rest = [...chain.slice(chain.indexOf(usedLocale) + 1), ...others];
@@ -485,10 +367,6 @@ export async function fillNonLocalizedFields(
   return out;
 }
 
-/** Public field name → declared type, from the content-type definition. Lets a
- *  frontend render each field by its schema type instead of sniffing the value
- *  (a richtext doc and a "" both look stringy). Private fields are excluded so
- *  their names/types never leak — same fail-closed rule as `sanitize`. */
 function publicFieldTypes(def: ContentTypeDef): Record<string, string> {
   const out: Record<string, string> = {};
   for (const f of def.fields) if (f.delivery === "public") out[f.name] = f.type;
@@ -496,20 +374,13 @@ function publicFieldTypes(def: ContentTypeDef): Record<string, string> {
 }
 
 function unsetFieldValue(f: FieldDef, perspective: Perspective): unknown {
-  // A DEFINED content area is ALWAYS present in output (as []), even when
-  // the instance never set it — so a frontend can tell "this type has a
-  // content area (empty)" from "this type has none".
+  // Why: A content area is always present, if only as [], so a frontend can tell an empty one from a type that has none.
   if (f.type === "contentArea") return [];
-  // PREVIEW ONLY: surface unset editable text fields so on-page editing
-  // has a clickable target (an absent field renders no DOM → nothing to
-  // click). Published output stays lean — these keys never appear there.
   if (perspective === "preview" && f.type === "richtext") return null;
   if (perspective === "preview" && (f.type === "text" || f.type === "markdown")) return "";
-  // Other unset fields stay absent.
   return undefined;
 }
 
-/** Strip private fields and resolve/shallow references + content areas. */
 async function sanitize(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -522,7 +393,6 @@ async function sanitize(
   if (!def) return {};
   const out: Record<string, unknown> = {};
   for (const f of def.fields) {
-    // FAIL-CLOSED: private fields never reach delivery output.
     if (f.delivery !== "public") continue;
     const v = data[f.name];
     const delivered = v === undefined ? unsetFieldValue(f, perspective) : await sanitizeValue(ctx, perspective, f, v, loc, depth);
@@ -533,25 +403,16 @@ async function sanitize(
 
 async function sanitizeValue(ctx: DeliveryCtx, perspective: Perspective, f: FieldDef, v: unknown, loc: string, depth: number): Promise<unknown> {
   if (f.type === "image") {
-    // Resolve the asset documentId → {url, alt, mime}; missing asset → null.
     const id = typeof v === "string" ? v : "";
     const a = id ? await ctx.asset(id) : null;
     return a ? { documentId: a.documentId, url: absoluteAssetUrl(a.url), alt: a.alt, mime: a.mime } : null;
   }
   if (f.type === "reference" && v && typeof v === "object") return sanitizeReference(ctx, perspective, v, loc, depth);
   if (f.type === "link" && v !== null) return resolveLink(ctx, perspective, v, loc);
-  // Image srcs are stored as uploaded (usually relative /uploads/… paths);
-  // absolutize at read time like image FIELDS, so any frontend origin works.
   if (f.type === "richtext" && isRichTextDoc(v)) return absolutizeRichTextImages(v);
   if (f.type === "contentArea" && Array.isArray(v)) return sanitizeArea(ctx, perspective, v, loc, depth);
-  // Scalar field types (text/markdown/boolean/number/datetime/select, and
-  // legacy media documentIds) store their value verbatim.
   if (isScalarOrScalarArray(v)) return v;
-  // A non-scalar here does NOT match this field's CURRENT declared type —
-  // most often a contentArea array left behind when the field was retyped to
-  // text. Emitting it would ship whatever it holds (e.g. a block's private
-  // inline fields) with NO visibility rules applied. Fail-closed, like the
-  // `delivery !== "public"` skip in sanitize's field loop.
+  // Why: A value that does not fit the field's current type may be blocks left by a retype, private fields included.
   return null;
 }
 
@@ -559,8 +420,6 @@ async function sanitizeReference(ctx: DeliveryCtx, perspective: Perspective, v: 
   const documentId = documentIdOf(v);
   if (!documentId) return null;
   if (depth > 0 && ctx.withinResolveBudget()) return resolveContent(ctx, perspective, documentId, loc, depth - 1);
-  // Shallow, but under the same perspective: an unpublished target is null
-  // here just as it is when populated.
   return (await isVisible(ctx, perspective, documentId, loc)) ? { documentId, type: (isRecord(v) ? v.type : null) ?? null } : null;
 }
 
@@ -575,7 +434,6 @@ async function sanitizeArea(ctx: DeliveryCtx, perspective: Perspective, area: un
     } else if (isRecord(b.inline)) {
       const inlineData = await sanitize(ctx, perspective, blockType, b.inline, loc, depth);
       const blockDef = await ctx.type(blockType);
-      // Each inline block describes its own public field types too.
       blocks.push({ blockType, display, shared: false, data: inlineData, fieldTypes: blockDef ? publicFieldTypes(blockDef) : {} });
     }
   }
@@ -583,26 +441,16 @@ async function sanitizeArea(ctx: DeliveryCtx, perspective: Perspective, area: un
 }
 
 async function sharedBlockContent(ctx: DeliveryCtx, perspective: Perspective, ref: string, blockType: string, loc: string, depth: number): Promise<unknown> {
-  // Shared block: resolve through the SAME chokepoint/perspective. The
-  // shallow entry at populate 0 is gated by that perspective too, or an
-  // unpublished block's documentId/type leaked where its body would not.
+  // Why: The shallow entry is checked too, or an unpublished block's id and type leak.
   if (depth > 0 && ctx.withinResolveBudget()) return resolveContent(ctx, perspective, ref, loc, depth - 1);
   return (await isVisible(ctx, perspective, ref, loc)) ? { documentId: ref, type: blockType } : null;
 }
 
-/** Would `resolveContent` return this document here? The item row (site, not
- *  trashed) plus a visible row in this perspective — without sanitizing it. */
 async function isVisible(ctx: DeliveryCtx, perspective: Perspective, documentId: string, loc: string): Promise<boolean> {
   return (await ctx.item(documentId)) !== null && (await variantRow(ctx, perspective, documentId, loc)) !== null;
 }
 
-/**
- * Hierarchical URL path of a PAGE ("/blog/hello"), built by resolving every
- * ancestor through the SAME perspective. If any ancestor (or the page itself)
- * isn't visible in this perspective, or lacks a slug, the path is null — a
- * draft ancestor's slug is never exposed through a published child (no-leak,
- * mirroring deliveryGetByPath which couldn't reach such a page anyway).
- */
+// Why: One hidden ancestor makes the whole path null, or a draft's slug would show through its published child.
 export async function urlPathOf(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -627,22 +475,6 @@ export async function urlPathOf(
   return `/${segments.join("/")}`;
 }
 
-/**
- * A delivered link.
- *
- * An INTERNAL link stores the target's documentId, so the href is computed here
- * from the page's live urlPath — rename a slug or move the page and every link
- * to it follows. `urlPathOf` is perspective- and site-aware, which gives two
- * things for free: a link to a page that is not published resolves to "" in the
- * published perspective rather than sending a visitor to a 404, and a link
- * across sites cannot resolve at all.
- *
- * The output keeps BOTH halves — the resolved `href` every frontend already
- * reads, and the `documentId` for anything that wants the identity (mirroring
- * Optimizely's headless ContentReference {key, url}). A string value is
- * tolerated so a TEXT field retyped to `link` delivers correctly before its
- * stored values have been rewritten.
- */
 async function resolveLink(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -660,7 +492,6 @@ async function resolveLink(
     const path = await urlPathOf(ctx, perspective, documentId, loc);
     href = path ? `${path}${anchor}` : "";
   } else if (anchor && !href) {
-    // Anchor-only link ("jump to a section of this page").
     href = anchor;
   }
 
@@ -672,11 +503,6 @@ async function resolveLink(
   return out;
 }
 
-/**
- * Ancestor trail (root→leaf, incl. self) for the breadcrumb. Same perspective
- * walk as urlPathOf: once an ancestor lacks a visible slug the cumulative path
- * is null from there on (a draft ancestor's path is never exposed).
- */
 async function breadcrumbOf(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -705,18 +531,8 @@ async function breadcrumbOf(
   }
   return out;
 }
-/** How deep blocks nest into schema.org nodes (FAQ → topic → question is 3). */
 const MAX_SCHEMA_DEPTH = 4;
 
-/**
- * Fold `schemaProp`-tagged fields into a node. "a.b" builds a nested object
- * (siblings accumulate, e.g. offers.price + offers.priceCurrency), and known
- * wrapper props get their @type injected — a flat string on a wrapper prop is
- * lifted to {"@type": X, name: value}. A tagged CONTENT AREA becomes the list
- * of nodes its blocks make (areaNodes): an FAQ's questions as `mainEntity`,
- * an organisation's offices as `department`. Only ever called with the
- * sanitized public data, so private fields are simply absent here.
- */
 async function applySchemaProps(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -746,13 +562,6 @@ async function applySchemaProps(
   }
 }
 
-/**
- * The schema.org nodes in a content area. A block whose type declares a
- * schemaType becomes one node; a block without one is transparent, and the
- * nodes in its own (untagged) content areas count instead — so an FAQ's
- * topic blocks hand their questions up to the FAQ. Pages placed in an area are
- * teasers, not parts, and are skipped. Undefined when there are none.
- */
 async function areaNodes(ctx: DeliveryCtx, perspective: Perspective, area: unknown, loc: string, depth: number): Promise<SchemaNode[] | undefined> {
   if (!Array.isArray(area) || depth >= MAX_SCHEMA_DEPTH) return undefined;
   const nodes: SchemaNode[] = [];
@@ -771,9 +580,6 @@ async function areaNodes(ctx: DeliveryCtx, perspective: Perspective, area: unkno
   return nodes.length ? nodes : undefined;
 }
 
-/** A sanitized content-area entry as {type, data}: an inline block as it is, a
- *  shared block through the chokepoint when it wasn't populated (same
- *  perspective, same budget). A page in the area is not a block → null. */
 async function areaBlock(ctx: DeliveryCtx, perspective: Perspective, entry: unknown, loc: string): Promise<{ type: string; data: Record<string, unknown> } | null> {
   if (!isRecord(entry)) return null;
   if (isRecord(entry.data)) return { type: scalarToString(entry.blockType), data: entry.data };
@@ -781,20 +587,13 @@ async function areaBlock(ctx: DeliveryCtx, perspective: Perspective, entry: unkn
   if (!isRecord(c)) return null;
   if (isRecord(c.data)) return c.kind === "block" ? { type: scalarToString(c.type), data: c.data } : null;
   if (typeof c.documentId !== "string" || !ctx.withinResolveBudget()) return null;
-  // A page stub is a teaser, not a part: skip it unresolved. Resolving it to find
-  // out ran ITS structured data too, so pages teasing each other recursed A → B → A
-  // until the resolve budget was spent and every later sibling came back a stub.
+  // Why: Pages are skipped unresolved: pages teasing each other recursed until the resolve budget was spent.
   const stubType = typeof c.type === "string" ? await ctx.type(c.type) : null;
   if (stubType && stubType.kind !== "block") return null;
   const resolved = await resolveContent(ctx, perspective, c.documentId, loc, 0);
   return resolved && resolved.kind === "block" ? { type: resolved.type, data: resolved.data } : null;
 }
 
-/**
- * The node for a block or global whose type declares a schemaType: the Thing
- * subset every @type accepts (name, description, image — from the SEO roles
- * and naming conventions), then the type's explicit schemaProp mappings.
- */
 async function schemaNode(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -814,11 +613,6 @@ async function schemaNode(
   return node;
 }
 
-/**
- * An article's author. When it names the site's own organisation — the name,
- * legal name or alternate name of the SiteSettings identity, or the site name
- * — it is that organisation, not a person who happens to share its name.
- */
 async function authorNode(ctx: DeliveryCtx, perspective: Perspective, loc: string, author: string, siteName: string | null): Promise<SchemaNode> {
   const identity = await ctx.siteIdentity(perspective, loc);
   const names = [identity?.name, identity?.legalName, identity?.alternateName, siteName].filter((n): n is string => typeof n === "string");
@@ -827,7 +621,6 @@ async function authorNode(ctx: DeliveryCtx, perspective: Perspective, loc: strin
   return { "@type": typeof identity?.["@type"] === "string" ? identity["@type"] : "Organization", name: typeof identity?.name === "string" ? identity.name : author };
 }
 
-/** Nodes for blocks on a page (its untagged content areas), for seo.jsonLdParts. */
 async function pageParts(ctx: DeliveryCtx, perspective: Perspective, def: ContentTypeDef, data: Record<string, unknown>, loc: string): Promise<SchemaNode[]> {
   const parts: SchemaNode[] = [];
   for (const f of def.fields) {
@@ -837,7 +630,6 @@ async function pageParts(ctx: DeliveryCtx, perspective: Perspective, def: Conten
 }
 
 function robotsOf(perspective: Perspective, noIndex: unknown): string {
-  // Preview is NEVER indexable; otherwise honor the noIndex field.
   if (perspective === "preview") return "noindex, nofollow";
   return noIndex ? "noindex, follow" : "index, follow";
 }
@@ -865,10 +657,6 @@ async function pageJsonLd(
     "@type": schemaType,
   };
   if (isCreativeWorkType(schemaType)) {
-    // The same dates the lists sort by (pageDates): a datePublished field, else
-    // when the page first went live; a dateModified field, else when the live
-    // version went live (the lastmod sitemap.xml gives). A draft in preview has
-    // never gone live, so it falls back to when the draft was started.
     const dates = pageDates(def.fields, data, version);
     const datePublished = dates.publishedAt;
     const dateModified = dates.modifiedAt ?? version.createdAt.toISOString();
@@ -883,29 +671,17 @@ async function pageJsonLd(
     if (author) jsonLd.author = await authorNode(ctx, perspective, loc, author, siteName);
     if (keywords) jsonLd.keywords = keywords;
   } else {
-    // Product/Event/custom @types are not CreativeWorks: headline, author,
-    // keywords and datePublished are invalid there. Emit the Thing subset —
-    // the only properties valid on EVERY schema.org type — and let explicit
-    // schemaProp mappings carry the @type-specific rest.
     jsonLd.name = title;
     if (description) jsonLd.description = description;
     if (image) jsonLd.image = image.url;
   }
-  // Explicit field → schema.org property mappings, applied LAST so an explicit
-  // mapping wins over a derived prop. Reads the sanitized PUBLIC data only —
-  // a private field's schemaProp can never leak.
+  // Why: Applied last so an explicit mapping wins, and only from sanitized data so a private field cannot leak.
   await applySchemaProps(ctx, perspective, def, data, jsonLd, loc, 0);
   return jsonLd;
 }
 
 type PageVersionDates = Pick<VersionRow, "createdAt" | "firstPublishedAt" | "publishedAt">;
 
-/**
- * Compute the normalized SEO + schema.org block for a PAGE. Reads ONLY the
- * already-sanitized (public) data, so a private field — even one tagged with a
- * seoRole — can never feed it (no-leak preserved). URLs that depend on the
- * public origin stay relative; the frontend absolutizes them.
- */
 async function computeSeo(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -915,7 +691,6 @@ async function computeSeo(
   urlPath: string | null,
   data: Record<string, unknown>,
   loc: string,
-  /** The delivered version's dates (pageDates reads them with the fields). */
   version: PageVersionDates,
 ): Promise<DeliveryContent["seo"]> {
   const title = asText(data.metaTitle) ?? asText(roleOrConvention(def, "title", data, isStr)) ?? name;
@@ -945,13 +720,6 @@ async function computeSeo(
   };
 }
 
-/**
- * A Form's SHARED field blocks, resolved through the chokepoint at this
- * perspective whatever the request's populate depth — the spec must be complete
- * at populate 0 too, and an unpublished, trashed or cross-site field block is
- * invisible exactly like an inline field that was never published. Sanitized
- * like any resolved item, so a private field never reaches the spec.
- */
 async function sharedFormFields(ctx: DeliveryCtx, perspective: Perspective, data: Record<string, unknown>, loc: string): Promise<SharedBlockResolver> {
   const blocks = new Map<string, { blockType: string; data: Record<string, unknown> }>();
   for (const raw of Array.isArray(data.fields) ? data.fields : []) {
@@ -970,18 +738,13 @@ export async function resolveContent(
   loc: string,
   depth: number,
 ): Promise<DeliveryContent | null> {
-  // The document, its ancestors (for urlPath) and their versions in two round
-  // trips; priming never touches maxCv, only variantRow does.
   await ctx.primeAncestors([documentId], perspective);
-  // Item first: a cross-site or trashed document is not part of this
-  // representation, so its rows must not reach variantRow's maxCv bump.
+  // Why: Item first: rows of a trashed or cross-site document must not raise the response's cache version.
   const item = await ctx.item(documentId);
   if (!item) return null;
   const found = await variantRow(ctx, perspective, documentId, loc);
   if (!found) return null;
-  ctx.nodesResolved++; // count this node against the per-request fan-out budget (S2-M4)
-  // localized:false fields are SHARED across language branches — fill gaps
-  // from other visible variants before sanitizing (same chokepoint rules).
+  ctx.nodesResolved++;
   const data = await fillNonLocalizedFields(
     ctx,
     perspective,
@@ -995,21 +758,14 @@ export async function resolveContent(
   const sanitized = await sanitize(ctx, perspective, item.type, data, found.usedLocale, depth);
   const urlPath = await urlPathOf(ctx, perspective, documentId, loc);
   const def = await ctx.type(item.type);
-  // SEO/schema.org contract — pages only, computed from SANITIZED (public) data.
   let seo: DeliveryContent["seo"] = null;
   if (item.kind === "page" && def) {
     seo = await computeSeo(ctx, perspective, documentId, def, found.row.name, urlPath, sanitized, found.usedLocale, found.row);
   }
-  // A global whose type declares a schemaType carries its own node — the
-  // SiteSettings identity (Organization, LocalBusiness…) set in the CMS.
   const jsonLd =
     item.kind === "global" && def?.schemaType
       ? { "@context": "https://schema.org", ...(await schemaNode(ctx, perspective, def, sanitized, found.usedLocale, 0)) }
       : undefined;
-  // A Form ships a normalized, ready-to-render spec beside its raw fields, so a
-  // frontend never has to interpret block payloads to draw a form — and so the
-  // labels/rules it renders are exactly the ones the submit endpoint enforces.
-  // Computed from SANITIZED data, so a private field can never reach it.
   const form = isFormType(item.type)
     ? formSpecFrom(sanitized, { sharedBlock: await sharedFormFields(ctx, perspective, data, found.usedLocale) })
     : undefined;
@@ -1017,18 +773,13 @@ export async function resolveContent(
   return {
     documentId,
     type: item.type,
-    // kind lets a frontend tell a PAGE in a content area (render as a teaser
-    // linking to urlPath) from a shared block (render by blockType).
     kind: item.kind,
     locale: found.usedLocale,
     name: found.row.name,
     slug: found.row.slug,
     urlPath,
-    // The graph's cache version, not just this row's — everything embedded above
-    // has already passed through variantRow by now. See DeliveryCtx.maxCv.
     cv: Math.max(found.row.cv, ctx.maxCv),
     data: sanitized,
-    // Public field types so a frontend renders by schema type, not value shape.
     fieldTypes: def ? publicFieldTypes(def) : {},
     seo,
     ...(jsonLd ? { jsonLd } : {}),
@@ -1037,14 +788,7 @@ export async function resolveContent(
   };
 }
 
-/**
- * A page's A/B experiments (#125) as delivery ships them: each alternative
- * version goes through `sanitize` exactly as the area would, so a private field
- * in a version can't leak, and its shared blocks resolve under the same
- * perspective and budget. A version of a non-public area is never shipped.
- * The experiment's cv folds into the page's, so starting or ending one changes
- * the ETag. SEO is computed from the control before this runs.
- */
+// Why: Versions pass the same sanitizer as the area, and the experiment's cv must join the page's or the ETag stays the same.
 async function deliveredExperiments(
   ctx: DeliveryCtx,
   perspective: Perspective,
@@ -1101,28 +845,13 @@ async function collectPrimeTargets(ctx: DeliveryCtx, name: string, values: Recor
 }
 
 export async function selectableData(ctx: DeliveryCtx, documentId: string, perspective: Perspective): Promise<Record<string, unknown>[]> {
-  // Only rows variantRow can select (a draft or the live row), not history.
   const rows = (await ctx.docVersions(documentId, perspective)).filter((row) => row.status === "draft" || row.isCurrentPublished);
   return rows.map((row) => row.data).filter(isRecord);
 }
 
-/**
- * Before a document is sanitized, load everything it points at in ONE round
- * trip: the documents its content areas, references and page links name (their
- * items and selectable versions) and the assets its image fields hold, at every
- * level of its inline blocks. sanitize() then finds them in the request caches
- * instead of asking for each one (a page with 24 images and 10 shared blocks
- * made ~60 sequential queries; on a managed database every one is a network
- * round trip). Same filters as the one-at-a-time lookups, so the output is
- * identical; only the number of round trips changes.
- */
 export async function primeReferences(ctx: DeliveryCtx, perspective: Perspective, roots: Array<[typeName: string, data: Record<string, unknown>]>, depth: number): Promise<void> {
   let targets: PrimeTargets = { docs: [], assets: [] };
   for (const [typeName, data] of roots) await collectPrimeTargets(ctx, typeName, data, 0, targets);
-  // Level by level through the graph the response will resolve (populate
-  // depth): what the referenced documents point at is primed in the NEXT single
-  // round trip, not one per document. Their selectable rows are walked (a
-  // superset of the one variantRow picks), which can only add cache entries.
   for (let level = 0; level <= depth && (targets.docs.length || targets.assets.length); level++) {
     const { docs, assets } = targets;
     const batch = [...new Set(docs)].filter((id) => !ctx.items.has(id));

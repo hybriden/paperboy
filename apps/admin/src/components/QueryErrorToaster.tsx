@@ -2,14 +2,9 @@ import { useEffect, useRef } from "react";
 import { isString } from "../lib/narrow.js";
 import { useToast } from "./ui/toast.js";
 
-/** DOM event the query cache in main.tsx dispatches for every failed query
- *  (detail = message). Declared here, not in main.tsx, so the entry module
- *  isn't imported back by a component it renders. */
+// Why: Declared here because importing it from main.tsx would make the entry module a circular import.
 export const QUERY_ERROR_EVENT = "pb:queryerror";
 
-/** One toast per failed query — a dropped request must never be silent. Identical
- *  messages inside a short window collapse into one: a failed navigation fans out
- *  to a dozen queries, and a dozen identical toasts is its own bug. */
 const COALESCE_MS = 3000;
 
 export function QueryErrorToaster() {

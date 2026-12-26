@@ -26,7 +26,6 @@ import { tool } from "../registry.js";
 import { docId, isoInstant, loc } from "../args.js";
 
 export function registerContentTools(): void {
-  /* ------------------------------- content ------------------------------- */
   tool(
     "list_tree", "content.read",
     "List ONE level of the page tree: the direct children of parentId, or the top-level pages when it is omitted, in the order the container sorts them, the whole level in one call. Returns an array of nodes, each with documentId, type, name, per-locale status and hasChildren — call list_tree again with a node's documentId to go deeper. Trashed pages are left out, and a page without children (or a parentId that matches nothing) gives [] rather than an error, so check hasChildren first. Use it to find the parentId for create_content/move_content. For every page at once use list_content {kind:'page'}; shared blocks and globals are not in the tree (list_content with kind block or global).",
@@ -62,9 +61,6 @@ export function registerContentTools(): void {
       allowLanguageMismatch: z.boolean().optional().describe("Set true ONLY to deliberately create text whose language differs from the locale branch (the guard otherwise refuses, so e.g. Norwegian text can't silently land on the 'en' branch)"),
     },
     async ({ type, parentId, locale, name, data, slug, allowTypeMismatch, allowLanguageMismatch }) => {
-      // Initial data takes the same coerce/validate verdict as update_content
-      // (rule #3), inside createContent's own transaction — a body the caller sent
-      // is never dropped (rule #1) and a refused one leaves no shell behind.
       const hasData = Boolean(data && Object.keys(data).length > 0);
       const created = await createContent(db, ctx(), {
         type,
@@ -77,12 +73,6 @@ export function registerContentTools(): void {
         slug,
       });
       await mcpAudit("content.create", created.documentId, created.locale, hasData || slug !== undefined ? { withData: true } : undefined);
-      // In-band nudges the agent reads from the result (the create still
-      // succeeds — these situations are legal, but each is a real incident):
-      //  - FILL: only when no data was provided — the draft is blank and must be
-      //    filled with update_content (Harmonix shipped an empty post this way).
-      //  - PLACE: a page at root usually means a forgotten parentId — a blog post
-      //    at root renders with a generic template and looks empty when published.
       const hints: string[] = [];
       if (!hasData) {
         hints.push(
@@ -115,10 +105,6 @@ export function registerContentTools(): void {
       "Returns the saved draft in the get_content shape, with its new revision.",
     ].join(" "),
     { documentId: docId, locale: loc, name: z.string().optional().describe("New display name. Omit to keep it."), slug: z.string().nullable().optional().describe("New URL slug for a page; publishing it adds a 301 from the old URL automatically. Omit to keep it."), displayInNav: z.boolean().optional().describe("Whether the page appears in the site navigation. Omit to keep it."), data: z.record(z.string(), z.unknown()).describe("Field name → value, shaped per the valueFormat list_content_types {name} reports. Pass {} to change only name/slug/displayInNav."), merge: z.boolean().optional().describe("Default true: shallow-merge data over the current draft. false = replace the whole field map"), revision: z.number().int().nonnegative().optional().describe("Optimistic concurrency: the `revision` from get_content. If a human (or another agent) has changed the draft since, the write is refused instead of overwriting their work. Recommended whenever merge:false"), allowLanguageMismatch: z.boolean().optional().describe("Set true ONLY to deliberately write text whose language differs from the locale branch (the guard otherwise refuses, so e.g. Norwegian text can't silently land on the 'en' branch)") },
-    // merge defaults to TRUE here (agent-facing surface): a full replace that
-    // silently drops required fields like `intro` passes the relaxed draft
-    // validation but bricks every subsequent publish — the worst failure mode
-    // an agent can hit. Replace semantics stay available via merge:false.
     async ({ documentId, locale, name, slug, displayInNav, data, merge, revision, allowLanguageMismatch }) => {
       const l = await locFor(documentId, locale);
       const updated = await updateContent(db, ctx(), documentId, l, { name, slug, displayInNav, data, merge: merge ?? true, revision, allowLanguageMismatch });
@@ -173,9 +159,6 @@ export function registerContentTools(): void {
     async ({ documentId, locale, allowLanguageMismatch, publishAt, expireAt }) => {
       const l = await locFor(documentId, locale);
       if (publishAt || expireAt) {
-        // Same chokepoint as the manage /schedule route. expireAt alone means
-        // "publish now, expire then" — schedulePublish treats a now/past publishAt
-        // as an immediate publish carrying the expiry.
         const scheduled = await schedulePublish(db, ctx(), documentId, l, {
           allowLanguageMismatch,
           publishAt: publishAt ? new Date(publishAt) : new Date(),

@@ -2,11 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { McpClient } from "./mcp-stdio-client.js";
 
-/**
- * The A/B experiments toolset (#125) through the real stdio MCP server: an
- * agent sets up a test, is told it waits for a human under agent review, a
- * human starts it, and the agent reads the results and ends it.
- */
 describe("MCP experiments toolset", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;

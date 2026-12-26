@@ -7,24 +7,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/**
- * The public site must NOT be framable in general — only while it is actually
- * being embedded as the CMS preview.
- *
- * The middleware used to emit the admin allowlist on EVERY response, so
- * `https://site.example` advertised `frame-ancestors 'self' https://cms…:8090`
- * to every anonymous visitor. That is a standing clickjacking surface on a
- * public marketing site (and it is the blanket change we were about to tell a
- * customer to make to their own frontend): the relaxation has to be scoped to
- * the framed request, not switched on site-wide.
- *
- * The discriminator is `Sec-Fetch-Dest`, a browser-controlled forbidden header a
- * page cannot forge. It reports what the response will be used AS, so it stays
- * correct when the editor clicks a link INSIDE the preview iframe — where the
- * `?pbt=` token is gone but framing must keep working. Emitting the allowlist
- * for a framed request is not itself permission: the browser still enforces
- * that the real ancestor is one of the listed admin origins.
- */
 const ADMIN = "https://cms.neoteric.no";
 
 function ancestors(overrides: Partial<Parameters<typeof frameAncestorsFor>[0]> = {}): string {
@@ -53,8 +35,6 @@ describe("frameAncestorsFor: framing is scoped to the preview, not site-wide", (
   });
 
   it("still allows framing after an in-iframe navigation drops the ?pbt= token", () => {
-    // The regression this guards: keying the relaxation on the preview credential
-    // alone blanks the pane the moment an editor clicks a link in the preview.
     expect(ancestors({ secFetchDest: "iframe", hasPreviewCredential: false })).toContain(ADMIN);
   });
 
@@ -68,8 +48,6 @@ describe("frameAncestorsFor: framing is scoped to the preview, not site-wide", (
   });
 
   it("omits the localhost dev origins in production", () => {
-    // Any process listening on :8090/:8093 on a visitor's own machine could
-    // otherwise frame the customer's HTTPS site.
     const prod = ancestors({ secFetchDest: "iframe", isProduction: true });
     expect(prod).not.toContain("localhost");
     expect(prod, "the configured admin must still be allowed").toContain(ADMIN);
@@ -114,9 +92,6 @@ describe("proxy wires the decision to the real request", () => {
   });
 
   it("sends Vary: Sec-Fetch-Dest, since the policy now depends on it", () => {
-    // Without this a shared cache pins whichever policy it saw first: either the
-    // preview blanks for editors, or the relaxed frame-ancestors is re-served to
-    // the public — undoing the scoping entirely.
     const req = new NextRequest("https://www.neoteric.no/en/about", {
       headers: { host: "www.neoteric.no", "sec-fetch-dest": "document" },
     });
@@ -124,10 +99,6 @@ describe("proxy wires the decision to the real request", () => {
   });
 
   it("does not send X-Frame-Options (it cannot express 'only when framed by the CMS')", () => {
-    // XFO has no origin list — DENY/SAMEORIGIN only — so pairing it with a
-    // conditional frame-ancestors would block the preview unconditionally. This
-    // is exactly the header a customer frontend must DROP, so pin that we
-    // practise it.
     const req = new NextRequest("https://www.neoteric.no/en/about?pbt=tok", {
       headers: { host: "www.neoteric.no", "sec-fetch-dest": "iframe" },
     });
@@ -137,8 +108,6 @@ describe("proxy wires the decision to the real request", () => {
 
 describe("the preview bridge and frame-ancestors read the same ADMIN_ORIGINS list", () => {
   it("every listed admin, trimmed, not only the first", () => {
-    // The bridge got only the first entry while frame-ancestors allowed all, so a
-    // second admin could frame the preview but its on-page edits were dropped.
     vi.stubEnv("ADMIN_ORIGINS", " https://cms.example , https://staging-cms.example,");
     expect(adminOriginsFromEnv()).toEqual(["https://cms.example", "https://staging-cms.example"]);
   });

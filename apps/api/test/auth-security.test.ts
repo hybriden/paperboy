@@ -23,7 +23,6 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
       payload: { email: "nobody@paperboy.test", password: "whatever" },
     });
     expect(unknown.statusCode).toBe(401);
-    // Same generic message for both (no enumeration signal).
     expect(wrong.json().message).toBe(unknown.json().message);
   });
 
@@ -41,16 +40,12 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
   });
 
   it("issues a PERSISTENT session cookie (survives a browser restart, not a session cookie)", async () => {
-    // A session cookie (no Max-Age/Expires) is dropped when the browser closes,
-    // forcing a re-login every day. The login cookie must carry a Max-Age so the
-    // session persists across restarts up to the absolute lifetime (~30 days).
     const res = await s.app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
       payload: { email: "admin@paperboy.test", password: "Admin!Passw0rd" },
     });
     const cookie = res.cookies.find((c) => c.name.includes("paperboy_sid"))!;
-    // maxAge is in seconds; expect ~30 days (allow a small floor for clock/setup).
     expect(cookie.maxAge).toBeGreaterThanOrEqual(29 * 24 * 60 * 60);
   });
 
@@ -62,14 +57,12 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
         payload: { email: "viewer@paperboy.test", password: "bad" },
       });
     for (let i = 0; i < 5; i++) await attempt();
-    // Even the CORRECT password is now refused while locked...
     const locked = await s.app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
       payload: { email: "viewer@paperboy.test", password: "Viewer!Passw0rd" },
     });
     expect(locked.statusCode).toBe(401);
-    // ...and the lock is NOT distinguishable from a wrong password (no enumeration).
     const wrong = await s.app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
@@ -95,22 +88,17 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
     expect(out.statusCode).toBe(200);
 
     const after = await s.app.inject({ method: "GET", url: "/api/v1/auth/me", headers: { cookie: ctx.cookie } });
-    expect(after.statusCode).toBe(401); // session no longer valid
+    expect(after.statusCode).toBe(401);
   });
 
   it("/logout requires CSRF (cookie alone is not enough)", async () => {
     const ctx = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // No x-csrf-token, no Origin → a cross-site forced logout must be refused.
     const res = await s.app.inject({ method: "POST", url: "/api/v1/auth/logout", headers: { cookie: ctx.cookie } });
     expect(res.statusCode).toBe(403);
-    // The session is still valid afterwards.
     const me = await s.app.inject({ method: "GET", url: "/api/v1/auth/me", headers: { cookie: ctx.cookie } });
     expect(me.statusCode).toBe(200);
   });
 
-  // The Origin/Referer check is INDEPENDENT of the token: every other CSRF test
-  // omits both the token and the Origin, which never exercised the fail-closed
-  // branch on its own. A valid token with a foreign Origin must still be refused.
   it("a valid CSRF token with a foreign Origin is refused (bad_origin) and the session survives", async () => {
     const ctx = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const res = await s.app.inject({
@@ -134,9 +122,6 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
     expect(res.statusCode, res.body).toBe(200);
   });
 
-  // The clause is fail-CLOSED: a request with neither header must be refused even
-  // with a valid cookie + token. Without this case an `if (!origin) return true`
-  // shortcut would pass every other Origin test in this file.
   it("a valid CSRF token with NO Origin and NO Referer is refused (bad_origin)", async () => {
     const ctx = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const res = await s.app.inject({
@@ -173,8 +158,6 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
       expect(await count()).toBe(before + 1);
       const rows = (await sql`select actor_user_id, ip, detail::text as detail from audit_log where action = 'auth.login_failed' order by id desc limit 1`) as Array<{ actor_user_id: string | null; ip: string | null; detail: string | null }>;
       expect(rows[0].ip).toBeTruthy();
-      // Credential stuffing must be visible in Settings → Audit, but the log must
-      // not become a list of tried emails (or, worse, passwords).
       expect(rows[0].actor_user_id).toBeNull();
       expect(JSON.stringify(rows[0])).not.toContain("editor@paperboy.test");
       expect(JSON.stringify(rows[0])).not.toContain("definitely-wrong");
@@ -184,7 +167,6 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
   });
 
   it("stores passwords as Argon2id hashes (never plaintext)", async () => {
-    // Verify directly against the seeded user row.
     const { createDb } = await import("@paperboy/db");
     const { sql } = createDb(TEST_DB);
     const rows = await sql`SELECT password_hash FROM users WHERE email = 'admin@paperboy.test'`;

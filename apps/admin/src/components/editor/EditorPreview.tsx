@@ -67,9 +67,6 @@ function usePreviewOverlay({ onPage, type, types, form, doc, canEdit, sharedBloc
   const { ope, closeOpe } = onPage;
   if (!ope || !type) return null;
   const anchor = { rect: ope.rect, ox: ope.ox, oy: ope.oy, n: ope.n, onClose: closeOpe };
-  // "＋ Add block" from the preview's area chip: an anchored palette
-  // instead of a field editor. Appends EXACTLY as the sidebar
-  // ContentArea does (same instance shapes, same allow-list home).
   if (ope.add) {
     const areaDef = paletteArea(ope, type, types, form.data);
     if (!areaDef || !canEdit) return null;

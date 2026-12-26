@@ -87,8 +87,6 @@ function TopBar({
         <span className="hidden text-[10px] font-semibold uppercase tracking-[0.2em] text-muted sm:inline">CMS</span>
       </div>
 
-      {/* On phones the breadcrumb is dropped — the bottom nav shows the section,
-          and the editor surfaces the document name itself. */}
       {!compact && (
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-muted">
           <span className="text-muted/60" aria-hidden>/</span>
@@ -102,12 +100,7 @@ function TopBar({
         </nav>
       )}
 
-      {/* min-w-0 so the cluster can give way on a phone — everything in it is
-          shrink-0 except the site select, which is the one thing that can
-          truncate without losing its function. Without this the header held
-          its width and pushed the whole page 8px past a 390px viewport. */}
       <div className="ml-auto flex min-w-0 items-center gap-1.5">
-        {/* Desktop opens search with Ctrl/⌘ K only; a phone has no keyboard, so it keeps the button. */}
         {compact && (
           <button
             onClick={onOpenPalette}
@@ -217,7 +210,6 @@ function Rail() {
   );
 }
 
-/** Phone navigation: the side rail laid out as a touch-friendly bottom tab bar. */
 function BottomNav() {
   const { pathname } = useLocation();
   const rail = useRail();

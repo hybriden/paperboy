@@ -23,11 +23,6 @@ import { z } from "zod";
 import { ctx, db, mcpAudit, requireCrossSiteToken } from "../session.js";
 import { tool } from "../registry.js";
 
-// Annotate each field with the JSON shape update_content expects for it, so an
-// agent learns the encoding from the type itself (not by trial and error).
-/** The read-side annotations withFieldFormats adds. A definition an agent read,
- *  edited and sent back carries them; they are ours, so drop them before the
- *  strict parse instead of refusing the write over our own keys. */
 function withoutFieldFormats(def: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(def.fields)) return def;
   const fields = def.fields.map((f: unknown) => {
@@ -48,7 +43,6 @@ function withFieldFormats<T extends { fields: FieldDef[] }>(def: T): T & { field
 }
 
 export function registerContentTypeTools(): void {
-  /* ----------------------------- content model --------------------------- */
   tool(
     "list_content_types", "content.read",
     "Read the content model of a site: the types every site shares plus the site's own (`siteId` null = shared). Pass name to get ONE type's definition — name, kind, displayName, schemaType and fields (name, type, required, options, allowed blocks of a content area…); an unknown name is refused with the list of real names. Call this before writing content of a type. " +
@@ -68,9 +62,6 @@ export function registerContentTypeTools(): void {
     { name: z.string().describe("The existing type's name, e.g. 'BlogPost'."), definition: z.record(z.string(), z.unknown()).describe("The full updated ContentTypeDef (same shape list_content_types {name} returns; its valueFormat/valueExample annotations are ignored).") },
     async ({ name, definition }) => { requireCrossSiteToken("Content-type design"); const r = await updateContentType(db, ctx(), name, ContentTypeDef.parse(withoutFieldFormats(definition))); await mcpAudit("contenttype.update", null, null, { name }); return r.next; });
 
-  /* --------------------- content-type template collection ------------------ */
-  // Named, reusable ContentTypeDef recipes: save a type as a template, then
-  // instantiate it back into a real content type (optionally under a new name).
   tool(
     "list_type_templates", "content.read",
     "Read the type-template library — named ContentTypeDef RECIPES, not live types: the BUILT-IN starters that ship with Paperboy (read-only) plus stored templates. Pass name to get one template's full definition (to inspect before instantiate_type_template, or as a starting point for create_content_type); omit it to get every template's full definition (large). " +

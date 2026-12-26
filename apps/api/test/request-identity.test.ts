@@ -5,10 +5,6 @@ import { loadEnv } from "../src/env.js";
 import { accessCtxOf, deliverySiteOf, perspectiveOf, sessionCsrfOf, userOf } from "../src/security.js";
 import { ORIGIN, type Suite, TEST_DB, login, setupApi } from "./helpers.js";
 
-/**
- * A route registered without its preHandler must fail, never run as a default
- * user, site or perspective.
- */
 describe("a route without its preHandler", () => {
   let s: Suite;
   let app: Suite["app"];

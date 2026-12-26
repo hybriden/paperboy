@@ -2,13 +2,6 @@ import { type AccessContext, createContent, getAccessContext } from "@paperboy/d
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * S2-M9: sibling URL-segment uniqueness was an app-level check-then-act (autoSlug
- * scans committed siblings, then inserts) with no lock — concurrent creates of the
- * same name all saw the slug free and committed colliding segments, leaving one
- * sibling unreachable. The create now runs in a tx behind a per-(site,parent,locale)
- * advisory lock, so concurrent creates allocate distinct slugs (about, about-2, …).
- */
 describe("createContent — concurrent same-name siblings get distinct slugs", () => {
   let s: Suite;
   let ctx: AccessContext;
@@ -29,16 +22,10 @@ describe("createContent — concurrent same-name siblings get distinct slugs", (
       Array.from({ length: N }, () => createContent(s.app.db, ctx, { type: "LandingPage", locale: "en", name: "Race Page", parentId: null })),
     );
     const slugs = created.map((c) => c.slug);
-    expect(new Set(slugs).size).toBe(N); // all distinct — no collision
+    expect(new Set(slugs).size).toBe(N);
   });
 });
 
-/**
- * The same TOCTOU on every OTHER path that writes a page's URL segment: save,
- * restore, publish and move all checked sibling uniqueness and then wrote without
- * the per-(site, parent, locale) lock create takes, so two concurrent writers both
- * saw the segment free and both committed it — one page unreachable, no 409.
- */
 describe("sibling slug uniqueness holds under concurrent saves and moves", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;

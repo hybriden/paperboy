@@ -6,12 +6,6 @@ import { Errors } from "./errors.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { asset, contentItem, folder } from "./schema.js";
 
-/**
- * Asset-pane folders — nested, per-site organization for the Media and
- * Shared-blocks libraries. Two SEPARATE trees, discriminated by `kind`. Authz
- * mirrors assets.ts: verb-level RBAC + site partition (D2); no section scope.
- */
-
 function toDTO(row: typeof folder.$inferSelect): FolderDTO {
   return {
     documentId: row.documentId,
@@ -22,7 +16,6 @@ function toDTO(row: typeof folder.$inferSelect): FolderDTO {
   };
 }
 
-/** Load a folder in the active site, or 404. */
 async function loadFolder(db: Database, ctx: AccessContext, documentId: string) {
   const rows = await db
     .select()
@@ -33,7 +26,6 @@ async function loadFolder(db: Database, ctx: AccessContext, documentId: string) 
   return rows[0];
 }
 
-/** All folders for the active site + kind (the UI builds the tree). */
 export async function listFolders(db: Database, ctx: AccessContext, kind: FolderKind): Promise<FolderDTO[]> {
   requirePermission(ctx, "content.read");
   const rows = await db
@@ -52,7 +44,6 @@ export async function createFolder(
   requirePermission(ctx, "content.create");
   const name = input.name.trim();
   if (!name) throw Errors.badRequest("Folder name is required");
-  // A parent must exist in the same site and the SAME tree (kind).
   if (input.parentId) {
     const parent = await loadFolder(db, ctx, input.parentId);
     if (parent.kind !== input.kind) throw Errors.badRequest("Parent folder belongs to a different library");
@@ -69,13 +60,12 @@ export async function createFolder(
   return toDTO(await loadFolder(db, ctx, documentId));
 }
 
-/** True if `candidateParentId` is `documentId` itself or one of its descendants. */
 async function wouldCycle(db: Database, ctx: AccessContext, documentId: string, candidateParentId: string): Promise<boolean> {
   let cur: string | null = candidateParentId;
   const guard = new Set<string>();
   while (cur) {
     if (cur === documentId) return true;
-    if (guard.has(cur)) break; // defensive: pre-existing cycle
+    if (guard.has(cur)) break;
     guard.add(cur);
     const rows = await db
       .select({ parentId: folder.parentId })
@@ -87,7 +77,6 @@ async function wouldCycle(db: Database, ctx: AccessContext, documentId: string, 
   return false;
 }
 
-/** Rename and/or move a folder. `parentId: null` moves it to the root. */
 export async function renameFolder(
   db: Database,
   ctx: AccessContext,
@@ -120,20 +109,13 @@ export async function renameFolder(
   return toDTO(await loadFolder(db, ctx, documentId));
 }
 
-/**
- * Delete a folder LOSSLESSLY: its direct subfolders and contained items
- * (assets for a media folder, shared blocks for a block folder) are reparented
- * to this folder's parent (null = root); only the folder itself is removed.
- */
 export async function deleteFolder(db: Database, ctx: AccessContext, documentId: string): Promise<{ deleted: true }> {
   requirePermission(ctx, "content.delete");
   const current = await loadFolder(db, ctx, documentId);
-  const newParent = current.parentId; // may be null (root)
+  const newParent = current.parentId;
 
   await db.transaction(async (tx) => {
-    // Subfolders move up one level.
     await tx.update(folder).set({ parentId: newParent }).where(and(eq(folder.parentId, documentId), eq(folder.siteId, ctx.siteId)));
-    // Contained items move up one level, per tree.
     if (current.kind === "media") {
       await tx.update(asset).set({ folderId: newParent }).where(and(eq(asset.folderId, documentId), eq(asset.siteId, ctx.siteId)));
     } else {
@@ -144,7 +126,6 @@ export async function deleteFolder(db: Database, ctx: AccessContext, documentId:
   return { deleted: true };
 }
 
-/** Move an asset into a media folder (null = root/unfiled). */
 export async function setAssetFolder(db: Database, ctx: AccessContext, assetDocumentId: string, folderId: string | null): Promise<void> {
   requirePermission(ctx, "content.update");
   if (folderId) {
@@ -159,14 +140,12 @@ export async function setAssetFolder(db: Database, ctx: AccessContext, assetDocu
   if (!res[0]) throw Errors.notFound("Asset");
 }
 
-/** Move a shared block into a block folder (null = root/unfiled). */
 export async function setBlockFolder(db: Database, ctx: AccessContext, blockDocumentId: string, folderId: string | null): Promise<void> {
   requirePermission(ctx, "content.update");
   if (folderId) {
     const target = await loadFolder(db, ctx, folderId);
     if (target.kind !== "block") throw Errors.badRequest("Target is not a block folder");
   }
-  // Only shared blocks in the active site, respecting object-level scope.
   const rows = await db
     .select()
     .from(contentItem)

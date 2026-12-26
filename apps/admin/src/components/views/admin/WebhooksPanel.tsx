@@ -6,7 +6,6 @@ import { Badge } from "../../ui/badge.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* -------------------------------- Webhooks -------------------------------- */
 export function WebhooksPanel() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -14,8 +13,7 @@ export function WebhooksPanel() {
   const [created, setCreated] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  // Form submissions carry visitor personal data, so that event is never part
-  // of the catch-all default — it has to be asked for by name here.
+  // Why: Submissions carry visitors' personal data, so this event is never part of the catch-all and must be chosen by name.
   const [sendSubmissions, setSendSubmissions] = useState(false);
 
   const create = useMutation({

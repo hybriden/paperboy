@@ -2,11 +2,6 @@ import type { ContentDetail } from "@paperboy/shared";
 import { reviewBadge } from "../../lib/review-badge.js";
 import type { DocumentActions } from "./useDocumentActions.js";
 
-/**
- * Agent provenance. The actionable "Needs review" badge only shows when
- * this instance requires agent review (Settings → Agent access); otherwise an agent
- * write is surfaced as a passive "agent-edited" label.
- */
 export function AgentReviewBadge({ form, reviewRequired, canEdit, approve }: { form: ContentDetail; reviewRequired: boolean; canEdit: boolean; approve: DocumentActions["approve"] }) {
   const badge = reviewBadge(form, reviewRequired);
   if (badge === "needs-review") {

@@ -10,7 +10,6 @@ describe("basicCredentials (client_secret_basic)", () => {
   });
 
   it("runs in linear time on a header of repeated spaces (CodeQL js/polynomial-redos, alert #62)", () => {
-    // `\s+(.+)$` overlapped on whitespace: a non-matching tail made it O(n²).
     const header = `Basic ${" ".repeat(50_000)}\n`;
     const start = performance.now();
     expect(basicCredentials(header)).toBeNull();

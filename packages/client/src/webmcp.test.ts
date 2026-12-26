@@ -37,9 +37,6 @@ describe("WebMCP form tools (#119)", () => {
   });
 
   it("keeps the honeypot out of the tool: readonly is what Chrome leaves out of the schema", () => {
-    // Verified in Chromium 156 with --enable-features=WebMCPTesting: aria-hidden,
-    // display:none and [hidden] controls are all offered to the agent; readonly
-    // and disabled are not, and an agent setting a readonly control is refused.
     expect(honeypotAttrs(spec()).input).toMatchObject({ name: "pb_hp_website", readOnly: true });
   });
 });

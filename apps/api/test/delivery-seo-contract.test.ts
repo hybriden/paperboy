@@ -2,14 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { SCRIPT_URL } from "./script-url.js";
 
-/**
- * The delivered SEO + schema.org contract (2026-06-08). Every PAGE item carries
- * a normalized `seo` block computed server-side from the SEO fields + field
- * `seoRole`s + the content type's `schemaType` — one source of truth a frontend
- * renders directly. Pins: fallback precedence, robots, schema @type, the
- * preview-noindex rule, and the no-leak guarantee (a PRIVATE role-tagged field
- * never feeds the seo block).
- */
 describe("delivery seo contract", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -76,9 +68,9 @@ describe("delivery seo contract", () => {
     });
     await publish(id);
     const seo = (await deliver(id)).json().seo;
-    expect(seo.title).toBe("Explicit Meta Title"); // metaTitle wins over name + role:title
+    expect(seo.title).toBe("Explicit Meta Title");
     expect(seo.description).toBe("Explicit meta description.");
-    expect(seo.og.title).toBe("Explicit Meta Title"); // og falls back to title
+    expect(seo.og.title).toBe("Explicit Meta Title");
   });
 
   it("title falls back to the role:title field when metaTitle is absent (ArticlePage heading)", async () => {
@@ -86,14 +78,10 @@ describe("delivery seo contract", () => {
     await put(id, { heading: "The Heading" });
     await publish(id);
     const seo = (await deliver(id)).json().seo;
-    // heading carries seoRole:title (set in seed) → wins over the document name.
     expect(seo.title).toBe("The Heading");
   });
 
   it("canonicalUrl is delivered only as an absolute http(s) URL or a root-relative path; anything else falls back to urlPath", async () => {
-    // Free text flowed straight into seo.canonicalPath, which apps/web renders
-    // into <link rel="canonical"> — so a javascript: URL or a stray word became
-    // the page's canonical.
     const bad = await create("ArticlePage", "Bad Canonical");
     await put(bad, { heading: "Bad Canonical", canonicalUrl: SCRIPT_URL });
     await publish(bad);
@@ -127,7 +115,7 @@ describe("delivery seo contract", () => {
 
   it("the preview perspective is ALWAYS noindex, nofollow (a leaked preview URL must never be indexed)", async () => {
     const id = await create("ArticlePage", "Preview Only");
-    await put(id, { heading: "Preview Only" }); // draft, not published
+    await put(id, { heading: "Preview Only" });
     const seo = (await deliver(id, prev)).json().seo;
     expect(seo.robots).toBe("noindex, nofollow");
   });
@@ -145,16 +133,11 @@ describe("delivery seo contract", () => {
   });
 
   it("blocks/globals get no seo block (null)", async () => {
-    // The seeded shared card is a block.
     const r = await deliver(s.ids.cardId);
     expect(r.json().seo).toBeNull();
   });
 
   it("a non-CreativeWork @type (Event) gets name — not headline — and no CreativeWork-only props", async () => {
-    // schema.org: Product/Event/etc. are NOT CreativeWorks — headline, author,
-    // keywords and datePublished are invalid there. The generic emitter used to
-    // stamp them on every @type; non-CreativeWork types must get the universally
-    // valid Thing subset (name/description/image) plus explicit schemaProps.
     const ct = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content-types",
@@ -182,12 +165,11 @@ describe("delivery seo contract", () => {
     expect(ld["@type"]).toBe("Event");
     expect(ld.name).toBe("Launch Party");
     expect(ld.description).toBe("Doors at six.");
-    expect(ld.headline).toBeUndefined(); // CreativeWork-only
-    expect(ld.author).toBeUndefined(); // CreativeWork-only, even with the role assigned
-    expect(ld.keywords).toBeUndefined(); // 'tags' convention must not fire here
-    expect(ld.inLanguage).toBeUndefined(); // not a Thing-level property
+    expect(ld.headline).toBeUndefined();
+    expect(ld.author).toBeUndefined();
+    expect(ld.keywords).toBeUndefined();
+    expect(ld.inLanguage).toBeUndefined();
     expect(ld.startDate).toBe("2026-09-01T18:00");
-    // A known wrapper prop given a plain string is lifted into its typed object.
     expect(ld.location).toEqual({ "@type": "Place", name: "Oslo Spektrum" });
   });
 
@@ -221,7 +203,6 @@ describe("delivery seo contract", () => {
     expect(ld.sku).toBe("WD-100");
     expect(ld.brand).toEqual({ "@type": "Brand", name: "Acme" });
     expect(ld.offers).toEqual({ "@type": "Offer", price: 4990, priceCurrency: "NOK" });
-    // NO-LEAK: a private field's schemaProp never reaches the jsonLd.
     expect(JSON.stringify(ld)).not.toContain("1200");
   });
 
@@ -248,15 +229,13 @@ describe("delivery seo contract", () => {
     await publish(id);
     const ld = (await deliver(id)).json().seo.jsonLd;
     expect(ld["@type"]).toBe("Article");
-    expect(ld.headline).toBe("How It Works"); // CreativeWork keeps today's contract
+    expect(ld.headline).toBe("How It Works");
     expect(ld.inLanguage).toBe("en");
     expect(ld.author).toEqual({ "@type": "Person", name: "Hans" });
-    expect(ld.wordCount).toBe(740); // schemaProp augments
+    expect(ld.wordCount).toBe(740);
   });
 
   it("NO-LEAK: a PRIVATE field tagged seoRole:description never feeds seo.description", async () => {
-    // A custom type whose description-role field is private — delivery computes
-    // seo from sanitized (public-only) data, so the secret must never surface.
     const typeName = `SeoLeak${Date.now().toString().slice(-6)}`;
     const ct = await s.app.inject({
       method: "POST",
@@ -278,6 +257,6 @@ describe("delivery seo contract", () => {
     await publish(id);
     const body = (await deliver(id)).json();
     expect(JSON.stringify(body)).not.toContain("TOP-SECRET-NEVER-DELIVER");
-    expect(body.seo.description).toBeNull(); // private role:description is absent, not used
+    expect(body.seo.description).toBeNull();
   });
 });

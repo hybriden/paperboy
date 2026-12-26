@@ -8,7 +8,6 @@ import { DocParams, LocaleQuery } from "./params.js";
 export function registerSearchAndVersionRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ------------------------------- search ------------------------------- */
   app.get(
     "/content/search",
     {
@@ -33,7 +32,6 @@ export function registerSearchAndVersionRoutes(appBase: FastifyInstance): void {
     async (req) => searchContent(app.db, accessCtxOf(req), req.query.q, { limit: req.query.limit }),
   );
 
-  /* ------------------------------ versions ------------------------------ */
   app.get(
     "/content/:documentId/versions",
     { schema: { tags: ["manage"], params: DocParams, querystring: LocaleQuery, response: { 200: z.array(z.object({ id: z.number(), versionNumber: z.number(), status: z.string(), isCurrentPublished: z.boolean(), name: z.string(), createdAt: z.string(), createdBy: z.string().nullable(), publishAt: z.string().nullable(), expireAt: z.string().nullable() })) } } },
@@ -49,7 +47,6 @@ export function registerSearchAndVersionRoutes(appBase: FastifyInstance): void {
     },
   );
 
-  // Full payload of one version — powers the compare/diff view.
   app.get(
     "/content/:documentId/versions/:versionId",
     {

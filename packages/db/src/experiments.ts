@@ -23,25 +23,7 @@ import { type AccessContext, loadAuthorized, requirePermission } from "./scope.j
 import { getAgentReviewRequired } from "./site.js";
 import { announceDeliveryChange } from "./webhooks.js";
 
-/**
- * A/B experiments (#125; decisions in docs/plans/2026-10-22-ab-testing.md).
- *
- *  - **One content area of one page in one locale.** Version A is the page's
- *    own published area; B–D are alternative block lists stored here, each
- *    validated exactly like the area itself (prepareAreaBlocks).
- *  - **Delivery ships the versions, the frontend picks** (liveExperiments,
- *    folded into the page by delivery.ts). Starting, pausing and ending bump
- *    the experiment's cv so the page's ETag changes, and announce
- *    delivery.changed "experiment".
- *  - **Counts only**: exposures and conversions per version per day. No
- *    visitor id, IP or user agent reaches Paperboy.
- *  - **No winner before the planned sample size** (experimentVerdict).
- *  - **Ending with a winner is a normal edit**: its blocks go into the area as
- *    a draft through updateContent, and optionally get published.
- */
-
 export const MAX_EVENTS = 100;
-/** Daily counts older than this are swept; the experiment row keeps its verdict inputs. */
 export const STAT_RETENTION_DAYS = 400;
 
 type ExperimentRow = typeof experiment.$inferSelect;
@@ -50,7 +32,6 @@ export interface ExperimentArmInput {
   key?: string;
   label?: string | null;
   weight?: number;
-  /** Block instances, exactly as the content area would hold them. Ignored for A. */
   blocks?: unknown;
 }
 
@@ -64,7 +45,6 @@ export interface ExperimentInput {
   baselineRate?: number | null;
   mde?: number | null;
   endsAt?: string | null;
-  /** The alternatives (B–D), optionally with A's weight. A is added at 50 when absent. */
   arms: ExperimentArmInput[];
 }
 
@@ -92,8 +72,6 @@ export interface ExperimentView {
   arms: { key: string; label: string | null; weight: number; blocks: unknown[] | null }[];
   results: ArmResult[];
   verdict: ExperimentVerdict;
-  /** Traffic so far and, with a plan, the days until every version has enough
-   *  visitors. perDay counts from the start, paused days included. */
   estimate: { perDay: number | null; daysLeft: number | null };
 }
 
@@ -167,7 +145,6 @@ async function viewOf(db: Database, row: ExperimentRow | undefined): Promise<Exp
 
 const reload = async (db: Database, id: number): Promise<ExperimentRow | undefined> => (await db.select().from(experiment).where(eq(experiment.id, id)))[0];
 
-/** Loads one experiment of the active site, with the caller's scope over its page checked. */
 async function loadExperiment(db: Database, ctx: AccessContext, id: number, intent: "read" | "write"): Promise<ExperimentRow> {
   const row = (await db.select().from(experiment).where(and(eq(experiment.id, id), eq(experiment.siteId, ctx.siteId))).limit(1))[0];
   if (!row) throw Errors.notFound("Experiment");
@@ -189,7 +166,6 @@ export async function listExperiments(db: Database, ctx: AccessContext, opts: { 
       ),
     )
     .orderBy(desc(experiment.updatedAt));
-  // Section-scoped readers see experiments on their own sections only, like the pages.
   const visible = rows.filter((r) => ctx.readSiteWide || ctx.sections.includes(r.sectionId ?? r.e.documentId)).map((r) => r.e);
   return viewsOf(db, visible);
 }
@@ -234,7 +210,6 @@ function assertWeights(arms: PreparedArm[]): void {
   if (arms.every((o) => o.weight === 0)) throw Errors.validation("arms: at least one version needs a weight above 0.", ["arms"]);
 }
 
-/** Normalizes the arms: A first (weight only), then the alternatives with validated blocks. */
 async function prepareArms(db: Database, item: { type: string; siteId: string }, loc: string, area: string, arms: ExperimentArmInput[]): Promise<PreparedArm[]> {
   if (!Array.isArray(arms)) throw Errors.validation("arms: a list of versions, e.g. [{\"label\": \"Shorter headline\", \"blocks\": [ …blocks as in the area… ]}].", ["arms"]);
   const control = arms.find((a) => a.key === "a");
@@ -253,7 +228,6 @@ async function prepareArms(db: Database, item: { type: string; siteId: string },
       const blocks = await prepareAreaBlocks(db, item.type, item.siteId, loc, area, a.blocks ?? []);
       out.push({ key, label: a.label ?? null, weight: a.weight ?? 50, blocks });
     } catch (err) {
-      // Name the version: the same block error can come from B or C.
       if (err instanceof Error) err.message = `Version ${key.toUpperCase()}: ${err.message}`;
       throw err;
     }
@@ -311,7 +285,6 @@ export async function updateExperiment(db: Database, ctx: AccessContext, id: num
         ...(patch.baselineRate !== undefined ? { baselineRate: patch.baselineRate } : {}),
         ...(patch.mde !== undefined ? { mde: patch.mde } : {}),
         ...(patch.endsAt !== undefined ? { endsAt: patch.endsAt ? new Date(patch.endsAt) : null } : {}),
-        // A human edit is a review; an agent's edit needs one again.
         needsReview: viaAgent(ctx) ? true : false,
         updatedAt: new Date(),
       })
@@ -372,11 +345,6 @@ export async function pauseExperiment(db: Database, ctx: AccessContext, id: numb
 
 export type WinnerApply = "draft" | "publish" | "none";
 
-/**
- * Ends an experiment. With a winner other than A and apply "draft", its blocks
- * become the area's draft (a normal edit: coercion, revision, review); with
- * "publish" that draft is published too. Losing versions are kept.
- */
 export async function endExperiment(db: Database, ctx: AccessContext, id: number, opts: { winner?: string | null; apply?: WinnerApply } = {}): Promise<{ experiment: ExperimentView; applied: WinnerApply }> {
   requirePermission(ctx, "content.publish");
   const row = await loadExperiment(db, ctx, id, "write");
@@ -387,8 +355,6 @@ export async function endExperiment(db: Database, ctx: AccessContext, id: number
   if (winner && !winning) throw Errors.validation(`winner: one of ${arms.map((a) => `"${a.key}"`).join(", ")}, or leave it out to end without one.`, ["winner"]);
   const apply: WinnerApply = winner && winner !== "a" ? (opts.apply ?? "draft") : "none";
   if (apply !== "none") {
-    // Applied BEFORE the experiment ends: if the version no longer validates
-    // (the content type changed), the editor learns it with the test still intact.
     const blocks = must(winning, "the winning version").blocks ?? [];
     await updateContent(db, ctx, row.documentId, row.locale, { merge: true, data: { [row.area]: blocks } });
     if (apply === "publish") await publishContent(db, ctx, row.documentId, row.locale);
@@ -402,19 +368,12 @@ export async function endExperiment(db: Database, ctx: AccessContext, id: number
   return { experiment: await viewOf(db, next), applied: apply };
 }
 
-/* -------------------------------- counting -------------------------------- */
-
 export interface ExperimentEvents {
   exposures?: { experimentId: number; arm: string }[];
   conversions?: { experimentId: number; arm: string; goal?: string }[];
 }
 
-/**
- * Counts what the frontend reported, for RUNNING experiments of this site only.
- * Anything else (unknown, ended, another site's, a version that doesn't exist,
- * a goal the experiment doesn't track) is ignored and counted, never an error:
- * a page cached before an experiment ended must not start failing.
- */
+// Why: Unknown and ended experiments are ignored, not refused: a page cached before the end must not start failing.
 export async function recordExperimentEvents(db: Database, siteId: string, events: ExperimentEvents): Promise<{ exposures: number; conversions: number; ignored: number }> {
   const exposures = (events.exposures ?? []).slice(0, MAX_EVENTS);
   const conversions = (events.conversions ?? []).slice(0, MAX_EVENTS);
@@ -454,19 +413,10 @@ export async function recordExperimentEvents(db: Database, siteId: string, event
   return { ...counted, ignored: exposures.length + conversions.length - counted.exposures - counted.conversions };
 }
 
-/** A form submission that carried the page's versions: a conversion for those whose goal is "form". */
 export async function recordFormConversions(db: Database, siteId: string, experiments: { id: number; arm: string }[]): Promise<void> {
   await recordExperimentEvents(db, siteId, { conversions: experiments.map((e) => ({ experimentId: e.id, arm: e.arm, goal: "form" })) });
 }
 
-/* --------------------------------- ticker --------------------------------- */
-
-/**
- * Ends experiments whose time is up or whose page no longer carries them:
- * past ends_at, page trashed, unpublished, moved to another site, or the area
- * gone from the content type. No winner; the page returns to its control.
- * Also sweeps daily counts past STAT_RETENTION_DAYS.
- */
 export async function runExperimentTicker(db: Database, now: Date = new Date()): Promise<{ ended: { id: number; siteId: string; documentId: string; reason: string }[]; statsSwept: number }> {
   const live = await db.select().from(experiment).where(inArray(experiment.status, ["running", "paused"]));
   const ended: { id: number; siteId: string; documentId: string; reason: string }[] = [];
@@ -494,12 +444,9 @@ async function endReasonFor(db: Database, e: ExperimentRow, now: Date): Promise<
   return null;
 }
 
-/* -------------------------------- settings -------------------------------- */
-
 export interface ExperimentSettings {
   mode: ExperimentMode;
   warnDays: number;
-  /** Live experiments that have run longer than warnDays (the dashboard's warning). */
   overdue: number[];
 }
 

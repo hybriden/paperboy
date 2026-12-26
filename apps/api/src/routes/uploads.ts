@@ -2,22 +2,7 @@ import { type AssetRecord, Errors, audit, resolveUploadLink, saveToUploadsDir, s
 import type { FastifyInstance } from "fastify";
 import { errorField, errorMessage } from "../errors.js";
 
-/**
- * Upload-link endpoint: how an agent gets LOCAL files into the media library.
- *
- * A remote MCP server can't read the agent's disk, and base64 through a tool
- * call costs ~100k tokens per image. So the MCP's `create_upload_link` mints a
- * short-lived token and the agent posts its files here with curl:
- *
- *   curl -H "Authorization: Bearer upl_…" -F file=@a.jpg -F file=@b.jpg {PUBLIC_URL}/api/v1/uploads
- *
- * The token is the ONLY credential: this handler never consults the session
- * cookie (so there is no ambient authority for CSRF to ride), and it acts as
- * the user who minted the link, in the site it was minted in, with that user's
- * roles as they are NOW. Files go through the same sniff and size cap as the
- * admin's upload. Each file is answered on its own, so one bad file in a batch
- * doesn't hide which others were stored.
- */
+// Why: The upload token is the only credential, and reading the session here would open the route to CSRF.
 
 const MAX_FILES = 20;
 
@@ -39,7 +24,6 @@ export async function registerUploadRoutes(app: FastifyInstance, opts: { uploads
           message: "Missing, unknown or expired upload link — ask the Paperboy MCP for a new one (create_upload_link) and send it as 'Authorization: Bearer <token>'.",
         });
       }
-      // Roles are re-resolved per request: a link outlives no demotion.
       if (!ctx.permissions.includes("content.create")) throw Errors.forbidden("This upload link's user may no longer upload files");
       if (!req.isMultipart()) {
         return reply.code(400).send({ error: "bad_request", message: "Send multipart/form-data with one or more file fields, e.g. curl -F file=@photo.jpg" });

@@ -14,13 +14,11 @@ import { InstantiateDialog } from "./InstantiateDialog.js";
 import { PanelShell } from "./PanelShell.js";
 import { KIND_TABS, kindCounts, type KindFilter, matchesKindFilter } from "./type-kinds.js";
 
-/* ------------------------------ Type templates ----------------------------- */
 interface TemplateExport {
   templates: unknown[];
   version?: number;
 }
 
-/** An export envelope, or a bare list of templates; null when the file is neither. */
 function templateExportOf(parsed: unknown): TemplateExport | null {
   const { templates, version }: Record<string, unknown> = isRecord(parsed) ? parsed : { templates: parsed };
   if (!Array.isArray(templates) || templates.length === 0) return null;
@@ -204,8 +202,6 @@ export function TypeTemplatesPanel() {
   );
 }
 
-/** Per-template import outcome — skips carry the reason, and a one-click
- *  "overwrite existing" retry is offered when that's what blocked them. */
 function ImportResultDialog({
   result, canOverwrite, busy, onOverwrite, onClose,
 }: {

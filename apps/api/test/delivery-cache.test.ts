@@ -1,15 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * CONTRACT FREEZE — Delivery cache semantics: ETag stability, conditional GET
- * (304), exact Cache-Control values per perspective, and immutable media caching.
- */
-
 const pub = { authorization: `Bearer ${PUBLIC_KEY}` };
 const prev = { authorization: `Bearer ${PREVIEW_KEY}` };
 
-// Minimal valid PNG (magic bytes + filler) — passes the upload magic-byte sniff.
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 
 function multipart(field: string, filename: string, contentType: string, data: Buffer) {
@@ -44,9 +38,6 @@ describe("Delivery API — cache headers, ETag, conditional GET", () => {
   });
 
   it("publicly-cacheable responses Vary on the credential (S3-M3: no cross-site cache bleed)", async () => {
-    // The delivery key carries BOTH the perspective and the site; it rides only in
-    // Authorization/x-api-key. A shared cache must partition on it, or one site's
-    // payload is served to another site's key at the same URL (per-site slugs collide).
     const res = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${s.ids.homeId}?locale=en`, headers: pub });
     expect(res.statusCode).toBe(200);
     const vary = String(res.headers.vary ?? "").toLowerCase();
@@ -79,7 +70,6 @@ describe("Delivery API — cache headers, ETag, conditional GET", () => {
     const before = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${s.ids.homeId}?locale=en`, headers: pub });
     const etagBefore = before.headers.etag as string;
 
-    // Edit + publish the home page (EN) — publish bumps the cache-version.
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${s.ids.homeId}?locale=en`,
@@ -98,7 +88,6 @@ describe("Delivery API — cache headers, ETag, conditional GET", () => {
     expect(etagAfter).toBeTruthy();
     expect(etagAfter).not.toBe(etagBefore);
 
-    // The OLD ETag no longer yields a 304 (cache correctly invalidated).
     const stale = await s.app.inject({
       method: "GET",
       url: `/api/v1/delivery/content/${s.ids.homeId}?locale=en`,

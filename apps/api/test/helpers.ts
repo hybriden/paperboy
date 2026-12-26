@@ -16,7 +16,6 @@ export interface Suite {
   ids: SeedResult;
 }
 
-/** Fresh migrate+seed + a ready Fastify app. Call in beforeAll. */
 export async function setupApi(envOverrides: Record<string, string> = {}, db?: Database): Promise<Suite> {
   process.env.DATABASE_URL = TEST_DB;
   process.env.SEED_ADMIN_EMAIL = "admin@paperboy.test";
@@ -43,7 +42,6 @@ export interface AuthCtx {
   csrf: string;
 }
 
-/** Log in and return the session cookie + CSRF token for authed requests. */
 export async function login(
   app: FastifyInstance,
   email: string,
@@ -63,7 +61,6 @@ export async function login(
   return { cookie: `${setCookie.name}=${setCookie.value}`, csrf: body.csrfToken };
 }
 
-/** Headers for an authenticated, CSRF-protected mutation. */
 export function authHeaders(ctx: AuthCtx): Record<string, string> {
   return { cookie: ctx.cookie, "x-csrf-token": ctx.csrf, origin: ORIGIN };
 }

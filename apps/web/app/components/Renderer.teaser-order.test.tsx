@@ -7,9 +7,6 @@ vi.mock("../lib/delivery", () => ({ fetchList: vi.fn() }));
 import { fetchList } from "../lib/delivery";
 import { Renderer } from "./Renderer";
 
-// Delivery already orders a page's children by the container's declared
-// child_sort; re-sorting newest-first here overrode whatever the editor chose.
-// And a child with no public path linked to "#" instead of not linking at all.
 function item(name: string, publishDate: string, urlPath: string | null): DeliveryContent {
   return { documentId: name, type: "BlogPost", kind: "page", locale: "en", name, slug: name, urlPath, cv: 1, data: { title: name, publishDate }, fieldTypes: {}, seo: null };
 }
@@ -27,7 +24,6 @@ const listPage: DeliveryContent = {
   seo: null,
 };
 
-// ListBlock is an async server component: stream it (renderToStaticMarkup can't).
 async function render(): Promise<string> {
   const stream = await renderToReadableStream(<Renderer content={listPage} />);
   await stream.allReady;

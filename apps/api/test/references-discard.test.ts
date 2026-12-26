@@ -1,12 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * The reference index ("Used on") was rebuilt on save only. Removing a shared
- * block from a page's draft dropped the row; discarding that draft put the
- * live page back on the block, but the index kept saying nothing used it, and
- * the admin told the editor the block was "safe to change or delete".
- */
 describe("discarding a draft puts its references back", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;

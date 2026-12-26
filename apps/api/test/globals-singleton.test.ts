@@ -3,11 +3,6 @@ import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A `kind: "global"` document is a per-site singleton: /delivery/globals/:type
- * serves the lowest id. createContent happily made a second SiteSettings, so
- * every edit to it succeeded — and delivered nothing. Refuse at create (409).
- */
 describe("globals are per-site singletons", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -21,16 +16,11 @@ describe("globals are per-site singletons", () => {
   });
 
   it("GET /manage/globals lists them — nothing else in the admin does", async () => {
-    // Globals are kept out of the page tree and are not blocks, so before this
-    // route no listing in the product showed them: a site with a header, footer
-    // and settings global appeared to have none, and the only way in was to
-    // search the command palette for a name you already knew.
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/globals", headers: { cookie: admin.cookie } });
     expect(res.statusCode, res.body).toBe(200);
     const rows = res.json<Array<{ documentId: string; type: string; name: string }>>();
     expect(rows.some((r) => r.type === "SiteSettings")).toBe(true);
 
-    // And only globals — the tree and the block library keep their own kinds.
     const tree = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie: admin.cookie } })).json<Array<{ documentId: string }>>();
     const blocks = (await s.app.inject({ method: "GET", url: "/api/v1/manage/blocks", headers: { cookie: admin.cookie } })).json<Array<{ documentId: string }>>();
     const ids = new Set(rows.map((r) => r.documentId));
@@ -53,7 +43,6 @@ describe("globals are per-site singletons", () => {
       headers: { cookie: admin.cookie, "x-paperboy-site": siteId },
     });
     expect(other.statusCode).toBe(200);
-    // A fresh site has its own (empty) set — the Default site's must not leak in.
     expect(other.json()).toEqual([]);
   });
 
@@ -67,13 +56,11 @@ describe("globals are per-site singletons", () => {
     expect(res.statusCode, res.body).toBe(409);
     expect(res.json().message).toContain("SiteSettings");
 
-    // The seeded one is still what delivery serves, untouched.
     const g = await s.app.inject({ method: "GET", url: "/api/v1/delivery/globals/SiteSettings?locale=en", headers: { authorization: `Bearer ${PUBLIC_KEY}` } });
     expect(g.statusCode).toBe(200);
   });
 
   it("still allows the first global of a type in a site (blocks and pages are unaffected)", async () => {
-    // Another site has no SiteSettings yet → allowed there.
     const site = await s.app.inject({ method: "POST", url: "/api/v1/manage/sites", headers: authHeaders(admin), payload: { name: "Second brand", slug: "second-brand", defaultLocale: "en" } });
     expect(site.statusCode, site.body).toBe(200);
     const siteId = site.json<{ id: string }>().id;
@@ -89,8 +76,6 @@ describe("globals are per-site singletons", () => {
     expect(page.statusCode).toBe(200);
   });
 
-  // The singleton rule has three doors, not one: create, duplicate and restore
-  // all bring a live global into a site, and all three must ask the same guard.
   const liveSiteSettingsId = async (): Promise<string> => {
     const { contentItem } = schemaTables;
     const rows = await s.app.db

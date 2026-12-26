@@ -4,23 +4,10 @@ import { api, type OAuthConsentRequest } from "../lib/api.js";
 import { errorMessage } from "../lib/narrow.js";
 import { useUser } from "../lib/user.js";
 
-/**
- * The MCP OAuth consent screen — the authorization endpoint (/oauth/authorize).
- *
- * An MCP client (Claude, Cursor, …) sends the user here with an authorization
- * request. They have already signed in with the admin's own login (App shows
- * the Login screen first), so this page only has to say who is asking, where
- * the answer goes, and which site the connection may reach. The server checks
- * the choice again: the picker only offers what the user may pick, but a forged
- * POST must not be able to widen it.
- */
-
-/** The authorization-request parameters, forwarded verbatim to the API. */
 const PARAMS = ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "resource", "scope"];
 
 type Consent = Extract<OAuthConsentRequest, { client: unknown }>;
 
-/** The site the user was last working in, when they may pick it. */
 function defaultSiteId({ sites, activeSiteId }: Consent): string | null {
   return (sites.find((s) => s.id === activeSiteId) ?? sites[0])?.id ?? null;
 }
@@ -45,13 +32,11 @@ export function OAuthConsent() {
   const query = new URLSearchParams(params).toString();
 
   const request = useQuery({ queryKey: ["oauth-request", query], queryFn: ({ signal }) => api.oauthRequest(query, signal), retry: false });
-  const [site, setSite] = useState<string | null | undefined>(undefined); // null = every site
+  const [site, setSite] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const data = request.data;
-  // A request that is wrong in a way the CLIENT should be told about goes back
-  // to it (per RFC 6749) — never an unregistered redirect, which the API refuses.
   useEffect(() => {
     if (data && "errorRedirect" in data) window.location.assign(data.errorRedirect);
   }, [data]);

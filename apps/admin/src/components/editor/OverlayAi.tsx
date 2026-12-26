@@ -4,7 +4,6 @@ import { AI_OFF_HINT, useAiEnabled } from "../../lib/useAiStatus.js";
 import { useToast } from "../ui/toast.js";
 
 function parseVariants(result: string): string[] {
-  // The server normalizes to a JSON array; the cleanup here is defensive.
   const cleaned = result.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
   let list: string[] = [];
   try {
@@ -20,14 +19,6 @@ function parseVariants(result: string): string[] {
   return list.length ? list : [cleaned];
 }
 
-/**
- * The writing assistant inside the on-page overlay (text/markdown fields): quick
- * improve, a free-form instruction ("shorten to 8 words"), and TRY-ON VARIANTS
- * — hovering a suggestion live-patches it into the real page so you see it in
- * the actual design before committing; click applies it. Every apply keeps the
- * prior value one click away (Undo) — plain fields have no editor history.
- * Module-level (see Btn).
- */
 export function OverlayAi({
   current,
   context,
@@ -37,20 +28,15 @@ export function OverlayAi({
 }: {
   current: string;
   context: string;
-  /** The locale being edited — the assistant responds in it. */
   locale: string;
   onApply: (v: string) => void;
-  /** Live try-on: patch the page with v; null restores the current value. */
   onPreview: (v: string | null) => void;
 }) {
   const toast = useToast();
   const [instruction, setInstruction] = useState("");
   const [variants, setVariants] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<AiTask | null>(null);
-  // The value the field held before the last AI apply — one-click Undo, since
-  // plain text/markdown fields (unlike TipTap) have no editor history.
   const [prev, setPrev] = useState<string | null>(null);
-  // Improve/variants/rewrite all need a real model: with no provider the strip is hidden.
   const aiEnabled = useAiEnabled();
 
   function apply(v: string) {

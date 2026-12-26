@@ -6,7 +6,6 @@ import { oneOf } from "../../../lib/narrow.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/** Site → General: the ACTIVE site's preview and public URLs, start page and public files. */
 export function SiteGeneralPanel() {
   const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.sites() });
   const site = sites.data?.sites.find((x) => x.id === sites.data?.activeSiteId);
@@ -20,7 +19,6 @@ export function SiteGeneralPanel() {
 const LOCALE_PREFIXES = LocalePrefix.options;
 const SEO_FILES: EditableSeoFile[] = ["robotsExtra", "llmsSummary", "llmsOverride", "securityContact", "securityPolicyUrl", "securityLanguages"];
 
-/** The per-site public-files draft (robots/llms/security.txt config), "" = unset. */
 const filesOf = (s: SiteRow): Record<EditableSeoFile, string> => ({
   robotsExtra: s.seoFiles.robotsExtra ?? "",
   llmsSummary: s.seoFiles.llmsSummary ?? "",
@@ -50,7 +48,6 @@ const draftOf = (site: SiteRow): SiteDraft => ({
 
 type PublicFilesPatch = Parameters<typeof api.setPublicFiles>[0];
 
-/** What differs from the saved site; `publicFiles` holds only the changed keys, null when there are none. */
 function changesOf(site: SiteRow, draft: SiteDraft): { preview: boolean; start: boolean; publicFiles: PublicFilesPatch | null } {
   const saved = draftOf(site);
   const publicFiles: PublicFilesPatch = {};
@@ -67,7 +64,6 @@ function changesOf(site: SiteRow, draft: SiteDraft): { preview: boolean; start: 
   };
 }
 
-/** Generated public files (robots/sitemap/llms/security.txt). */
 function PublicFilesFields({ draft, onChange, indexNowKey }: { draft: SiteDraft; onChange: (p: Partial<SiteDraft>) => void; indexNowKey: SiteRow["seoFiles"]["indexNowKey"] }) {
   const { files } = draft;
   const setFile = (k: EditableSeoFile, v: string) => onChange({ files: { ...files, [k]: v } });
@@ -131,20 +127,15 @@ function PublicFilesFields({ draft, onChange, indexNowKey }: { draft: SiteDraft;
   );
 }
 
-/** The active site's preview URL, public URL, language in URLs, public files and
- *  start page, persisted by a SINGLE Save button. */
 function SiteSettingsForm({ site }: { site: SiteRow }) {
   const toast = useToast();
   const qc = useQueryClient();
 
-  // One editable draft per field, seeded from the site; resynced when the saved
-  // site changes (keyed by the values we last persisted).
   const saved = `${site.previewBaseUrl ?? ""}\u0000${site.startPageId ?? ""}\u0000${site.canonicalBaseUrl ?? ""}\u0000${site.localePrefix}\u0000${JSON.stringify(site.seoFiles)}`;
   const [draft, setDraft] = useState(() => draftOf(site));
   const patch = (p: Partial<SiteDraft>) => setDraft((old) => ({ ...old, ...p }));
   const [lastSaved, setLastSaved] = useState(saved);
   if (lastSaved !== saved) {
-    // The site changed under us (after a save elsewhere) — resync the draft.
     setLastSaved(saved);
     setDraft(draftOf(site));
   }
@@ -156,7 +147,6 @@ function SiteSettingsForm({ site }: { site: SiteRow }) {
 
   const save = useMutation({
     mutationFn: async () => {
-      // Persist only what changed, in one user action.
       if (changes.preview) await api.setPreviewUrl(draft.previewUrl.trim(), site.id);
       if (changes.start) await api.setStartPage(draft.startPageId || null, site.id);
       if (changes.publicFiles) await api.setPublicFiles(changes.publicFiles, site.id);
@@ -171,7 +161,6 @@ function SiteSettingsForm({ site }: { site: SiteRow }) {
 
   return (
     <form className="flex flex-col gap-3 p-4" onSubmit={(e) => { e.preventDefault(); if (dirty) save.mutate(); }}>
-      {/* preview URL */}
       <label className="text-sm">
         <span className="field-label">Preview base URL</span>
         <input aria-label="Preview base URL" className="field-input" type="url" inputMode="url" placeholder="https://example.com" value={draft.previewUrl} onChange={(e) => patch({ previewUrl: e.target.value })} />
@@ -181,7 +170,6 @@ function SiteSettingsForm({ site }: { site: SiteRow }) {
         </span>
       </label>
 
-      {/* canonical public origin */}
       <label className="text-sm">
         <span className="field-label">Canonical base URL</span>
         <input aria-label="Canonical base URL" className="field-input" type="url" inputMode="url" placeholder="https://www.example.com" value={draft.canonicalUrl} onChange={(e) => patch({ canonicalUrl: e.target.value })} />
@@ -191,7 +179,6 @@ function SiteSettingsForm({ site }: { site: SiteRow }) {
         </span>
       </label>
 
-      {/* how the frontend spells locales in URLs */}
       <label className="text-sm">
         <span className="field-label">Language in URLs</span>
         <select aria-label="Language in URLs" className="field-input" value={draft.localePrefix} onChange={(e) => patch({ localePrefix: oneOf(LOCALE_PREFIXES, e.target.value) })}>
@@ -205,7 +192,6 @@ function SiteSettingsForm({ site }: { site: SiteRow }) {
 
       <PublicFilesFields draft={draft} onChange={patch} indexNowKey={site.seoFiles.indexNowKey} />
 
-      {/* start page */}
       <label className="text-sm" style={{ maxWidth: 420 }}>
         <span className="field-label">Start page (served at “/”)</span>
         <select className="field-input" value={draft.startPageId} onChange={(e) => patch({ startPageId: e.target.value })}>

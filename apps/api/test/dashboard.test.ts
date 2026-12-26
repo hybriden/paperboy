@@ -2,11 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "@paperboy/db";
 import { type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * GET /manage/dashboard — the editor's "what needs my attention" aggregate:
- * work-in-progress drafts, the scheduled publish queue, translation coverage
- * and housekeeping counts. Site-partitioned and RBAC'd like every other scan.
- */
 describe("dashboard aggregate", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -29,7 +24,6 @@ describe("dashboard aggregate", () => {
   });
 
   it("lists work-in-progress drafts: brand-new docs as 'new', edited published docs as 'updated'", async () => {
-    // A fresh page is a draft with no published sibling → "new".
     const created = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -39,7 +33,6 @@ describe("dashboard aggregate", () => {
     expect(created.statusCode, created.body).toBe(200);
     const freshId = created.json().documentId as string;
 
-    // Editing a PUBLISHED page (seeded Home) forks a draft → "updated".
     const home = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: authHeaders(ed) }))
       .json()
       .find((n: { name: string }) => n.name === "Home");
@@ -70,7 +63,6 @@ describe("dashboard aggregate", () => {
     });
     expect(created.statusCode, created.body).toBe(200);
     const docId = created.json().documentId as string;
-    // Scheduling validates the draft strictly — fill the required field first.
     const filled = await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${docId}?locale=en`,
@@ -106,19 +98,16 @@ describe("dashboard aggregate", () => {
     }>;
     const nb = translation.find((t) => t.locale === "nb");
     expect(nb).toBeTruthy();
-    expect(nb!.missing).toBeGreaterThan(0); // seed only translates Home to nb
-    // The gap is actionable: the missing pages come back with names so the
-    // dashboard can deep-link each one into the editor at that locale.
+    expect(nb!.missing).toBeGreaterThan(0);
     expect(nb!.pages.length).toBeGreaterThan(0);
     expect(nb!.pages.length).toBeLessThanOrEqual(10);
-    expect(nb!.pages.some((p) => p.name === "Blog")).toBe(true); // seeded, en-only
+    expect(nb!.pages.some((p) => p.name === "Blog")).toBe(true);
     const en = translation.find((t) => t.locale === "en");
-    expect(en?.missing ?? 0).toBe(0); // every seeded page has an EN variant
+    expect(en?.missing ?? 0).toBe(0);
     expect(en?.pages).toEqual([]);
   });
 
   it("housekeeping: trash count moves with deletes; unused shared blocks are counted; webhook health is admin-only", async () => {
-    // A block referenced by nothing → unused.
     const blk = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -127,7 +116,6 @@ describe("dashboard aggregate", () => {
     });
     expect(blk.statusCode, blk.body).toBe(200);
 
-    // Trash one page.
     const doc = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -146,14 +134,10 @@ describe("dashboard aggregate", () => {
       missingAlt: number;
       failingWebhooks: number | null;
     };
-    expect(hk.missingAlt).toBeGreaterThanOrEqual(0); // counted per site (raster images with empty alt)
+    expect(hk.missingAlt).toBeGreaterThanOrEqual(0);
     expect(hk.trash).toBeGreaterThanOrEqual(1);
-    // EXACTLY the Orphan Block: the seeded Featured Card is embedded by Home's
-    // content area, and usage must be detected from the version data itself —
-    // content_reference rows don't exist for seeded (never-saved) documents.
     expect(hk.unusedBlocks).toBe(1);
     expect(hk.emptyTypes).toBeGreaterThanOrEqual(0);
-    // Editor lacks webhook.manage → webhook health is withheld, not zeroed.
     expect(hk.failingWebhooks).toBeNull();
 
     const ra = await dash(authHeaders(admin));
@@ -161,10 +145,6 @@ describe("dashboard aggregate", () => {
   });
 
   it("lists the unused blocks and empty types THEMSELVES so housekeeping is actionable", async () => {
-    // A bare count that links nowhere helps nobody (same rationale as
-    // imagesMissingAlt): the dashboard must name the unused blocks (click →
-    // editor, where the block can be placed or trashed) and the empty types
-    // (click → model editor, where an unused type can be deleted).
     const ct = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content-types",
@@ -177,7 +157,6 @@ describe("dashboard aggregate", () => {
     expect(r.statusCode, r.body).toBe(200);
     const body = r.json();
 
-    // The orphan CardBlock from the previous test, by name + documentId + type.
     const blocks = body.unusedBlocksList as Array<{ documentId: string; name: string; type: string }>;
     const orphan = blocks.find((b) => b.name === "Orphan Block");
     expect(orphan).toBeTruthy();
@@ -192,7 +171,6 @@ describe("dashboard aggregate", () => {
   });
 
   it("lists the images missing alt text so the gap is fixable from the dashboard", async () => {
-    // Upload a PNG (alt starts empty).
     const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
     const boundary = "----paperboydash1234567890";
     const body = Buffer.concat([
@@ -213,12 +191,11 @@ describe("dashboard aggregate", () => {
     expect(r.statusCode, r.body).toBe(200);
     let gaps = r.json().imagesMissingAlt as Array<{ documentId: string; url: string; filename: string }>;
     const entry = gaps.find((g) => g.documentId === assetId);
-    expect(entry).toBeTruthy(); // url + filename so the dashboard can render a fixable thumbnail
+    expect(entry).toBeTruthy();
     expect(entry!.url).toContain("/media/");
     expect(entry!.filename).toBe("no-alt.png");
     expect(r.json().housekeeping.missingAlt).toBeGreaterThanOrEqual(1);
 
-    // Fixing the alt removes it from the gap list.
     const fix = await s.app.inject({ method: "PUT", url: `/api/v1/manage/assets/${assetId}`, headers: authHeaders(ed), payload: { alt: "A described image" } });
     expect(fix.statusCode, fix.body).toBe(200);
     r = await dash(authHeaders(ed));
@@ -240,8 +217,6 @@ describe("dashboard aggregate", () => {
   });
 
   it("counts failing webhooks of the active site only", async () => {
-    // Every other dashboard section is per site; this one counted every site's
-    // hooks, so a one-site Admin saw failures they can't find in their Settings.
     const raw = createDb(TEST_DB, { max: 1 });
     try {
       const site = await s.app.inject({ method: "POST", url: "/api/v1/manage/sites", headers: authHeaders(admin), payload: { slug: "hooks-b", name: "Hooks B", defaultLocale: "en" } });

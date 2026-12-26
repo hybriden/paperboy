@@ -2,21 +2,6 @@ import { createDb, resolveDefaultLocale } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * The request locale must come from CONFIGURATION, not a hardcoded "en".
- *
- * Every route used to spell the fallback as `req.query.locale ?? "en"` (27 places
- * across manage.ts, delivery.ts and the MCP delivery tools), which made "en" an
- * unconfigurable pivot: a `getDefaultLocale()` helper existed with zero callers, and
- * `site.defaultLocale` was collected by the create-site wizard, validated, stored…
- * and read by nothing.
- *
- * For a Norwegian customer (this product's own reference deploy is Norwegian) that
- * meant every locale-less request resolved to `en`, `getContent` returned a blank
- * non-persisted scaffold for every page, the editor offered to translate FROM the
- * real content, and the first save materialised an orphan `en` version. A frontend
- * calling /delivery/start-page with no ?locale= got nothing.
- */
 describe("resolveDefaultLocale", () => {
   const raw = createDb(TEST_DB);
   let s: Suite;
@@ -32,7 +17,6 @@ describe("resolveDefaultLocale", () => {
   });
 
   it("uses the SITE's own defaultLocale in preference to the global default", async () => {
-    // Seeded state: global default locale is `en`, Default site's defaultLocale `en`.
     expect(await resolveDefaultLocale(raw.db, "site_default")).toBe("en");
 
     const created = await s.app.inject({
@@ -44,7 +28,6 @@ describe("resolveDefaultLocale", () => {
     expect(created.statusCode, created.body).toBe(200);
     const nbSiteId = created.json().id as string;
 
-    // THIS is the whole point: a site configured for nb resolves to nb, not "en".
     expect(await resolveDefaultLocale(raw.db, nbSiteId)).toBe("nb");
   });
 
@@ -67,7 +50,6 @@ describe("resolveDefaultLocale", () => {
     const siteId = created.json().id as string;
     const siteHeaders = { ...authHeaders(admin), "x-paperboy-site": siteId };
 
-    // Create a page IN nb (explicit), then read it back with no ?locale= at all.
     const page = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -79,11 +61,10 @@ describe("resolveDefaultLocale", () => {
 
     const read = await s.app.inject({
       method: "GET",
-      url: `/api/v1/manage/content/${documentId}`, // no ?locale=
+      url: `/api/v1/manage/content/${documentId}`,
       headers: siteHeaders,
     });
     expect(read.statusCode, read.body).toBe(200);
-    // Before the fix this returned a blank `en` scaffold instead of the nb content.
     expect(read.json().locale).toBe("nb");
     expect(read.json().name).toBe("Norsk side");
   });
@@ -91,7 +72,7 @@ describe("resolveDefaultLocale", () => {
   it("a delivery read with NO ?locale= still resolves (Default site → en)", async () => {
     const r = await s.app.inject({
       method: "GET",
-      url: `/api/v1/delivery/content/${s.ids.homeId}`, // no ?locale=
+      url: `/api/v1/delivery/content/${s.ids.homeId}`,
       headers: { authorization: `Bearer ${PUBLIC_KEY}` },
     });
     expect(r.statusCode, r.body).toBe(200);

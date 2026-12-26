@@ -2,12 +2,6 @@ import { matchRedirect as clientMatch, normalizeRedirectPath } from "@paperboycm
 import { type RedirectManifest, matchRedirect as sharedMatch, normalizePath } from "@paperboy/shared";
 import { describe, expect, it } from "vitest";
 
-/**
- * The redirect matcher exists twice: @paperboy/shared (the CMS — test URL,
- * chain checks, the 404 log's "covered by") and @paperboycms/client (published,
- * dependency-free, what frontends run). If they drift, the admin's "Test a URL"
- * stops telling the truth about what visitors get. Same inputs, same answers.
- */
 const manifest: RedirectManifest = {
   version: 1,
   rules: [
@@ -40,10 +34,6 @@ describe("redirect matcher parity (shared ↔ client)", () => {
     expect(clientMatch(manifest, "/%C3%B8rret")?.location).toBe("/fisk");
   });
 
-  // A prefix rule onto the site root carries the decoded suffix over as the
-  // WHOLE location. "/\evil.example" and "/<tab>/evil.example" are paths to us
-  // but a browser (and the documented `new URL(location, url)`) reads both as
-  // the host evil.example: an open redirect on the site's own domain.
   describe("a carried-over suffix can never leave the site", () => {
     const toRoot: RedirectManifest = {
       version: 1,

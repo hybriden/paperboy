@@ -4,17 +4,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { SCRIPT_URL } from "./script-url.js";
 
-/**
- * OAuth 2.1 for the remote MCP server (the MCP authorization spec): Paperboy's
- * API is the authorization server, the MCP server the protected resource.
- *
- * The part that is Paperboy's own: consent picks WHICH SITE the connection
- * reaches — one site, or every site — and the choice is bounded by what the
- * signing-in user can see. The resulting grant carries the same `siteId` a
- * minted MCP token does (NULL = every site), so every per-site rule the MCP
- * already enforces applies to OAuth connections unchanged.
- */
-
 const PUBLIC_URL = "https://cms.example.org";
 const MCP_URL = `${PUBLIC_URL}/mcp`;
 const REDIRECT = "https://client.example.net/callback";
@@ -63,7 +52,6 @@ describe("MCP OAuth (authorization server)", () => {
     ...extra,
   });
 
-  /** Consent as `who` for `siteId` (null = every site) → the authorization code. */
   async function consent(who: typeof editor, siteId: string | null, challenge: string): Promise<string> {
     const res = await s.app.inject({ method: "POST", url: "/api/v1/oauth/authorize", headers: authHeaders(who), payload: { ...authParams(challenge), approve: true, siteId } });
     expect(res.statusCode, res.body).toBe(200);
@@ -177,7 +165,6 @@ describe("MCP OAuth (authorization server)", () => {
     expect(first.statusCode).toBe(200);
     const again = await exchange(codeD, d.verifier);
     expect(again.json().error).toBe("invalid_grant");
-    // A replayed code revokes what it issued (RFC 6749 §4.1.2).
     expect(await verifyOAuthAccessToken(s.app.db, first.json().access_token as string, MCP_URL)).toBeNull();
   });
 
@@ -218,14 +205,11 @@ describe("MCP OAuth (authorization server)", () => {
     const grants = mine.json<Array<{ id: number; clientName: string; email: string; siteId: string | null; revokedAt: string | null }>>();
     expect(grants.every((g) => g.email === "editor@paperboy.test")).toBe(true);
     const active = grants.find((g) => !g.revokedAt && g.clientName === "Test Agent")!;
-    // Another non-admin can't see or revoke it.
     expect((await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(author) })).json<unknown[]>().length).toBe(0);
     expect((await s.app.inject({ method: "POST", url: `/api/v1/manage/oauth-grants/${active.id}/revoke`, headers: authHeaders(author) })).statusCode).toBe(404);
-    // The owner can.
     const revoke = await s.app.inject({ method: "POST", url: `/api/v1/manage/oauth-grants/${active.id}/revoke`, headers: authHeaders(editor) });
     expect(revoke.statusCode).toBe(200);
     expect(await verifyOAuthAccessToken(s.app.db, t.access_token as string, MCP_URL)).toBeNull();
-    // An admin sees every user's connections.
     const all = (await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(admin) })).json<Array<{ email: string }>>();
     expect(all.some((g) => g.email === "editor@paperboy.test")).toBe(true);
   });
@@ -248,22 +232,17 @@ describe("MCP OAuth (authorization server)", () => {
   });
 
   it("registration treats JSON null metadata as absent, like before", async () => {
-    // Serializers without omitempty send `null` for unset optional fields; those
-    // clients registered with the defaults and must keep doing so.
     const res = await s.app.inject({ method: "POST", url: "/api/v1/oauth/register", payload: { redirect_uris: [REDIRECT], client_name: null, token_endpoint_auth_method: null } });
     expect(res.statusCode, res.body).toBe(201);
     expect(res.json()).toMatchObject({ client_name: "MCP client", token_endpoint_auth_method: "none" });
   });
 
   it("the retention sweep deletes clients unused for 30 days, and keeps the rest (FST-003)", async () => {
-    // Clients register once and keep their client_id; one whose user comes back
-    // to finish connecting after a day or two must still be known.
     const reg = async (name: string) =>
       (await s.app.inject({ method: "POST", url: "/api/v1/oauth/register", payload: { client_name: name, redirect_uris: [REDIRECT] } })).json().client_id as string;
     const stale = await reg("Abandoned");
     const deferred = await reg("Came back later");
     const fresh = await reg("Just registered");
-    // `clientId` has grants from the tests above.
     await raw.sql`UPDATE oauth_client SET created_at = now() - interval '31 days' WHERE client_id IN (${stale}, ${clientId})`;
     await raw.sql`UPDATE oauth_client SET created_at = now() - interval '2 days' WHERE client_id = ${deferred}`;
     const { deleted } = await runOAuthClientRetention(s.app.db);
@@ -273,8 +252,6 @@ describe("MCP OAuth (authorization server)", () => {
   });
 
   it("a password change or a 2FA change ends the user's OAuth connections", async () => {
-    // A briefly stolen session could consent to an attacker's client; the refresh
-    // token never expires, so only a posture change by the owner can end it.
     const PW = "Grantee!Passw0rd";
     const made = await s.app.inject({ method: "POST", url: "/api/v1/manage/users", headers: authHeaders(admin), payload: { email: "grantee@paperboy.test", name: "Grantee", password: PW, roles: ["Editor"] } });
     expect(made.statusCode, made.body).toBe(200);

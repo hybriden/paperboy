@@ -9,8 +9,6 @@ vi.mock("@paperboycms/client", async (importOriginal) => ({
 import { PaperboyError } from "@paperboycms/client";
 import { fetchList } from "./delivery";
 
-// fetchList swallowed EVERY error, so a wrong delivery key (401) rendered as
-// silently empty lists. The client itself turns a 404 into `{ items: [] }`.
 describe("fetchList", () => {
   it("returns the client's empty list for a missing parent", async () => {
     list.mockResolvedValueOnce({ items: [], total: 0 });

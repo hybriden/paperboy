@@ -2,23 +2,7 @@ import { createDb, createContent, getAccessContext, listContentTypes } from "@pa
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, login, setupApi } from "./helpers.js";
 
-/**
- * `createContent` must not need a SECOND pooled connection while its transaction
- * holds the first.
- *
- * It called `autoSlug(db, …)` from inside `db.transaction(...)`. `db` is the pool
- * handle, so that asked for another connection — and with `postgres(url, { max: 10 })`
- * (packages/db/src/client.ts), ten concurrent creates each held one connection and
- * waited for an eleventh that could never arrive. postgres.js QUEUES rather than
- * erroring, so nothing timed out and nothing recovered: the entire API — delivery,
- * login, /health — hung until the process was restarted. Ten simultaneous editors, a
- * bulk import, or one agent doing `Promise.all` over ten pages was enough.
- *
- * This test drives MORE concurrent creates than the pool has connections, and then
- * proves an UNRELATED read still completes — which is the part that made the original
- * bug a full outage rather than a slow write.
- */
-const POOL_MAX = 10; // must match createDb's postgres({ max })
+const POOL_MAX = 10;
 const CONCURRENT = POOL_MAX + 4;
 
 describe("concurrent createContent does not exhaust the connection pool", () => {
@@ -40,7 +24,6 @@ describe("concurrent createContent does not exhaust the connection pool", () => 
     }[];
     const ctx = await getAccessContext(raw.db, users[0].id);
 
-    // All pages, so every one of them takes the autoSlug path.
     const creates = Array.from({ length: CONCURRENT }, (_, i) =>
       createContent(raw.db, ctx, {
         type: "ArticlePage",
@@ -50,15 +33,9 @@ describe("concurrent createContent does not exhaust the connection pool", () => 
       }),
     );
 
-    // An unrelated read issued IMMEDIATELY — same tick the creates start, so it
-    // genuinely competes with them for a pooled connection. Before the fix it
-    // never resolved (every connection parked in a transaction waiting for one
-    // more); a 300ms delay let the creates finish first on a fast machine,
-    // degenerating the test into "listContentTypes works".
+    // Why: The read must start in the same tick as the creates; after a delay they finish first and the test proves nothing.
     const unrelatedRead = listContentTypes(raw.db, "site_default").then((t) => t.length);
 
-    // A hard deadline: the original bug hung forever, so "slow" and "deadlocked" must
-    // be distinguishable. 25s is far above the ~150ms this takes when healthy.
     const deadline = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error("createContent deadlocked the pool (no progress in 25s)")), 25_000),
     );
@@ -71,9 +48,6 @@ describe("concurrent createContent does not exhaust the connection pool", () => 
   }, 40_000);
 
   it("every concurrent create still got a UNIQUE sibling slug", async () => {
-    // The advisory lock that serialises slug allocation is what made autoSlug need a
-    // connection in the first place — so prove the fix didn't trade a deadlock for a
-    // duplicate-slug race.
     const rows = (await raw.sql`
       SELECT v.slug
       FROM content_version v

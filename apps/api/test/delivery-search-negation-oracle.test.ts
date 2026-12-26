@@ -1,31 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Search must not leak private field text through NEGATED terms.
- *
- * The SQL prefilter matches `v.fts`, which is built from the whole `data` JSONB —
- * including `delivery:"private"` fields. `websearch_to_tsquery` honours `-term`,
- * and the leak-safety re-check deliberately dropped negated words
- * (`.filter((w) => !w.startsWith("-"))`), re-verifying only POSITIVE terms
- * against sanitized public text.
- *
- * So an exclusion caused by a private match was never undone, turning the public
- * delivery key into a word-membership oracle over private content:
- *
- *   ?q=Kiwifruit              → [A, B]   baseline
- *   ?q=Kiwifruit -bluewhale   → [B]      ⇒ "bluewhale" is in A's PRIVATE text
- *   ?q=Kiwifruit -redfox      → [A]      ⇒ "redfox" is in B's PRIVATE text
- *   ?q=Kiwifruit -seoNotes    → []       ⇒ even the private JSON KEY is queryable
- *
- * One word per request, dictionary-walkable, with a credential that ships inside
- * every frontend build. This is exactly what the code's own comment claimed to
- * prevent — the mitigation only ever covered the positive direction.
- *
- * The fix makes negation a PUBLIC-text operation: negated words are stripped
- * before the SQL tsquery is built, and applied against the sanitized public text
- * instead, so a private match can neither include nor exclude a document.
- */
 describe("search negation cannot probe private fields", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -39,7 +14,6 @@ describe("search negation cannot probe private fields", () => {
     await s.app.close();
   });
 
-  /** A published ArticlePage with shared PUBLIC text and unique PRIVATE text. */
   async function article(name: string, privateWord: string): Promise<string> {
     const created = await s.app.inject({
       method: "POST",
@@ -54,7 +28,6 @@ describe("search negation cannot probe private fields", () => {
       method: "PUT",
       url: `/api/v1/manage/content/${documentId}?locale=en`,
       headers: authHeaders(admin),
-      // heading is public; seoNotes is delivery:"private" (see the seed).
       payload: { data: { heading: `Kiwifruit ${name}`, seoNotes: `codename ${privateWord}` } },
     });
     expect(saved.statusCode, saved.body).toBe(200);
@@ -95,7 +68,6 @@ describe("search negation cannot probe private fields", () => {
   });
 
   it("negating a word that exists ONLY in private text changes nothing", async () => {
-    // The leak: this used to return [B] for -bluewhale and [A] for -redfox.
     for (const [word, other] of [
       ["bluewhale", b],
       ["redfox", a],
@@ -122,7 +94,6 @@ describe("search negation cannot probe private fields", () => {
   });
 
   it("negation still works on PUBLIC text", async () => {
-    // The feature must survive the fix: Alpha/Beta are public heading words.
     const ids = await search("Kiwifruit -Alpha");
     expect(ids, "public negation should exclude Alpha").not.toContain(a);
     expect(ids, "public negation should keep Beta").toContain(b);

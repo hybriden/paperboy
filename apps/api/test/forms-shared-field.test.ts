@@ -2,17 +2,6 @@ import { MIN_FILL_MS } from "@paperboy/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A form field placed as a SHARED block (a consent box reused across every
- * form of a site) must bind the form exactly like an inline one.
- *
- * `formSpecFrom` read the stored `{ref}` only when handed a resolver, and its
- * two production callers passed none: delivery computed `content.form` without
- * the shared field, and the submit endpoint compiled its validator without it —
- * so a form whose consent checkbox was shared accepted submissions with no
- * consent at all. Pinned here at both surfaces, and at populate 0 (the
- * default), where the shared entry is delivered shallow.
- */
 describe("a shared form field block binds the form", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -100,8 +89,6 @@ describe("a shared form field block binds the form", () => {
 
     expect((await deliveredFields()).map((f) => f.name)).toEqual(["fullName"]);
     expect((await deliveredFields("?populate=2")).map((f) => f.name)).toEqual(["fullName"]);
-    // The consent key is now UNKNOWN to the form: sending it is rejected, and
-    // omitting it is accepted — the enforced definition is the published one.
     expect((await submit({ fullName: "Ada", consent: true })).statusCode).toBe(422);
     expect((await submit({ fullName: "Ada" })).statusCode).toBe(202);
   });

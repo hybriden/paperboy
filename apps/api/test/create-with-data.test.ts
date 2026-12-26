@@ -1,13 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * POST /manage/content silently DROPPED `data`: the request schema had no such
- * property, Zod stripped it, and the route answered 200 with an empty draft —
- * "valid data in → empty draft out" (agent-API rule #1). The MCP create_content
- * tool worked around it by calling updateContent after createContent; the REST
- * route must do the same, through the same coerce/validate chokepoint as PUT.
- */
 describe("POST /manage/content with initial data", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -35,9 +28,6 @@ describe("POST /manage/content with initial data", () => {
     expect(got.statusCode).toBe(200);
     expect(got.json().data.heading).toBe("Hello");
 
-    // ONE create, one audit row — the data is written in the same transaction as
-    // the shell, not by a second update call (which left a second row and, on a
-    // 422, an orphan shell).
     const audit = await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?documentId=${res.json().documentId}`, headers: { cookie: admin.cookie } });
     const rows = audit.json<Array<{ action: string; detail?: { withData?: boolean } }>>();
     expect(rows.map((a) => a.action)).toEqual(["content.create"]);

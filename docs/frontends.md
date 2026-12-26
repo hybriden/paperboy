@@ -112,6 +112,12 @@ component you use inline. Without it, a block's Side-by-side view shows a hint
 until the editor picks a host page. The reference is
 `apps/web/app/[locale]/preview/block/[documentId]`.
 
+### Allowing the admin to frame the preview
+`apps/web/proxy.ts` is the reference.
+- Allow the admin in `frame-ancestors` only when `Sec-Fetch-Dest` is `iframe` or `frame`, and send `'none'` otherwise. Don't key it on `?pbt=` alone: the token is gone after a click inside the preview. Fall back to the preview credential only when the header is absent.
+- Send `Vary: Sec-Fetch-Dest`, or a CDN pins one policy for everybody.
+- Drop `X-Frame-Options`. It can only say DENY or SAMEORIGIN, so it blocks the preview.
+
 ## 4. On-page editing
 
 In preview, editors click text on your page to edit it. That needs the

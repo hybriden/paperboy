@@ -1,31 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Withdrawal and the delivered cache version.
- *
- * `unpublishContent` and `softDelete` now allocate a fresh `cv` from `cv_seq` on the
- * way out, instead of only flipping `isCurrentPublished`. That makes the withdrawn
- * ROW carry a new version, which is a prerequisite for any correct invalidation.
- *
- * ⚠️ IT IS NOT SUFFICIENT FOR LIST RESPONSES, and this file proves it rather than
- * pretending otherwise. `apps/api/src/routes/delivery.ts` derives a list ETag from
- * `max(cv)` over the items it RETURNED — and a withdrawn item is by definition not
- * returned, so its new `cv` is invisible. Measured here: with another page holding
- * the highest `cv`, unpublishing a page leaves the list ETag byte-identical, the next
- * conditional GET 304s, and because the response carries `stale-while-revalidate`
- * the CDN keeps refreshing its own freshness — withdrawn content stays served.
- *
- * A real fix needs a monotonic per-site (or per-type) change counter folded into the
- * ETag, so that a REMOVAL can move it. That is a schema change and is tracked as
- * open work. (The other half of the original finding — an embedded shared block, an
- * ancestor rename or a SiteSettings republish leaving the ETag untouched — is fixed:
- * `DeliveryCtx.maxCv` folds every resolved row into it, pinned by
- * etag-graph-invalidation.test.ts.)
- *
- * What this file DOES pin: withdrawal really removes the item from the published
- * perspective (the no-leak guarantee), which is independent of caching.
- */
+// Why: A list ETag is the max cv of the items it returns, so a withdrawal may not move it; do not make lists answer 304 from it.
 describe("withdrawal removes content from the published perspective", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -115,8 +91,6 @@ describe("withdrawal removes content from the published perspective", () => {
       headers: authHeaders(admin),
     });
 
-    // Publish it again: the row's cv must have moved past its pre-withdrawal value,
-    // i.e. the withdrawal itself consumed a sequence value.
     await s.app.inject({
       method: "POST",
       url: `/api/v1/manage/content/${documentId}/publish?locale=en`,

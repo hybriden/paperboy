@@ -3,25 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api } from "./api.js";
 
-/**
- * Content-type icons: Phosphor DUOTONE (via the bundled Iconify collection —
- * fully offline, no icon CDN). The ~1.5k-icon collection is code-split and
- * loaded lazily so the first paint doesn't pay for it; TypeIcon renders a
- * fixed-size placeholder until it lands (one-time flash, then cached).
- *
- * Stored value: "ph:<name>" (e.g. "ph:rocket") — the duotone weight is applied
- * at render so stored names stay within the 40-char schema limit and survive a
- * future weight change. Legacy lucide names (pre-Phosphor types and old seeds)
- * are mapped via LEGACY below.
- */
-
 let phosphorNames: ReadonlyArray<string> = [];
 let phosphorSet: ReadonlySet<string> = new Set();
 let loaded = false;
 const listeners = new Set<() => void>();
 
-// Duotone-only subset (regenerate with scripts/gen-ph-duotone.mjs) — 1/6 the
-// size of the full all-weights collection.
 void import("./ph-duotone.json").then((mod) => {
   const collection = mod.default;
   addCollection(collection);
@@ -39,18 +25,15 @@ function subscribe(cb: () => void): () => void {
   return () => listeners.delete(cb);
 }
 
-/** True once the Phosphor collection chunk has loaded. */
 function useIconsReady(): boolean {
   return useSyncExternalStore(subscribe, () => loaded, () => false);
 }
 
-/** All duotone base names (e.g. "rocket"), sorted — for the icon picker. */
 export function usePhosphorIconNames(): ReadonlyArray<string> {
   useIconsReady();
   return phosphorNames;
 }
 
-/** Lucide-era stored names (the old curated set + pre-lucide seeds) → Phosphor. */
 const LEGACY: Record<string, string> = {
   file: "file", "file-text": "file-text", files: "files", newspaper: "newspaper",
   "book-open": "book-open", library: "books", "layout-template": "layout",
@@ -75,7 +58,6 @@ const LEGACY: Record<string, string> = {
   palette: "palette", sparkles: "sparkle", block: "stack", dashboard: "gauge",
 };
 
-/** Stored value → Phosphor duotone base name ("rocket"), with fallback. */
 export function resolveIconBase(name: string | undefined | null, fallback = "file"): string {
   const raw = (name?.trim() || fallback).replace(/^ph:/, "").replace(/-duotone$/, "");
   const base = LEGACY[raw] ?? raw;
@@ -84,7 +66,6 @@ export function resolveIconBase(name: string | undefined | null, fallback = "fil
   return phosphorSet.has(fb) ? fb : "file";
 }
 
-/** Render a content-type icon by its stored name. Accepts width/height/className. */
 export function TypeIcon({
   name,
   fallback,
@@ -103,11 +84,6 @@ export function TypeIcon({
   return <IconifyIcon icon={`ph:${resolveIconBase(name, fallback)}-duotone`} width={width} height={height} className={className} />;
 }
 
-/**
- * Icon name for a content TYPE name (e.g. "BlogPost" → its configured icon),
- * via the shared ["content-types"] query — usable in any row without prop
- * threading. Returns undefined while loading / for unknown types.
- */
 export function useTypeIconName(typeName: string): string | undefined {
   const q = useQuery({
     queryKey: ["content-types"],

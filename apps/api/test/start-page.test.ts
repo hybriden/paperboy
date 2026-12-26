@@ -29,7 +29,6 @@ describe("Start page (served at /)", () => {
   });
 
   it("an editor can change the start page; /start then serves the new page", async () => {
-    // New published page.
     const created = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(ed), payload: { type: "ArticlePage", locale: "en", name: "Landing" } });
     const id = created.json().documentId;
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed), payload: { name: "Landing", slug: "landing", data: { heading: "Landing" } } });
@@ -55,13 +54,9 @@ describe("Start page (served at /)", () => {
   });
 
   it("requires publish rights and a real page", async () => {
-    // Viewer lacks content.publish.
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/site/start-page", headers: authHeaders(viewer), payload: { documentId: s.ids.homeId } })).statusCode).toBe(403);
-    // Missing CSRF.
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/site/start-page", headers: { cookie: ed.cookie, origin: "http://localhost:8090" }, payload: { documentId: s.ids.homeId } })).statusCode).toBe(403);
-    // Non-existent page.
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/site/start-page", headers: authHeaders(ed), payload: { documentId: "doesnotexist000000000000" } })).statusCode).toBe(404);
-    // A block cannot be the start page.
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/site/start-page", headers: authHeaders(ed), payload: { documentId: s.ids.cardId } })).statusCode).toBe(400);
   });
 });

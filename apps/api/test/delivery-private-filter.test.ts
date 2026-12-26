@@ -1,14 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * H1 + M1: the delivery list filter and sort read the RAW version row, so a
- * public consumer could filter/sort by a `delivery:"private"` field and use the
- * (sanitized) result set as an inference oracle over the hidden value. The fix
- * gates filter/sort keys to PUBLIC fields (plus the intrinsic name/slug/createdAt);
- * a private key is ignored, so it neither narrows nor reorders the public result.
- * ArticlePage.seoNotes is delivery:"private" (seed.ts:52).
- */
 describe("Delivery: private fields cannot be used as a filter/sort oracle", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -38,8 +30,6 @@ describe("Delivery: private fields cannot be used as a filter/sort oracle", () =
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // A before B in tree order (sortIndex). seoNotes chosen so a private sort
-    // would reorder them (B's "aaa" precedes A's "zzz" ascending).
     docA = await createArticle("Oracle A", "Heading A", "zzz-secret-A");
     docB = await createArticle("Oracle B", "Heading B", "aaa-secret-B");
   });
@@ -53,15 +43,13 @@ describe("Delivery: private fields cannot be used as a filter/sort oracle", () =
   it("filtering by a PRIVATE field is ignored, not a value-confirmation oracle", async () => {
     const baseline = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=ArticlePage", headers: pub });
     const guess = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=ArticlePage&data.seoNotes=zzz-secret-A", headers: pub });
-    // The private filter must NOT narrow the set to the matching doc.
     expect(guess.json().total).toBe(baseline.json().total);
-    expect(ids(guess)).toContain(docB); // the non-matching doc is still present
+    expect(ids(guess)).toContain(docB);
   });
 
   it("sorting by a PRIVATE field is ignored, not an ordinal oracle", async () => {
     const sorted = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=ArticlePage&sort=data.seoNotes", headers: pub });
     const order = ids(sorted);
-    // Tree order keeps A before B; a private sort would put B (aaa) first.
     expect(order.indexOf(docA)).toBeLessThan(order.indexOf(docB));
   });
 
@@ -72,8 +60,6 @@ describe("Delivery: private fields cannot be used as a filter/sort oracle", () =
   });
 
   it("full-text search does NOT match on private field text (M2)", async () => {
-    // "zzz" exists only in docA.seoNotes (delivery:"private") — a public search
-    // for it must return nothing, or the hit/no-hit signal is a content oracle.
     const res = await s.app.inject({ method: "GET", url: "/api/v1/delivery/search?q=zzz", headers: pub });
     expect(res.statusCode).toBe(200);
     expect((res.json().items as unknown[]).length).toBe(0);

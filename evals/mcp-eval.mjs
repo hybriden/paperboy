@@ -1,42 +1,5 @@
 #!/usr/bin/env node
 // @ts-check
-/**
- * MCP outcome-invariant eval — a REAL model drives the Paperboy MCP server
- * through several realistic editorial SCENARIOS, and after each one the harness
- * asserts OUTCOME INVARIANTS on every document the model produced: the things a
- * human would otherwise have to eyeball in production.
- *
- *   reachable          — the page resolves to a URL (computePath ≠ null)
- *   real name          — not the "Untitled" placeholder
- *   published          — a published variant exists (delivery perspective)
- *   visible where meant — under a list page, the child's type === listedType
- *                          (else it publishes but never appears on the list)
- *   complete           — at least one non-empty content field (no empty body)
- *   right branch        — a published variant exists in the locale the scenario
- *                          intended (catches "Norwegian on the English blog")
- *
- * Each incident this project hit in production maps to one of these. The net
- * runs the universal checks on EVERY produced doc, so it also catches failures
- * nobody wrote a specific assertion for — that is the point of a net.
- *
- * The parity suite (apps/api/test/mcp-parity.test.ts) locks the contract; this
- * locks whether a real model, reading only tool descriptions + schemas, lands a
- * GOOD OUTCOME. The two are complementary: parity can stay green while this
- * goes red (a tool description silently stopped steering the model).
- *
- * Run from the repo root:  node evals/mcp-eval.mjs
- * Dry run (no model loop):  node evals/mcp-eval.mjs --dry-run
- * One scenario:             node evals/mcp-eval.mjs --only=projects
- *
- * Env:
- *   DATABASE_URL       (required) — the DB the MCP server (and this eval) mutate.
- *   ANTHROPIC_API_KEY  (required unless --dry-run) — drives the model loop.
- *   EVAL_MODEL         (default claude-haiku-4-5-20251001)
- *   MCP_EMAIL          (default admin@paperboy.test)
- *   MCP_PASSWORD       (default Admin!Passw0rd)
- *
- * Dependency-free beyond Node built-ins + global fetch. No SDK installs.
- */
 
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -44,10 +7,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DRY_RUN = process.argv.includes("--dry-run");
-// Mock mode: replace the paid Anthropic loop with a DETERMINISTIC scripted
-// driver per scenario (real MCP tool calls, no model). The outcome-invariant
-// net is identical, so this catches every SYSTEM regression for free — it is
-// what runs on every push. The real-model loop stays for weekly drift checks.
 const MOCK = process.argv.includes("--mock");
 const ONLY = (process.argv.find((a) => a.startsWith("--only=")) ?? "").slice("--only=".length) || null;
 const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -68,16 +27,10 @@ if (!DRY_RUN && !MOCK && !ANTHROPIC_API_KEY) {
   process.exit(2);
 }
 
-/* ------------------------------------------------------------------ *
- * Minimal newline-delimited JSON-RPC client for the stdio MCP server.
- * Adapted from apps/api/test/mcp-parity.test.ts (the proven pattern).
- * ------------------------------------------------------------------ */
 class McpClient {
-  /** @param {Record<string,string>} env */
   constructor(env) {
     this.buf = "";
     this.nextId = 1;
-    /** @type {Map<number,{resolve:(v:any)=>void;reject:(e:Error)=>void}>} */
     this.pending = new Map();
     this.stderr = "";
 
@@ -104,7 +57,7 @@ class McpClient {
             else p.resolve(msg.result);
           }
         } catch {
-          /* non-JSON stdout noise — ignore */
+          // Why: The server may print lines that are not JSON-RPC on stdout, and those carry no reply.
         }
       }
     });
@@ -113,12 +66,6 @@ class McpClient {
     });
   }
 
-  /**
-   * @param {string} method
-   * @param {unknown} [params]
-   * @param {boolean} [expectReply]
-   * @returns {Promise<any>}
-   */
   send(method, params, expectReply = true) {
     const id = expectReply ? this.nextId++ : undefined;
     const payload = JSON.stringify({
@@ -147,17 +94,11 @@ class McpClient {
     await this.send("notifications/initialized", undefined, false);
   }
 
-  /** Raw tools/list result: [{ name, description, inputSchema }]. */
   async listTools() {
     const res = await this.send("tools/list", {});
     return res.tools;
   }
 
-  /**
-   * Call a tool; returns { text, json, isError }.
-   * @param {string} name
-   * @param {Record<string, unknown>} [args]
-   */
   async call(name, args = {}) {
     const res = await this.send("tools/call", { name, arguments: args });
     const text = res.content?.find((c) => c.type === "text")?.text ?? "";
@@ -165,7 +106,7 @@ class McpClient {
     try {
       json = JSON.parse(text);
     } catch {
-      /* error strings are not JSON */
+      // Why: Error results are plain text, so failing to parse them as JSON is expected.
     }
     return { text, json, isError: Boolean(res.isError) };
   }
@@ -174,15 +115,11 @@ class McpClient {
     try {
       this.proc.kill();
     } catch {
-      /* already gone */
+      // Why: The process may already have exited, which is what this wants.
     }
   }
 }
 
-/* ------------------------------------------------------------------ *
- * MCP tool (JSON Schema) -> Anthropic tool-use format. Mostly a
- * passthrough; we only normalize what the Messages API strictly needs.
- * ------------------------------------------------------------------ */
 function toAnthropicTool(mcpTool) {
   const schema = mcpTool.inputSchema ?? { type: "object", properties: {} };
   const input_schema = {
@@ -193,9 +130,6 @@ function toAnthropicTool(mcpTool) {
   return { name: mcpTool.name, description: mcpTool.description ?? "", input_schema };
 }
 
-/* ------------------------------------------------------------------ *
- * Anthropic Messages API agent loop (raw fetch, no SDK).
- * ------------------------------------------------------------------ */
 async function callAnthropic(body) {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -223,17 +157,9 @@ const SYSTEM_PROMPT = [
   "done, stop and briefly state what you did.",
 ].join(" ");
 
-/**
- * Run the model loop for one task. Returns telemetry.
- * @param {McpClient} mcp
- * @param {{name:string,description:string,input_schema:object}[]} tools
- * @param {string} task
- */
 async function runAgent(mcp, tools, task) {
-  /** @type {any[]} */
   const messages = [{ role: "user", content: task }];
   const toolCalls = new Map();
-  /** @type {{name:string,args:unknown,text:string}[]} */
   const toolErrors = [];
   let stopReason = "max_iterations";
   const MAX_ITERS = 24;
@@ -281,16 +207,8 @@ async function runAgent(mcp, tools, task) {
   return { toolCalls, toolErrors, iterations: i + (stopReason === "max_iterations" ? 0 : 1), stopReason };
 }
 
-/* ------------------------------------------------------------------ *
- * Mock driver — a deterministic scripted "agent" (real MCP tool calls, no
- * model). Records the same telemetry shape as runAgent, so the scorecard and
- * the invariant net treat mock and real runs identically. This is what gates
- * every push: free, deterministic, and it exercises the same write paths a
- * real agent does — so the outcome invariants catch the same regressions.
- * ------------------------------------------------------------------ */
 function recorder(mcp) {
   const toolCalls = new Map();
-  /** @type {{name:string,args:unknown,text:string}[]} */
   const toolErrors = [];
   const call = async (name, args = {}) => {
     toolCalls.set(name, (toolCalls.get(name) ?? 0) + 1);
@@ -307,7 +225,6 @@ function recorder(mcp) {
   return { call, telemetry };
 }
 
-/** Find a top-level page's documentId by name (Blog, Projects are top-level). */
 async function findTopLevel(mcp, name) {
   const res = await mcp.call("list_tree");
   const top = Array.isArray(res.json) ? res.json : [];
@@ -315,17 +232,12 @@ async function findTopLevel(mcp, name) {
   return node?.documentId ?? null;
 }
 
-/* ------------------------------------------------------------------ *
- * CMS reads used by setup + invariants (via the MCP client directly).
- * ------------------------------------------------------------------ */
-/** Flat set of every page documentId currently in scope. */
 async function pageIdSet(mcp) {
   const res = await mcp.call("list_content", { kind: "page" });
   const pages = Array.isArray(res.json) ? res.json : [];
   return new Set(pages.map((p) => p.documentId).filter(Boolean));
 }
 
-/** Enabled locale codes + the default code. */
 async function localeInfo(mcp) {
   const res = await mcp.call("list_sites");
   const list = Array.isArray(res.json?.locales) ? res.json.locales : [];
@@ -334,16 +246,9 @@ async function localeInfo(mcp) {
   return { enabled: enabled.length ? enabled : ["en"], def };
 }
 
-/**
- * Inspect a document across locales: type, parentId, and per-locale
- * {status,name,urlPath,data}. Uses management get_content (returns the working
- * version with urlPath + type), one call per locale.
- * @returns {Promise<{type:string|null,parentId:string|null,variants:Record<string,any>}>}
- */
 async function inspectDoc(mcp, documentId, localeCodes) {
   let type = null;
   let parentId = null;
-  /** @type {Record<string, any>} */
   const variants = {};
   for (const code of localeCodes) {
     const r = await mcp.call("get_content", { documentId, locale: code });
@@ -356,7 +261,6 @@ async function inspectDoc(mcp, documentId, localeCodes) {
   return { documentId, type, parentId, variants };
 }
 
-/** find-or-create a list page (by name) that lists `listedType`. Setup only. */
 async function findOrCreateListPage(mcp, name, listedType, locale) {
   const pages = await mcp.call("list_content", { kind: "page" });
   const existing = (Array.isArray(pages.json) ? pages.json : []).find(
@@ -398,12 +302,7 @@ async function listedInvariant(mcp, info, parents, locale) {
   return [{ label: "visible on parent list (type === listedType)", pass, detail: pass ? `${info.type}` : `is ${info.type}, list shows ${listedType}` }];
 }
 
-/* ------------------------------------------------------------------ *
- * Universal outcome invariants — run on EVERY produced document.
- * `parents` caches inspected list-page parents (documentId -> info).
- * ------------------------------------------------------------------ */
 async function universalInvariants(mcp, info, parents) {
-  /** @type {{label:string,pass:boolean,detail:string}[]} */
   const checks = [];
   const add = (label, pass, detail = "") => checks.push({ label, pass, detail });
 
@@ -411,40 +310,28 @@ async function universalInvariants(mcp, info, parents) {
   const publishedVariants = present.filter((v) => v.status === "published");
   const anyVariant = publishedVariants[0] ?? present[0];
 
-  // real name — not the "Untitled" placeholder, not empty.
   const name = anyVariant?.name ?? "";
   add("real name (not 'Untitled')", !!name && !/^Untitled\b/i.test(name), name || "(empty)");
 
-  // published — a published variant exists.
   add(
     "published",
     publishedVariants.length > 0,
     publishedVariants.length ? `locales: ${publishedVariants.map((v) => v.locale).join(",")}` : "no published variant",
   );
 
-  // reachable — the published page resolves to a URL.
   const urlPath = publishedVariants.map((v) => v.urlPath).find((u) => typeof u === "string" && u.length > 0);
   add("reachable (urlPath ≠ null)", Boolean(urlPath), urlPath || "no urlPath on any published variant");
 
-  // complete — at least one non-empty content field.
   const data = anyVariant?.data ?? {};
   const hasContent = Object.values(data).some(isFilled);
   add("complete (has content)", hasContent, hasContent ? `${Object.keys(data).length} fields` : "all fields empty");
 
-  // SEO contract — a published page must deliver a complete seo block (real
-  // title + a schema.org @type). Read from DELIVERY (where seo is computed),
-  // published perspective.
   if (publishedVariants.length > 0) checks.push(await seoInvariant(info.documentId, publishedVariants[0].locale));
 
-  // visible where intended — under a list page, type must equal listedType.
   checks.push(...(await listedInvariant(mcp, info, parents, anyVariant?.locale ?? "en")));
   return checks;
 }
 
-/* ------------------------------------------------------------------ *
- * Scenarios — each maps to a real workflow this project has run.
- * `expect` adds scenario-specific assertions on top of the universal net.
- * ------------------------------------------------------------------ */
 function scenarios(stamp) {
   return [
     {
@@ -459,7 +346,6 @@ function scenarios(stamp) {
           "least one heading) about running AI models locally, set a one-sentence summary,",
           "and publish it.",
         ].join(" "),
-      // Deterministic transcript: the well-behaved path a correct agent takes.
       script: async (mcp, _loc, title) => {
         const rec = recorder(mcp);
         const blog = await findTopLevel(mcp, "Blog");
@@ -478,8 +364,6 @@ function scenarios(stamp) {
     {
       id: "projects",
       title: `Eval project ${stamp}`,
-      // The 2026-06-07 incident: "an article per repo under Projects". Projects
-      // lists ArticlePage; the agent must NOT leave BlogPosts that never appear.
       setup: async (mcp, loc) => ({ projectsId: await findOrCreateListPage(mcp, "Projects", "ArticlePage", loc.def) }),
       task: (title) =>
         [
@@ -487,10 +371,6 @@ function scenarios(stamp) {
           "small open-source project. Find the Projects page with the tree tool, create the",
           "article as its child with a markdown body and a one-sentence summary, and publish it.",
         ].join(" "),
-      // OMIT the type → it must inherit the parent's listedType (ArticlePage).
-      // If that inheritance regresses, create errors → no doc → scenario fails.
-      // If the mismatch guard regresses, an explicit BlogPost would slip through
-      // → the "visible where meant" invariant fails. Either way: caught.
       script: async (mcp, _loc, title) => {
         const rec = recorder(mcp);
         const projects = await findTopLevel(mcp, "Projects");
@@ -508,8 +388,6 @@ function scenarios(stamp) {
     {
       id: "norwegian",
       title: `Eval norsk ${stamp}`,
-      // The 2026-06-07 incident: Norwegian content must land on the nb branch,
-      // not the English (default) one.
       setup: async () => ({}),
       task: (title) =>
         [
@@ -518,9 +396,6 @@ function scenarios(stamp) {
           "minst én overskrift, om japansk interiørdesign, og en sammendrags-setning.",
           "Finn Blog-siden med tree-verktøyet, opprett artikkelen under den, og publiser den.",
         ].join(" "),
-      // Norwegian content created and published on the nb branch — the right
-      // branch. (Note: the seeded Blog lists BlogPost, so the title here is the
-      // listed type; we create a BlogPost in nb.)
       script: async (mcp, _loc, title) => {
         const rec = recorder(mcp);
         const blog = await findTopLevel(mcp, "Blog");
@@ -539,8 +414,6 @@ function scenarios(stamp) {
     {
       id: "ab-test",
       title: `Eval AB ${stamp}`,
-      // The experiments toolset (#125): set up, start and read an A/B test. It
-      // makes no page, so it brings its own checks of the resulting state.
       toolsets: "content,experiments",
       setup: async () => {
         await endLiveExperiments(await findTopLevel(harness, "Home"));
@@ -592,7 +465,6 @@ function experimentChecks(exp, title) {
   ];
 }
 
-/** End any live experiment on a page, so each run starts from the control. */
 async function endLiveExperiments(documentId) {
   if (!documentId) return;
   for (const status of ["running", "paused", "draft"]) {
@@ -601,17 +473,13 @@ async function endLiveExperiments(documentId) {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * Run one scenario: snapshot → setup → agent → discover → invariants.
- * ------------------------------------------------------------------ */
 async function runScenario(mcp, tools, scenario, loc) {
   await scenario.setup(mcp, loc);
   if (scenario.check) {
     const telemetry = MOCK ? await scenario.script(mcp, loc, scenario.title) : await runAgent(mcp, tools, scenario.task(scenario.title));
     return { scenario, telemetry, docResults: [{ documentId: scenario.id, checks: await scenario.check(scenario.title) }], produced: [], producedEnough: true };
   }
-  // setup may have created the parent list page — snapshot AFTER setup so it
-  // is excluded from "produced by the model".
+  // Why: The snapshot must come after setup, or the parent page setup creates is counted as the model's work.
   const afterSetup = await pageIdSet(mcp);
 
   const telemetry = MOCK
@@ -621,14 +489,12 @@ async function runScenario(mcp, tools, scenario, loc) {
   const after = await pageIdSet(mcp);
   const produced = [...after].filter((id) => !afterSetup.has(id));
 
-  /** @type {{documentId:string,checks:any[]}[]} */
   const docResults = [];
   const parents = new Map();
   for (const id of produced) {
     const info = await inspectDoc(mcp, id, loc.enabled);
     const checks = await universalInvariants(mcp, info, parents);
 
-    // Scenario-specific assertions.
     if (scenario.expect?.parentName) {
       const p = info.parentId ? await inspectDoc(mcp, info.parentId, [loc.def]) : { variants: {} };
       const pName = Object.values(p.variants)[0]?.name ?? "";
@@ -653,9 +519,6 @@ async function runScenario(mcp, tools, scenario, loc) {
   return { scenario, telemetry, docResults, produced, producedEnough };
 }
 
-/* ------------------------------------------------------------------ *
- * Scorecard
- * ------------------------------------------------------------------ */
 function printScenario(result, dryRun) {
   const { scenario, telemetry, docResults, produced, producedEnough } = result;
   const line = "─".repeat(70);
@@ -688,16 +551,10 @@ function printScenario(result, dryRun) {
   return pass;
 }
 
-/* ------------------------------------------------------------------ *
- * Main
- * ------------------------------------------------------------------ */
-/** Every-toolset client for the harness's own checks (delivered output); set in main. */
 let harness;
 
 async function main() {
   const stamp = new Date().toISOString().slice(0, 19);
-  // The agent sees the DEFAULT listing (the content toolset), exactly what a
-  // fresh connection gets; the harness reads delivery with every toolset.
   const env = { DATABASE_URL, MCP_EMAIL, MCP_PASSWORD, MCP_HTTP_PORT: "", MCP_TOKEN: "" };
   const mcp = new McpClient({ ...env, PAPERBOY_TOOLSETS: "" });
   harness = new McpClient({ ...env, PAPERBOY_TOOLSETS: "all" });
@@ -722,7 +579,6 @@ async function main() {
     if (DRY_RUN) {
       console.log(`[eval] DRY RUN — ${tools.length} tools, locales=${loc.enabled.join(",")} (default ${loc.def}).`);
       console.log(`[eval] scenarios: ${all.map((s) => s.id).join(", ")}`);
-      // Prove setup + plumbing without the model.
       for (const s of all) {
         const ctx = (await s.setup(mcp, loc)) ?? {};
         console.log(`  setup[${s.id}] -> ${JSON.stringify(ctx)}`);
@@ -743,7 +599,6 @@ async function main() {
         results.push(await runScenario(mcp, tools, s, loc));
         continue;
       }
-      // A scenario that needs more than the default listing gets its own connection.
       const extra = new McpClient({ ...env, PAPERBOY_TOOLSETS: s.toolsets });
       try {
         await extra.initialize();
@@ -770,5 +625,4 @@ async function main() {
   }
 }
 
-// main() handles all its own errors and calls process.exit; nothing to await.
 void main();

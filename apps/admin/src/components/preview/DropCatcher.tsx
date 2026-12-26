@@ -1,11 +1,5 @@
 import { DRAG_MIME, dragAtMessage, dropAtMessage } from "@paperboycms/preview/protocol";
 
-/**
- * Drop catcher: a cross-origin preview iframe can't receive the parent's
- * drag events, so while a block is being dragged we overlay the stage,
- * accept the drop here, and forward the pointer (in iframe coords) to
- * the bridge to hit-test + insert. Only present during a drag.
- */
 export function DropCatcher({
   payload: dragged,
   stageRef,
@@ -36,7 +30,7 @@ export function DropCatcher({
         const r = stageRef.current?.getBoundingClientRect();
         let payload: unknown = dragged;
         const raw = e.dataTransfer.getData(DRAG_MIME);
-        if (raw) { try { payload = JSON.parse(raw); } catch { /* fall back to broadcast payload */ } }
+        if (raw) { try { payload = JSON.parse(raw); } catch { /* Why: An unreadable payload falls back to the one broadcast when the drag started. */ } }
         if (r) postToPreview(dropAtMessage((e.clientX - r.left - tx) / scale, (e.clientY - r.top) / scale, payload));
         onDropped();
       }}

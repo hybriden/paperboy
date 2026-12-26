@@ -6,16 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { MCP_DIR } from "./mcp-stdio-client.js";
 
-/**
- * The MCP server as an OAuth protected resource (the MCP authorization spec).
- *
- * Booted WITHOUT an MCP_TOKEN: in HTTP mode with OAuth configured there is no
- * process identity any more — every request acts as the user whose token it
- * presents, confined to the site that user chose at consent. A 401 tells the
- * client where the protected-resource metadata lives, which is how an MCP
- * client discovers the authorization server in the first place.
- */
-
 const PUBLIC_URL = "https://cms.example.org";
 const MCP_URL = `${PUBLIC_URL}/mcp`;
 const REDIRECT = "https://client.example.net/callback";
@@ -75,7 +65,7 @@ class Client {
     try {
       json = JSON.parse(text);
     } catch {
-      /* not JSON */
+      // Why: Tool errors come back as plain text, so json stays null and the caller reads the text.
     }
     return { text, isError: Boolean(body.result?.isError), json };
   }
@@ -89,7 +79,6 @@ describe("MCP over HTTP with OAuth (no MCP_TOKEN, per-user identity)", () => {
   let clientId: string;
   let brandB: string;
 
-  /** The whole OAuth dance through the real API routes → an access token. */
   async function connect(who: typeof admin, siteId: string | null): Promise<{ access_token: string; refresh_token: string }> {
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -136,8 +125,6 @@ describe("MCP over HTTP with OAuth (no MCP_TOKEN, per-user identity)", () => {
   it("each token acts as ITS user: an Editor's connection can't manage users, an Admin's can", async () => {
     const ed = new Client((await connect(editor, null)).access_token);
     await ed.init();
-    // An Editor's session is not offered user management at all (tools are
-    // listed per the user's role), so the call is refused as an unknown tool.
     const denied = await ed.call("list_users");
     expect(denied.isError).toBe(true);
     expect(denied.text).toMatch(/Tool list_users not found/);
@@ -156,7 +143,6 @@ describe("MCP over HTTP with OAuth (no MCP_TOKEN, per-user identity)", () => {
     expect(sites.json).toMatchObject({ tokenScopedTo: brandB });
     const escape = await c.call("list_content", { kind: "page", site: "default" });
     expect(escape.isError).toBe(true);
-    // Instance-wide changes need a connection to every site.
     const create = await c.call("create_user", { email: "scoped-oauth@paperboy.test", name: "X", password: "Scoped!Passw0rd1", roles: ["Viewer"] });
     expect(create.isError).toBe(true);
     expect(create.text).toMatch(/every site/i);

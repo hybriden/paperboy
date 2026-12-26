@@ -1,12 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { type Page, expect, test } from "@playwright/test";
 
-/**
- * A ONE-SITE Admin (#130): an every-site Admin gives someone Admin in one site;
- * signed in, they run that site's users and settings but never reach the
- * instance tabs (sites, AI, agent access, type templates) nor delete accounts.
- */
-
 const run = randomBytes(3).toString("hex");
 const SITE = `E2E Brand ${run}`;
 const SITE_ADMIN = { email: `site-admin-${run}@paperboy.test`, password: "SiteAdmin!Passw0rd" };
@@ -57,19 +51,17 @@ test("a one-site Admin runs their site's users but never the instance", async ({
   await expect(page.getByText(`The people who work in ${SITE}`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
 
-  // A brand-new account, Editor in this site.
   const editor = `site-editor-${run}@paperboy.test`;
   await page.getByRole("button", { name: "Add user" }).click();
   let dlg = page.getByRole("dialog", { name: `Add a user to ${SITE}` });
   await dlg.getByLabel("Email").fill(editor);
   await dlg.getByLabel("Name").fill("Site Editor");
   await dlg.getByLabel("Temporary password").fill("SiteEditor!Passw0rd");
-  await dlg.getByRole("group", { name: `Roles in ${SITE}` }).getByRole("button", { name: "Author" }).click(); // off (the default)
+  await dlg.getByRole("group", { name: `Roles in ${SITE}` }).getByRole("button", { name: "Author" }).click();
   await dlg.getByRole("group", { name: `Roles in ${SITE}` }).getByRole("button", { name: "Editor" }).click();
   await dlg.getByRole("button", { name: "Add user" }).click();
   await expect(page.getByText(editor)).toBeVisible();
 
-  // An existing account is added by email alone; its account fields stay locked.
   await page.getByRole("button", { name: "Add user" }).click();
   dlg = page.getByRole("dialog", { name: `Add a user to ${SITE}` });
   await dlg.getByLabel("Email").fill("viewer@paperboy.test");
@@ -82,7 +74,6 @@ test("a one-site Admin runs their site's users but never the instance", async ({
   await expect(dlg.getByLabel("Name")).toBeDisabled();
   await dlg.getByRole("button", { name: "Cancel" }).click();
 
-  // Their audit log holds what they did here.
   await nav.getByRole("button", { name: "Audit log", exact: true }).click();
   await expect(page.getByText("user.create").first()).toBeVisible();
 });

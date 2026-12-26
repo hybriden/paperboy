@@ -14,26 +14,6 @@ import { contentType, typeTemplate } from "./schema.js";
 import { applyContentTypeUpdate, createContentType, getContentType } from "./content.js";
 import { announceDeliveryChange } from "./webhooks.js";
 
-/**
- * The content-type template collection: named, reusable ContentTypeDef recipes.
- * A template's `name` is the content type name it materialises by default —
- * the same identity/content-type table relationship, stored separately so a
- * type can be deleted and recreated from the template, or kept around as a
- * starter (e.g. for a fresh site). RBAC mirrors content types (require
- * "contenttype.manage" server-side; deny-by-default).
- *
- * Two origins, one collection:
- *  - BUILT-IN templates (BUILTIN_TYPE_TEMPLATES in packages/shared) ship with
- *    the product on every instance, read-only — their names are reserved.
- *    Customising one = duplicate it under a new name (or tweak in the editor
- *    before creating the type).
- *  - STORED templates (the type_template table) are the user's own recipes,
- *    full CRUD. A stored row that predates the reserved-name rule shadows the
- *    built-in of the same name until it is deleted.
- */
-
-/** A stored row shadows the built-in of the same name (legacy grace — new rows
- *  can't claim built-in names). */
 function mergeWithBuiltins(stored: ContentTypeDef[]): ContentTypeDef[] {
   const storedNames = new Set(stored.map((t) => t.name));
   const builtins = BUILTIN_TYPE_TEMPLATES.filter((t) => !storedNames.has(t.name)).map((t) =>
@@ -47,7 +27,6 @@ function mergeWithBuiltins(stored: ContentTypeDef[]): ContentTypeDef[] {
 
 export async function listTypeTemplates(db: Queryable): Promise<ContentTypeDef[]> {
   const rows = await db.select().from(typeTemplate).orderBy(asc(typeTemplate.name));
-  // Same read chokepoint as content types: normalise stored shape + inject SEO.
   return mergeWithBuiltins(rows.map((r) => parseStoredContentTypeDef(r.definition)));
 }
 
@@ -56,12 +35,10 @@ export async function getTypeTemplate(db: Queryable, name: string): Promise<Cont
   if (rows[0]) return parseStoredContentTypeDef(rows[0].definition);
   const builtin = BUILTIN_TYPE_TEMPLATES.find((t) => t.name === name);
   if (builtin) return parseStoredContentTypeDef(builtin);
-  // Self-teaching (agent-API rule 2): hand the caller the real names to retry with.
   const all = (await listTypeTemplates(db)).map((t) => t.name);
   throw Errors.notFound(`Type template '${name}' (available: ${all.length ? all.join(", ") : "none"})`);
 }
 
-/** Admin-only: save a new template. The body must already be schema-valid. */
 export async function createTypeTemplate(
   db: Database,
   ctx: AccessContext,
@@ -76,8 +53,6 @@ export async function createTypeTemplate(
   }
   const existing = await db.select().from(typeTemplate).where(eq(typeTemplate.name, def.name)).limit(1);
   if (existing[0]) throw Errors.conflict(`Type template '${def.name}' already exists`);
-  // The reserved SEO group is system-managed (stripped at write, injected on
-  // read) — exactly like content_type, so a template can never drift from it.
   const stored = toStoredDefinition(def);
   await db.insert(typeTemplate).values({
     name: stored.name,
@@ -90,11 +65,6 @@ export async function createTypeTemplate(
   return parseStoredContentTypeDef(stored);
 }
 
-/**
- * Admin-only: update a template. `name` and `kind` are immutable (name is the
- * key instantiate targets; kind mismatch would 409 on instantiation anyway).
- * Built-ins are read-only — only a stored row can be updated.
- */
 export async function updateTypeTemplate(
   db: Database,
   ctx: AccessContext,
@@ -123,10 +93,6 @@ export async function updateTypeTemplate(
   return { next: parseStoredContentTypeDef(stored), prev };
 }
 
-/** Admin-only: delete a template. Instantiated types are independent — deleting
- *  the recipe never touches the types (or their content) created from it.
- *  Built-ins can't be deleted; a legacy stored row shadowing one can (the
- *  built-in resurfaces). */
 export async function deleteTypeTemplate(db: Database, ctx: AccessContext, name: string): Promise<void> {
   requirePermission(ctx, "contenttype.manage");
   const rows = await db.select().from(typeTemplate).where(eq(typeTemplate.name, name)).limit(1);
@@ -140,35 +106,12 @@ export async function deleteTypeTemplate(db: Database, ctx: AccessContext, name:
 }
 
 export interface InstantiateResult {
-  /** The resulting content type (with the reserved SEO group, as read). */
   type: ContentTypeDef;
-  /** The type name it materialised under (asName may differ from the template). */
   name: string;
-  /** "created" = new type, "updated" = existing type overwritten from the template. */
   action: "created" | "updated";
-  /** Only when withBlocks: what happened to the block types the template's
-   *  content areas reference. */
   blocks?: { created: string[]; existing: string[]; missing: string[] };
 }
 
-/**
- * Admin-only: materialise a template into a real content type.
- *
- * Default target is the template's own name (it's a recipe FOR that type).
- * `asName` targets a different (new) type name instead — one recipe, many
- * variants. If the target type already exists this REFUSES with 409 unless
- * `updateExisting: true` (rule #1: a destructive overwrite must be explicit,
- * and the error says exactly how to make it happen). Overwriting runs through
- * the SAME updateContentType chokepoint as an ordinary type edit — kind
- * mismatch 409s, existing content keeps its rows (fields are re-shaped, not
- * migrated, exactly like a normal rename/retype — the UI documents that).
- *
- * `withBlocks` also creates the BLOCK types the template's content areas
- * allow-list (recursively — an FAQ page pulls in its topic and question
- * blocks), so one instantiation yields a working set. Existing types are left
- * untouched (never overwritten); names with no template are reported back as
- * `missing`.
- */
 export interface InstantiateOptions {
   updateExisting?: boolean;
   asName?: string;
@@ -185,12 +128,8 @@ export async function instantiateTypeTemplate(
   const template = await getTypeTemplate(db, templateName);
   let def = template;
   if (opts.asName && opts.asName !== template.name) {
-    // Rename + re-validate: an invalid target name must 422 with the format
-    // spelled out, not persist a broken type row.
     def = ContentTypeDefOrReject({ ...template, name: opts.asName }, templateName);
   }
-  // One transaction: a set that fails halfway (a referenced block template that
-  // turns out invalid) must not leave a partial type family installed.
   const instantiated = await db.transaction(async (tx) => {
     const existing = await tx.select({ id: contentType.id }).from(contentType).where(eq(contentType.name, def.name)).limit(1);
     let result: InstantiateResult;
@@ -215,7 +154,6 @@ export async function instantiateTypeTemplate(
   return instantiated;
 }
 
-/** Block type names a definition's content areas allow-list. */
 function referencedBlockNames(def: ContentTypeDef): string[] {
   const names = new Set<string>();
   for (const f of def.fields) {
@@ -225,7 +163,6 @@ function referencedBlockNames(def: ContentTypeDef): string[] {
   return [...names];
 }
 
-/** Create the block types a definition references (recursively), create-only. */
 async function instantiateReferencedBlocks(
   db: Queryable,
   ctx: AccessContext,
@@ -248,9 +185,6 @@ async function instantiateReferencedBlocks(
     const already = await db.select({ id: contentType.id }).from(contentType).where(eq(contentType.name, name)).limit(1);
     if (already[0]) {
       existing.push(name);
-      // The type exists, but ITS content areas may still reference missing
-      // blocks (e.g. FaqTopicBlock created earlier, QuestionBlock not) —
-      // follow the existing type's own definition so the set completes.
       enqueue(referencedBlockNames(await getContentType(db, name)));
       continue;
     }
@@ -258,13 +192,12 @@ async function instantiateReferencedBlocks(
     try {
       tpl = await getTypeTemplate(db, name);
     } catch (err) {
-      // Only "no such template" means missing; a database failure must surface.
       if (!(err instanceof AppError && err.status === 404)) throw err;
-      missing.push(name); // an allowedBlocks hint with no template behind it
+      missing.push(name);
       continue;
     }
     if (tpl.kind !== "block") {
-      missing.push(name); // allowedBlocks must name block types
+      missing.push(name);
       continue;
     }
     await createContentType(db, ctx, tpl);
@@ -274,8 +207,6 @@ async function instantiateReferencedBlocks(
   return { created, existing, missing };
 }
 
-/** Export the (merged) collection, optionally filtered by name — self-teaching
- *  404 when a requested name doesn't exist. */
 export async function exportTypeTemplates(db: Database, names?: string[]): Promise<ContentTypeDef[]> {
   const all = await listTypeTemplates(db);
   if (!names || names.length === 0) return all;
@@ -295,14 +226,6 @@ export interface ImportResult {
   skipped: { name: string; reason: string }[];
 }
 
-/**
- * Admin-only: import templates (from an export document). Per-template
- * outcome, never all-or-nothing: new names are created; existing stored
- * templates are skipped unless `overwrite` (then updated through the same
- * chokepoint as a manual edit — kind stays immutable); built-in names are
- * always skipped (they ship with every instance). Every skip carries the
- * reason, so the caller can see exactly what to change (rule #2).
- */
 export async function importTypeTemplates(
   db: Database,
   ctx: AccessContext,
@@ -330,15 +253,12 @@ export async function importTypeTemplates(
         result.created.push(def.name);
       }
     } catch (e) {
-      // e.g. kind mismatch on overwrite — keep importing the rest, report why.
       result.skipped.push({ name: def.name, reason: e instanceof Error ? e.message : String(e) });
     }
   }
   return result;
 }
 
-/** Validate a renamed definition, turning schema failures into the
- *  self-teaching bad-request the rest of the API uses (naming the rule). */
 function ContentTypeDefOrReject(def: unknown, templateName: string): ContentTypeDef {
   try {
     return toStoredDefinition(ContentTypeDef.parse(def));

@@ -1,25 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Two editors on one document must not silently destroy each other's work.
- *
- * `updateContent` mutates the single working draft IN PLACE, and `PUT
- * /manage/content/:id` carries no notion of which version the caller was looking
- * at. The admin editor autosaves the WHOLE `data` map from the snapshot it loaded
- * on mount and never re-reads it, so:
- *
- *   A opens the page → B opens it, writes `seoNotes`, saves → A types in
- *   `heading` and autosaves → B's `seoNotes` is gone.
- *
- * Nothing reports it. The draft row was overwritten rather than superseded, so
- * B's text is not in version history either — it is unrecoverable, and B only
- * finds out by noticing. The same path silently discards an MCP agent's write
- * (and clears the `needsReview` flag that was the human's signal to look).
- *
- * The fix is a revision token: read it with the content, send it back on write,
- * and get a 409 instead of a clobber when the draft moved underneath you.
- */
 describe("optimistic concurrency on the working draft", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -68,23 +49,19 @@ describe("optimistic concurrency on the working draft", () => {
 
     const res = await write(id, { data: { heading: "First" }, revision: before.revision });
     expect(res.statusCode, res.body).toBe(200);
-    // The token must MOVE on every write, or a stale one keeps validating.
     expect((await read(id)).revision).not.toBe(before.revision);
   });
 
   it("REFUSES a write from a stale snapshot instead of clobbering", async () => {
     const id = await newPage("Concurrency Lost Update");
-    const stale = await read(id); // editor A loads the page
+    const stale = await read(id);
 
-    // Editor B loads, writes seoNotes, saves.
     const b = await read(id);
     expect(await write(id, { data: { seoNotes: "B's research" }, revision: b.revision }).then((r) => r.statusCode)).toBe(200);
 
-    // Editor A autosaves its FULL data map, still holding the pre-B snapshot.
     const res = await write(id, { data: { heading: "A's title" }, revision: stale.revision });
     expect(res.statusCode, "a stale full-replace must not succeed").toBe(409);
 
-    // B's work survived.
     expect((await read(id)).data.seoNotes).toBe("B's research");
   });
 
@@ -111,8 +88,6 @@ describe("optimistic concurrency on the working draft", () => {
   });
 
   it("stays backwards compatible: a caller that sends no revision still writes", async () => {
-    // The published Management API contract and every existing MCP/script client
-    // omit it. Refusing those would be a breaking change; they keep last-write-wins.
     const id = await newPage("Concurrency Optional");
     const res = await write(id, { data: { heading: "no token" } });
     expect(res.statusCode, res.body).toBe(200);
@@ -123,8 +98,6 @@ describe("optimistic concurrency on the working draft", () => {
     const stale = await read(id);
     await write(id, { data: { seoNotes: "keep me" }, revision: stale.revision });
 
-    // merge:true re-reads the working draft, so a stale token is not a hazard for
-    // the fields the caller didn't send — but it must still refuse if asked to check.
     const res = await write(id, { data: { heading: "merged" }, merge: true });
     expect(res.statusCode, res.body).toBe(200);
     const after = await read(id);

@@ -22,7 +22,6 @@ describe("Languages admin (locale CRUD, contenttype.manage)", () => {
     const noCsrf = await s.app.inject({ method: "POST", url: "/api/v1/manage/locales", headers: { cookie: admin.cookie, origin: "http://localhost:8090" }, payload: { code: "de", displayName: "Deutsch" } });
     expect(noCsrf.statusCode).toBe(403);
 
-    // The management list itself is gated too.
     const allDenied = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: editor.cookie } });
     expect(allDenied.statusCode).toBe(403);
   });
@@ -36,19 +35,15 @@ describe("Languages admin (locale CRUD, contenttype.manage)", () => {
     const de = find(all.json<Loc[]>(), "de");
     expect(de).toMatchObject({ displayName: "Deutsch", enabled: true, isDefault: false, fallbackLocaleCode: "en" });
 
-    // Visible in the live (enabled-only) list every editor consumes.
     const live = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales", headers: { cookie: admin.cookie } });
     expect(live.json<Loc[]>().some((l) => l.code === "de")).toBe(true);
   });
 
   it("validates code, duplicates and fallbacks", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // Too short → Zod (422); bad format but valid length → db guard (400).
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/locales", headers: authHeaders(admin), payload: { code: "x", displayName: "X" } })).statusCode).toBe(422);
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/locales", headers: authHeaders(admin), payload: { code: "de DE", displayName: "Bad" } })).statusCode).toBe(400);
-    // Duplicate of the one we just created.
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/locales", headers: authHeaders(admin), payload: { code: "de", displayName: "Dup" } })).statusCode).toBe(409);
-    // Fallback to self / to a non-existent locale.
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/locales", headers: authHeaders(admin), payload: { code: "fr", displayName: "Français", fallbackLocaleCode: "fr" } })).statusCode).toBe(400);
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/locales", headers: authHeaders(admin), payload: { code: "fr", displayName: "Français", fallbackLocaleCode: "zz" } })).statusCode).toBe(400);
   });
@@ -63,20 +58,16 @@ describe("Languages admin (locale CRUD, contenttype.manage)", () => {
 
     const all = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: admin.cookie } });
     expect(find(all.json<Loc[]>(), "de")).toMatchObject({ displayName: "German", fallbackLocaleCode: null, enabled: false });
-    // Disabled → absent from the live list.
     const live = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales", headers: { cookie: admin.cookie } });
     expect(live.json<Loc[]>().some((l) => l.code === "de")).toBe(false);
 
-    // Re-enable so the delete test exercises an enabled, content-free locale.
     expect((await s.app.inject({ method: "PATCH", url: "/api/v1/manage/locales/de", headers: authHeaders(admin), payload: { enabled: true } })).statusCode).toBe(200);
   });
 
   it("protects the default language and content-bearing languages", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // Default ("en") can't be disabled or deleted.
     expect((await s.app.inject({ method: "PATCH", url: "/api/v1/manage/locales/en", headers: authHeaders(admin), payload: { enabled: false } })).statusCode).toBe(409);
     expect((await s.app.inject({ method: "DELETE", url: "/api/v1/manage/locales/en", headers: authHeaders(admin) })).statusCode).toBe(409);
-    // "nb" is non-default but the seed home page has an nb version → blocked.
     expect((await s.app.inject({ method: "DELETE", url: "/api/v1/manage/locales/nb", headers: authHeaders(admin) })).statusCode).toBe(409);
   });
 
@@ -95,11 +86,8 @@ describe("Languages admin (locale CRUD, contenttype.manage)", () => {
 
     expect((await setDefault("nb")).statusCode).toBe(200);
     expect((await list()).filter((l) => l.isDefault).map((l) => l.code)).toEqual(["nb"]);
-    // The old default is an ordinary language now: it can be disabled.
     expect((await s.app.inject({ method: "PATCH", url: "/api/v1/manage/locales/en", headers: authHeaders(admin), payload: { enabled: false } })).statusCode).toBe(200);
-    // A disabled language can't become the default (editors would open in a language nobody sees).
     expect((await setDefault("en")).statusCode).toBe(409);
-    // "Not default" isn't a thing you set — you pick the new default instead.
     expect((await s.app.inject({ method: "PATCH", url: "/api/v1/manage/locales/nb", headers: authHeaders(admin), payload: { isDefault: false } })).statusCode).toBe(422);
 
     expect((await s.app.inject({ method: "PATCH", url: "/api/v1/manage/locales/en", headers: authHeaders(admin), payload: { enabled: true } })).statusCode).toBe(200);

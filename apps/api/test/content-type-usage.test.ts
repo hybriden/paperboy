@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/** Content-type usage counts: standalone items + inline block embedding. */
 describe("content-type usage", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -19,10 +18,8 @@ describe("content-type usage", () => {
     expect(res.statusCode).toBe(200);
     const u = res.json<Record<string, { items: number; inlineIn: number }>>();
 
-    // The seed has a LandingPage (Home) and BlogPosts — standalone items.
     expect(u.LandingPage?.items ?? 0).toBeGreaterThanOrEqual(1);
     expect(u.BlogPost?.items ?? 0).toBeGreaterThanOrEqual(2);
-    // Home embeds HeroBlock + CardBlock + ListBlock inline in its mainArea.
     expect(u.HeroBlock?.inlineIn ?? 0).toBeGreaterThanOrEqual(1);
     expect(u.ListBlock?.inlineIn ?? 0).toBeGreaterThanOrEqual(1);
   });
@@ -34,12 +31,10 @@ describe("content-type usage", () => {
 
   it("refuses to delete a type that is in use, but deletes an unused one", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // BlogPost has items → delete must be refused (409).
     const inUse = await s.app.inject({ method: "DELETE", url: "/api/v1/manage/content-types/BlogPost", headers: authHeaders(admin) });
     expect(inUse.statusCode).toBe(409);
     expect(inUse.json().message).toMatch(/in use/i);
 
-    // A fresh, unused type → deletes cleanly.
     await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content-types",
@@ -71,7 +66,6 @@ describe("content-type usage", () => {
     const id = page.json().documentId as string;
     const publish = () => s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(admin) });
     expect((await publish()).statusCode).toBe(200);
-    // v2 drops the block; v1 (which embeds it) becomes history.
     const emptied = await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(admin), payload: { data: { body: [] } } });
     expect(emptied.statusCode, emptied.body).toBe(200);
     expect((await publish()).statusCode).toBe(200);

@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-// The standalone block preview route is EDITOR CHROME: without preview
-// credentials it must 404 — before any delivery fetch — or drafts leak by
-// documentId enumeration on the public site. This pins the gate's order.
-
 vi.mock("next/headers", () => ({
   draftMode: async () => ({ isEnabled: false }),
 }));
@@ -44,8 +40,6 @@ describe("standalone block preview route — auth gate", () => {
   });
 
   it("with valid credentials it fetches through the PREVIEW client (drafts perspective)", async () => {
-    // The dev default secret verifies outside production — the same path a
-    // local editor uses.
     vi.mocked(fetchById).mockResolvedValueOnce({
       documentId: "blk1",
       type: "HeroBlock",
@@ -80,8 +74,6 @@ describe("standalone block preview route — auth gate", () => {
       fieldTypes: {},
       seo: null,
     } as never);
-    // Key-completeness: a field the renderer starts reading off resolved
-    // shared entries must be mapped here too, or standalone drifts from inline.
     expect(Object.keys(b.content ?? {}).sort()).toEqual(
       ["data", "documentId", "fieldTypes", "form", "kind", "name", "type", "urlPath"].sort(),
     );

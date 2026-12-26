@@ -2,9 +2,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it } from "vitest";
 import { makeMcpHttpHandler, sweepIdleSessions } from "../../../apps/mcp/src/http-handler.js";
 
-// S2-H4: the MCP HTTP auth check (bearerOk) issues a DB query for non-boot tokens.
-// If that rejects, the handler must degrade to a sanitized 500 — not escape as an
-// unhandledRejection that hangs the socket / can tear down the long-lived process.
 function fakeRes() {
   return {
     statusCode: 0,
@@ -64,17 +61,17 @@ describe("sweepIdleSessions", () => {
     const lastSeen = new Map<string, number>([["a", 0], ["b", 9_000]]);
     const closed = sweepIdleSessions(sessions, lastSeen, 10_000, 5_000, 100);
     expect(closed).toBe(1);
-    expect(sessions.has("a")).toBe(false); // idle 10s > 5s window → closed
+    expect(sessions.has("a")).toBe(false);
     expect(a.closed).toBe(true);
-    expect(sessions.has("b")).toBe(true);  // idle 1s → kept
+    expect(sessions.has("b")).toBe(true);
     expect(lastSeen.has("a")).toBe(false);
   });
   it("evicts the oldest-seen down to the ceiling", () => {
     const s = new Map(Array.from({ length: 5 }, (_, i) => [`s${i}`, mk()] as const));
     const lastSeen = new Map(Array.from({ length: 5 }, (_, i) => [`s${i}`, i * 1000] as const));
-    const closed = sweepIdleSessions(s, lastSeen, 4000, 60_000, 3); // idle window not hit; cap=3
+    const closed = sweepIdleSessions(s, lastSeen, 4000, 60_000, 3);
     expect(closed).toBe(2);
-    expect(s.has("s0")).toBe(false); // oldest two evicted
+    expect(s.has("s0")).toBe(false);
     expect(s.has("s1")).toBe(false);
     expect(s.size).toBe(3);
   });

@@ -1,23 +1,13 @@
 import { trimTrailingSlashes } from "./url.js";
 import { z } from "zod";
 
-/**
- * Redirects: the pure half (no I/O) — path normalization, the delivered
- * manifest's shape, and the matcher a frontend runs against it. The CMS stores
- * the rules (packages/db/src/redirects.ts); the frontend applies them, and only
- * where no published page answers the request. docs/plans/2026-10-15-redirects.md has the why.
- *
- * `@paperboycms/client` ships its own copy of `matchRedirect` (it is published
- * and dependency-free); `client-redirects.test.ts` pins the two together, the
- * same arrangement as the preview-token pair.
- */
+// Why: The published client has its own copy of the matcher, and the two must stay identical.
 
 export const REDIRECT_STATUSES = [301, 302, 307, 308, 410] as const;
 export type RedirectStatus = (typeof REDIRECT_STATUSES)[number];
 export const RedirectOrigin = z.enum(["manual", "auto", "import"]);
 export type RedirectOrigin = z.infer<typeof RedirectOrigin>;
 
-/** How a frontend prefixes locales in its URLs (site.locale_prefix). */
 export const LocalePrefix = z.enum(["always", "except-default"]);
 export type LocalePrefix = z.infer<typeof LocalePrefix>;
 
@@ -26,35 +16,23 @@ export interface SiteUrlScheme {
   defaultLocale: string;
 }
 
-/** The path a visitor requests for a page: "/nb/om-oss", or "/om-oss" for the
- *  default locale under 'except-default'. A start page's urlPath is "/". */
 export function sitePath(urlPath: string, locale: string, scheme: SiteUrlScheme): string {
   const path = urlPath === "/" ? "" : urlPath;
   if (scheme.localePrefix === "except-default" && locale === scheme.defaultLocale) return path || "/";
   return `/${locale}${path}`;
 }
 
-/**
- * The canonical form every source path is stored and matched in: decoded,
- * lowercase, one leading slash, no trailing slash (except "/"), no duplicate
- * slashes, no query or fragment. "/Om-Oss/" and "/om-oss" are the same rule.
- */
 export function normalizePath(raw: string): string {
   let path = raw.split(/[?#]/)[0] ?? "";
   try {
     path = decodeURIComponent(path);
   } catch {
-    /* a malformed escape is matched as written */
+    // Why: A malformed escape is matched as written.
   }
   path = `/${path}`.replace(/\/{2,}/g, "/").toLowerCase();
   return path.length > 1 ? trimTrailingSlashes(path) : path;
 }
 
-/**
- * A source as an editor types it: a path ("/old-page/"), a prefix ("/blog/*")
- * or a full URL on the old site ("https://www.example.com/old/"), which is
- * reduced to its path. Returns a self-teaching error instead of guessing.
- */
 export function parseRedirectSource(raw: string): { path: string; match: "exact" | "prefix" } | { error: string } {
   let input = raw.trim();
   if (!input) return { error: 'Source is required — a path like "/old-page" or a prefix like "/blog/*".' };
@@ -80,12 +58,10 @@ export function parseRedirectSource(raw: string): { path: string; match: "exact"
   return { path, match };
 }
 
-/** "/blog/*" for a prefix rule, the path itself otherwise — how a source is shown and exported. */
 export function formatRedirectSource(path: string, match: "exact" | "prefix"): string {
   return match === "prefix" ? `${path === "/" ? "" : path}/*` : path;
 }
 
-/** A target as typed: an internal path, or an absolute http(s) URL. */
 export function parseRedirectTarget(raw: string): { path: string } | { url: string } | { error: string } {
   const input = raw.trim();
   if (!input) return { error: "Target is required (or use status 410 Gone for a page that is gone for good)." };
@@ -101,8 +77,6 @@ export function parseRedirectTarget(raw: string): { path: string } | { url: stri
   return { path: input };
 }
 
-/** One rule as delivered to a frontend. `to` is already the live URL (page
- *  targets resolved); null for 410 Gone. */
 export interface RedirectManifestRule {
   id: number;
   from: string;
@@ -112,7 +86,6 @@ export interface RedirectManifestRule {
   keepQuery: boolean;
 }
 
-/** GET /delivery/redirects. Rules apply only where no published page answers. */
 export interface RedirectManifest {
   version: 1;
   rules: RedirectManifestRule[];
@@ -121,7 +94,6 @@ export interface RedirectManifest {
 export interface RedirectMatch {
   rule: RedirectManifestRule;
   status: RedirectStatus;
-  /** Where to send the visitor (null for 410). Relative to the site unless the rule targets another site. */
   location: string | null;
 }
 
@@ -143,11 +115,6 @@ function findRule(rules: RedirectManifestRule[], path: string): RuleHit | null {
   return hit;
 }
 
-/**
- * The rule a request path (+ optional query) hits, or null. Exact rules win;
- * then the longest matching prefix. A prefix rule carries the rest of the path
- * over ("/blog/*" → "/artikler" sends "/blog/a/b" to "/artikler/a/b").
- */
 export function matchRedirect(manifest: RedirectManifest, requestPath: string): RedirectMatch | null {
   const [rawPath = "", ...q] = requestPath.split("?");
   const query = q.join("?").split("#")[0] ?? "";
@@ -157,47 +124,30 @@ export function matchRedirect(manifest: RedirectManifest, requestPath: string): 
   const { rule, suffix } = hit;
   if (rule.to === null) return { rule, status: rule.status, location: null };
   let location = suffix && suffix !== "/" ? `${trimTrailingSlashes(rule.to)}${suffix}` : rule.to;
-  // The suffix is decoded visitor input. Onto a root target it IS the location,
-  // and "/\evil.example" or "/<tab>/evil.example" resolve to another host in a
-  // browser. A relative location starts with exactly one slash.
+  // Why: The suffix is visitor input, and browsers resolve "/\evil.example" to another host, which is an open redirect.
   if (!/^[a-z][a-z0-9+.-]*:/i.test(location)) location = `/${location.replace(/^[/\\\s]+/, "")}`;
   if (rule.keepQuery && query) location += `${location.includes("?") ? "&" : "?"}${query}`;
   return { rule, status: rule.status, location };
 }
 
-/**
- * Paths not worth logging as 404s: vulnerability scanners probing for other
- * platforms. Their volume would bury the real broken links (one site's log was
- * ~1 300 probes around ~30 real entries; shared-not-found-noise.test.ts).
- * Old-site media (/wp-content/uploads/<year>/...) is NOT noise — it is often
- * linked from elsewhere — nor are page-like paths, .html or images.
- */
 export function isNoise404(path: string): boolean {
   return (
     path.length > 400 ||
-    // config, secret, source, build and backup files (and editor copies: x.php~, x.php.save)
     /\.php[~.]/i.test(path) ||
     /\.(php\d?|aspx?|axd|jsp|do|action|cgi|env|ini|sql|bak|old|orig|save|swp|log|git|json|ya?ml|toml|xml|config|properties|conf|cfg|pem|key|crt|tfstate|tfvars|hcl|map|db|sqlite\d?|gz|tgz|zip|tar|rar|7z|py|rb|sh|md|js|mjs|css)$/i.test(path) ||
-    // a dot segment anywhere (.git, .aws, .ssh, .vscode…), except security.txt
     /\/\.(?!well-known\/security\.txt$)/i.test(path) ||
-    // WordPress internals under any folder; under wp-content only dated uploads are real
     /(^|\/)(wp-admin|wp-login|wp-includes|wp-json|wp-config|xmlrpc|wlwmanifest)/i.test(path) ||
     /\/wp-content(?!\/uploads\/\d{4}\/)/i.test(path) ||
-    // platform consoles, framework build output and OS paths
     /(^|\/)(actuator|phpinfo|server-status|server-info|_profiler|web-inf|meta-inf|_vti_bin|_layouts|autodiscover|proc\/self|cgi-bin|phpmyadmin|vendor\/|admin\.php)/i.test(path) ||
     /^\/(_next|_nuxt|@vite|_app\/immutable|~)(\/|$)/i.test(path) ||
-    // a port probe, a tel:/mailto: href read as a path, a route template or shell
     /^\/:\d+$/.test(path) ||
     /^\/(tel|mailto|javascript|data):/i.test(path) ||
     /[[\]{}*$]/.test(path)
   );
 }
 
-/* ------------------------------ CSV ------------------------------------- */
-
 export const REDIRECT_CSV_COLUMNS = ["source", "target", "status", "keepQuery", "note"] as const;
 
-/** RFC 4180 CSV → rows (quoted fields, escaped quotes, CRLF/LF). Comma or semicolon separated. */
 export function parseCsv(text: string): string[][] {
   const src = text.replace(/^﻿/, "");
   const firstLine = src.split(/\r?\n/, 1)[0] ?? "";
@@ -231,8 +181,7 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** Rows → CSV, quoting only where needed. A leading =+-@ is prefixed with ' so
- *  a spreadsheet never evaluates a cell as a formula. */
+// Why: A spreadsheet would run a cell that starts with =, +, - or @ as a formula.
 export function toCsv(rows: (string | number | boolean | null | undefined)[][]): string {
   const cell = (v: string | number | boolean | null | undefined) => {
     let s = v == null ? "" : String(v);

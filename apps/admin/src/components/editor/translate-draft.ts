@@ -3,11 +3,7 @@ import { applyRichTextStrings, collectRichTextStrings } from "../../lib/richtext
 
 type Segment = { kind: "name"; text: string } | { kind: "text"; field: string; text: string } | { kind: "rich"; field: string; count: number };
 
-// Collect all translatable strings — name + text/markdown fields AND the
-// text inside richtext fields (an article's `body` lives there; copying it
-// verbatim left the page untranslated, 2026-06-08) — and send them in ONE
-// request (one call per field would trip the rate limit on a large page).
-// Each segment records how many strings it owns so the batch slices back.
+// Why: All strings go in one request because one call per field trips the rate limit on a large page.
 export function translationBatch(src: ContentDetail, fields: FieldDef[]): { segments: Segment[]; texts: string[] } {
   const segments: Segment[] = [];
   const texts: string[] = [];
@@ -31,8 +27,6 @@ export function translationBatch(src: ContentDetail, fields: FieldDef[]): { segm
   return { segments, texts };
 }
 
-// Start from a verbatim copy (untranslatable fields: contentArea, refs,
-// images, booleans…), then overwrite each translated segment in order.
 export function translatedDraft(src: ContentDetail, fields: FieldDef[], segments: Segment[], results: string[]): { name: string; data: Record<string, unknown> } {
   const data: Record<string, unknown> = {};
   for (const f of fields) if (src.data[f.name] !== undefined) data[f.name] = src.data[f.name];

@@ -3,17 +3,6 @@ import { request as httpsRequest } from "node:https";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { forwardedForHeader } from "./client-address.js";
 
-/**
- * Forward /mcp to the MCP server (MCP_UPSTREAM_URL), so the remote MCP endpoint
- * lives at {PUBLIC_URL}/mcp on the same domain as the admin and the API — the
- * default MCP_PUBLIC_URL, and the OAuth resource tokens are issued for.
- *
- * A plain byte pipe: the MCP server authenticates every request itself (OAuth or
- * a minted token), parses and size-limits its own bodies, and Streamable HTTP may
- * hold a response open as SSE — so nothing here buffers, parses or authorizes.
- */
-
-// Per-connection headers (RFC 9110 §7.6.1) belong to one hop and are not forwarded.
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "trailer"]);
 
 function withoutHopByHop(headers: IncomingHttpHeaders): IncomingHttpHeaders {
@@ -27,7 +16,6 @@ export async function registerMcpForward(app: FastifyInstance, upstreamUrl: stri
   const forward = (req: FastifyRequest, reply: FastifyReply): void => {
     reply.hijack();
     const res = reply.raw;
-    // The public Host stays as sent; the client address is appended to the chain.
     const headers = { ...withoutHopByHop(req.headers), ...forwardedForHeader(req), "x-forwarded-proto": req.protocol };
 
     const upstream = send(
@@ -48,22 +36,18 @@ export async function registerMcpForward(app: FastifyInstance, upstreamUrl: stri
         }),
       );
     });
-    // The client went away (or the response finished): stop the upstream side too.
     res.on("close", () => upstream.destroy());
     req.raw.pipe(upstream);
   };
 
   await app.register(async (scope) => {
-    // Leave every body unread so it streams through to the MCP server as sent.
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", (_req, _payload, done) => done(null));
     scope.route({
       method: ["GET", "POST", "DELETE"],
       url: "/mcp",
       schema: { hide: true },
-      // Remote MCP clients reach us from shared egress IPs (a hosted assistant
-      // serves many users from a few addresses), and nginx never limited this
-      // route either. The MCP server authenticates every request itself.
+      // Why: Hosted assistants serve many users from a few addresses, so a per-IP limit would block them all.
       config: { rateLimit: false },
       handler: forward,
     });

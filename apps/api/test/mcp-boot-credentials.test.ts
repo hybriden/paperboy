@@ -5,12 +5,6 @@ import { describe, expect, it } from "vitest";
 import { TEST_DB } from "./helpers.js";
 import { MCP_DIR } from "./mcp-stdio-client.js";
 
-/**
- * With no MCP_TOKEN and no MCP_EMAIL/MCP_PASSWORD, the server fell back to the
- * PUBLISHED demo login (admin@paperboy.test / Admin!Passw0rd) — public constants
- * in this repo — and booted with full admin rights. Like DATABASE_URL, a missing
- * credential must be a refusal that names the options, never a silent default.
- */
 describe("MCP server boot without credentials", () => {
   it("exits non-zero and names MCP_TOKEN and MCP_EMAIL/MCP_PASSWORD (never the demo login)", async () => {
     const env: Record<string, string | undefined> = { ...process.env, DATABASE_URL: TEST_DB, MCP_TOKEN: "", MCP_HTTP_PORT: "" };

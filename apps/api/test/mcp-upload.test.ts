@@ -5,25 +5,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { McpClient } from "./mcp-stdio-client.js";
 
-/**
- * Getting an agent's files into the media library.
- *
- * Reported live: an agent with ready-made JPGs on the user's disk could not
- * use them — the MCP's only way to add an asset was import_stock_image
- * (Unsplash), so it had to ask the human to upload by hand. A remote MCP server
- * can't read the agent's disk, so there are two doors:
- *  - create_upload_link: a short-lived token the agent curls its files to
- *    (POST /api/v1/uploads), acting as the user who minted it, in that site;
- *  - upload_asset: a public URL (SSRF-guarded) or base64 bytes.
- * Every file goes through the same sniff and size cap as the admin upload.
- */
-
 const PUBLIC_URL = "https://cms.example.org";
 const UPLOADS_DIR = `${process.env.TMPDIR ?? "/tmp"}/paperboy-uploads-test`;
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 2)]);
 
-/** multipart/form-data with one `file` part per entry. */
 function multipart(files: Array<{ name: string; type: string; data: Buffer }>) {
   const boundary = "----paperboyupload1234567890";
   const parts = files.flatMap((f) => [
@@ -61,7 +47,6 @@ describe("MCP: uploading the agent's own files", () => {
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const site = await s.app.inject({ method: "POST", url: "/api/v1/manage/sites", headers: authHeaders(admin), payload: { slug: "brand-b", name: "Brand B", defaultLocale: "en" } });
     siteB = site.json().id as string;
-    // A token confined to Brand B: uploads must land there, not in the Default site.
     const minted = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/mcp-tokens",
@@ -91,13 +76,11 @@ describe("MCP: uploading the agent's own files", () => {
     expect(rejected).toEqual([]);
     expect(assets.map((a) => [a.filename, a.mime])).toEqual([["hero-s1.jpg", "image/jpeg"], ["hero-s2.png", "image/png"]]);
 
-    // Visible through the MCP (Brand B) and the bytes are served.
     const listed = await mcp.call("list_assets");
     const ids = (listed.json as Array<{ documentId: string }>).map((a) => a.documentId);
     expect(ids).toEqual(expect.arrayContaining(assets.map((a) => a.documentId)));
     const served = await s.app.inject({ method: "GET", url: `/api/v1/media/${assets[0].documentId}.jpg` });
     expect(served.statusCode).toBe(200);
-    // …and NOT in the Default site.
     const defaultAssets = await s.app.inject({ method: "GET", url: "/api/v1/manage/assets", headers: authHeaders(admin) });
     expect(defaultAssets.json<Array<{ documentId: string }>>().map((a) => a.documentId)).not.toContain(assets[0].documentId);
   }, 60_000);
@@ -115,7 +98,6 @@ describe("MCP: uploading the agent's own files", () => {
 
   it("refuses an unknown or expired token, and never accepts the session cookie instead", async () => {
     expect((await upload("upl_not-a-real-token", [{ name: "a.png", type: "image/png", data: PNG }])).statusCode).toBe(401);
-    // A signed-in browser has no ambient authority here.
     const cookieOnly = await upload(null, [{ name: "a.png", type: "image/png", data: PNG }], { cookie: admin.cookie, "x-csrf-token": admin.csrf });
     expect(cookieOnly.statusCode).toBe(401);
     expect(cookieOnly.json().message).toMatch(/create_upload_link/);
@@ -147,14 +129,13 @@ describe("MCP: uploading the agent's own files", () => {
 });
 
 describe("fetchPublicFile", () => {
-  // A local server stands in for the internet; the injected guard "vets" it.
   let base: string;
   const vetLocal = async () => ["127.0.0.1"];
   const server = createServer((req, res) => {
     if (req.url === "/photo.png") return void res.writeHead(200, { "content-type": "image/png" }).end(PNG);
     if (req.url === "/moved") return void res.writeHead(302, { location: "/photo.png" }).end();
     if (req.url === "/huge") {
-      res.writeHead(200); // no content-length: the cap must hold while streaming
+      res.writeHead(200);
       const chunk = Buffer.alloc(1024 * 1024);
       for (let i = 0; i < 6; i++) res.write(chunk);
       return void res.end();
@@ -175,7 +156,7 @@ describe("fetchPublicFile", () => {
     });
     expect(got.buf.equals(PNG)).toBe(true);
     expect(got.filename).toBe("photo.png");
-    expect(seen).toEqual([`${base}/moved`, `${base}/photo.png`]); // every hop re-vetted
+    expect(seen).toEqual([`${base}/moved`, `${base}/photo.png`]);
   });
 
   it("stops at 5 MB even without a Content-Length", async () => {

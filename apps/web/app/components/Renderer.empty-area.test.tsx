@@ -3,18 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { DeliveryContent } from "@paperboycms/client";
 import { Renderer } from "./Renderer";
 
-// Reported bugs around the on-page-editing drop protocol (data-pb-area):
-//  1. An EMPTY content area rendered zero DOM, so on-page editing had no target.
-//  2. The empty-area marker carried data-pb-area="true" — but the bridge posts
-//     the attribute VALUE as the field name (paperboy:drop {field}), so the
-//     editor looked up a field literally called "true" and silently ignored
-//     every drop. The value must be the contentArea FIELD NAME.
-//  3. A POPULATED area had no data-pb-area wrapper at all, so dragging a shared
-//     block onto a page that already has blocks could never hit a drop zone.
-
-// Delivery emits `fieldTypes` (declared type per PUBLIC field) on every item, and
-// the Renderer identifies content areas from it. `mainArea` is declared by default
-// so these fixtures match a real delivered payload; extra types merge on top.
 function page(data: Record<string, unknown>, fieldTypes: Record<string, string> = {}): DeliveryContent {
   const types = { mainArea: "contentArea", ...fieldTypes };
   return {
@@ -35,8 +23,6 @@ function page(data: Record<string, unknown>, fieldTypes: Record<string, string> 
 describe("Renderer — content-area drop targets (preview on-page editing)", () => {
   it("renders a clickable empty-area target in preview, named after the area field", () => {
     const html = renderToStaticMarkup(<Renderer content={page({ heading: "Hi", mainArea: [] })} preview />);
-    // The bridge posts paperboy:drop { field: <data-pb-area value> } — the value
-    // must be the contentArea field name, never a boolean-ish marker.
     expect(html).toContain('data-pb-area="mainArea"');
     expect(html).not.toContain('data-pb-area="true"');
     expect(html).toContain('data-pb-field="mainArea"');
@@ -74,19 +60,13 @@ describe("Renderer — content-area drop targets (preview on-page editing)", () 
     expect(html).not.toContain("data-pb-area");
   });
 
-  // Empty richtext fields render no DOM, so on-page editing had no target.
-  // In preview an applicable-but-empty field gets a clickable placeholder; the
-  // public page renders nothing for it.
   it("renders a clickable placeholder for an applicable empty richtext field in preview", () => {
-    // "applies" comes from the SCHEMA (fieldTypes), so the placeholder shows for
-    // a declared-but-empty field even when its value is null.
     const html = renderToStaticMarkup(<Renderer content={page({ heading: "Hi", intro: null, mainArea: [] }, { intro: "richtext" })} preview />);
     expect(html).toContain('data-pb-field="intro"');
     expect(html).toContain("Empty intro");
   });
 
   it("does NOT render an empty-field placeholder on the public page (field absent)", () => {
-    // Published output omits the empty field entirely — no key, no marker.
     const html = renderToStaticMarkup(<Renderer content={page({ heading: "Hi", mainArea: [] })} />);
     expect(html).not.toContain('data-pb-field="intro"');
     expect(html).not.toContain("Empty intro");

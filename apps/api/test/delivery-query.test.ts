@@ -1,12 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Delivery query layer: pagination, sorting, data-field filters and full-text
- * search — all resolved through the no-leak chokepoint (draft text must never
- * be findable under the public key, even as a match signal).
- */
-
 const byCodeUnit = (a: string, b: string): number => Number(a > b) - Number(a < b);
 
 describe("Delivery: list pagination/sorting/filters + full-text search", () => {
@@ -36,7 +30,6 @@ describe("Delivery: list pagination/sorting/filters + full-text search", () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     blogId = s.ids.blogId;
-    // Distinct, sortable, filterable corpus (on top of the 2 seeded posts).
     posts.push(await createPost("Alpha", { title: "Alpha", author: "Jane", publishDate: "2026-01-03T00:00:00Z", body: "the zebrasearchtoken lives here" }));
     posts.push(await createPost("Bravo", { title: "Bravo", author: "Jane", publishDate: "2026-01-01T00:00:00Z", body: "nothing special" }));
     posts.push(await createPost("Charlie", { title: "Charlie", author: "Ola", publishDate: "2026-01-02T00:00:00Z", body: "nothing special" }));
@@ -52,12 +45,12 @@ describe("Delivery: list pagination/sorting/filters + full-text search", () => {
     const all = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=BlogPost", headers: pub });
     expect(all.statusCode).toBe(200);
     const total = all.json().total as number;
-    expect(total).toBeGreaterThanOrEqual(5); // 2 seeded + 3 created
-    expect(all.json().items.length).toBe(total); // no limit = back-compat full list
+    expect(total).toBeGreaterThanOrEqual(5);
+    expect(all.json().items.length).toBe(total);
 
     const page = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=BlogPost&limit=2&offset=1", headers: pub });
     expect(page.json().items.length).toBe(2);
-    expect(page.json().total).toBe(total); // total ignores pagination
+    expect(page.json().total).toBe(total);
     expect(page.headers["x-total-count"]).toBe(String(total));
   });
 
@@ -92,7 +85,6 @@ describe("Delivery: list pagination/sorting/filters + full-text search", () => {
   });
 
   it("NO-LEAK: draft-only text is not searchable under the public key, but is under preview", async () => {
-    // Add a draft on top of the published Bravo post with a unique token.
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${posts[1]}?locale=en`,

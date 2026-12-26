@@ -29,13 +29,6 @@ import { registerMediaTools } from "./tools/media.js";
 import { registerRedirectTools } from "./tools/redirects.js";
 import { registerSiteTools } from "./tools/site.js";
 
-/**
- * Paperboy MCP server. Exposes the full CMS over the Model Context Protocol by
- * calling the SAME data-layer functions the REST API uses — so every tool goes
- * through object-level scope checks, Zod validation, the no-leak delivery
- * chokepoint and the audit log. Acts as a configured user (MCP_EMAIL/PASSWORD).
- */
-
 registerContentTools();
 registerContentTypeTools();
 registerFormTools();
@@ -47,28 +40,16 @@ registerExperimentTools();
 registerAdminTools();
 registerAssistTools();
 
-/* --------------------------------- boot -------------------------------- */
-/**
- * Resolve PAPERBOY_SITE (a site id or slug) to a site id. Unset → undefined,
- * which leaves getAccessContext on the Default site. A miss is fatal rather
- * than a silent fall back to Default: booting into the wrong site is exactly
- * the failure this exists to prevent.
- */
 async function resolveActiveSiteId(bootTokenSiteId: string | null): Promise<string | undefined> {
   if (!PAPERBOY_SITE) return bootTokenSiteId ?? undefined;
   const found = (await getSiteById(db, PAPERBOY_SITE)) ?? (await getSiteBySlug(db, PAPERBOY_SITE));
   if (found && bootTokenSiteId && found.id !== bootTokenSiteId) {
-    // Fail loudly rather than quietly narrowing: the operator asked for a site
-    // this credential cannot reach, and booting into a different one would look
-    // like the config took effect.
     console.error(
       `[paperboy-mcp] PAPERBOY_SITE "${PAPERBOY_SITE}" conflicts with this token, which is scoped to site ${bootTokenSiteId}.`,
     );
     process.exit(1);
   }
   if (found) return found.id;
-  // Self-teaching (agent-API rule #2): name what exists, so this is fixable
-  // from the message alone without going to the database for slugs.
   const known = (await db.select({ id: schemaTables.site.id, slug: schemaTables.site.slug }).from(schemaTables.site))
     .map((x) => `${x.slug} (${x.id})`)
     .join(", ");
@@ -78,12 +59,6 @@ async function resolveActiveSiteId(bootTokenSiteId: string | null): Promise<stri
   process.exit(1);
 }
 
-/**
- * This server as an OAuth protected resource (RFC 9728): a 401 names where the
- * resource metadata lives, which is how an MCP client finds the authorization
- * server. The metadata is also served here — the API serves the same document
- * at the public origin, but a deployment giving /mcp its own host needs this one.
- */
 function oauthResourceServer(resource: string, httpPath: string) {
   const url = new URL(resource);
   const issuer = PUBLIC_URL ?? url.origin;
@@ -118,17 +93,11 @@ async function bootIdentity(): Promise<BootIdentity | null> {
 
 async function main(): Promise<void> {
   assertEveryToolRegistered();
-  // Prefer a Paperboy-issued MCP token (Settings → Agent access); fall back to
-  // email+password. With OAuth in HTTP mode there may be neither: the process
-  // then has no identity of its own, and every request brings its user.
   const boot = await bootIdentity();
   const activeSiteId = await resolveActiveSiteId(boot?.siteId ?? null);
-  // via:"mcp" — every write through this server is agent provenance: versions
-  // record created_via='mcp' and drafts carry the needs-review flag.
   const bootScope: Scope = boot
     ? { ctx: { ...(await getAccessContext(db, boot.userId, activeSiteId)), via: "mcp" }, tokenSiteId: boot.siteId }
-    : // No process identity (OAuth only): a scope that can do nothing. Every
-      // HTTP request replaces it with its own user's before any tool runs.
+    :
       { ctx: { userId: "", permissions: [], siteId: activeSiteId ?? "site_default", siteWide: false, readSiteWide: false, sections: [], via: "mcp" }, tokenSiteId: null };
   setBootScope(bootScope);
   console.error(
@@ -138,18 +107,11 @@ async function main(): Promise<void> {
   );
 
   if (MCP_HTTP_PORT) {
-    // HTTP mode is a remote, multi-request surface — it must be gated: by
-    // OAuth, or by minted tokens (MCP_TOKEN proves the operator configured one).
     if (!MCP_TOKEN && !OAUTH_RESOURCE) {
       console.error("[paperboy-mcp] MCP_HTTP_PORT requires MCP_TOKEN (used as the Bearer credential), or PUBLIC_URL for OAuth sign-in");
       process.exit(1);
     }
-    // One transport+server per MCP session. The client gets a session id on
-    // `initialize` and replays it via the `mcp-session-id` header; that's what
-    // carries the protocol's init state across separate requests.
     const sessions = new Map<string, StreamableHTTPServerTransport>();
-    // Idle/over-cap session reaper. onclose only fires on an explicit client
-    // DELETE, so a crashed client would otherwise leak its transport forever.
     const lastSeen = new Map<string, number>();
     const SESSION_IDLE_MS = 30 * 60_000;
     const MAX_SESSIONS = 256;
@@ -163,10 +125,6 @@ async function main(): Promise<void> {
       authorize: async (req) => {
         const check = await bearerOk(req, boot);
         if (!check.ok) return null;
-        // Roles/scopes are re-resolved per request so demoting the user or
-        // narrowing its sections applies live, not at the next restart. It lands
-        // in THIS request's scope, never a module variable, so requests from
-        // different users and sites can be in flight at once without trading reach.
         const store = scope.getStore();
         if (store) {
           store.tokenSiteId = check.siteId;
@@ -175,8 +133,6 @@ async function main(): Promise<void> {
         return check.userId;
       },
       ...(OAUTH_RESOURCE ? oauthResourceServer(OAUTH_RESOURCE, MCP_HTTP_PATH) : {}),
-      // A connector's URL carries its toolsets (?toolsets=content,admin), fixed for
-      // the session it opens; without one, the server's PAPERBOY_TOOLSETS applies.
       buildServer: (req) => {
         const asked = new URL(req.url ?? "/", "http://mcp").searchParams.get("toolsets");
         if (asked === null) return buildServer();
@@ -190,13 +146,7 @@ async function main(): Promise<void> {
       lastSeen,
     });
     const http = createHttpServer((req, res) => {
-      // Every request gets its OWN scope object, seeded from the process's and
-      // then filled in by bearerOk from the token it presented. The tool call
-      // downstream reads it through the same AsyncLocalStorage, so concurrent
-      // requests never see each other's site.
       const store: Scope = { ...bootScope };
-      // The handler contains its own try/catch; this .catch is a last-resort
-      // backstop so a stray rejection can never become an unhandledRejection.
       void scope.run(store, () => handle(req, res)).catch((err: unknown) => {
         console.error("[paperboy-mcp] unhandled request error:", err);
         if (!res.headersSent) {
@@ -212,8 +162,6 @@ async function main(): Promise<void> {
     console.error("[paperboy-mcp] ready on stdio");
   }
 }
-// Last-resort backstop: on this long-lived remote process a stray rejection
-// must be logged and contained, never silently tear the process down.
 process.on("unhandledRejection", (reason) => {
   console.error("[paperboy-mcp] unhandledRejection:", reason);
 });

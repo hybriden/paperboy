@@ -19,21 +19,15 @@ export function paletteArea(ope: OpenOverlay, type: ContentTypeDef, types: Conte
 }
 
 export function fieldTarget(ope: OpenOverlay, type: ContentTypeDef, types: ContentTypeDef[], data: Record<string, unknown>): FieldTarget | null {
-  // "name" means the PAGE TITLE only when the overlay isn't scoped to
-  // a block. A block may legitimately have its own field called
-  // `name` — a hero rendering a person's name, say — and treating
-  // that as the page title opened the wrong input, showing "Home"
-  // where the editor expected "Hans Christian" (reported 2026-08-23).
+  // Why: A block may have its own field called "name", and treating that as the page title opened the wrong input.
   if (!ope.block) {
     if (ope.field === "name") return { kind: "name" };
     const def = type.fields.find((f) => f.name === ope.field);
     return def ? { kind: "page", def } : null;
   }
-  // Overlay scoped to a field inside a block: the def comes from the
-  // BLOCK's type and the value/commit path goes through the area array.
   const { area, index } = ope.block;
   const block = ope.path?.length ? blockAtPath(data, ope.path) : blocksOf(data[area])[index];
-  if (!block || block.ref !== null) return null; // block removed/replaced meanwhile
+  if (!block || block.ref !== null) return null;
   const def = types.find((t) => t.name === block.blockType)?.fields.find((f) => f.name === ope.field);
   if (!def) return null;
   return ope.path?.length ? { kind: "block-path", def, path: ope.path } : { kind: "block-index", def, area, index };

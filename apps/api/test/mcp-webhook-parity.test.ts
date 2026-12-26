@@ -3,12 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { McpClient } from "./mcp-stdio-client.js";
 
-/**
- * publish/unpublish webhooks fired from the MANAGE ROUTE, so the MCP tools —
- * which call the same publishContent/unpublishContent — published without any
- * integration hearing about it: an agent publish never triggered a rebuild.
- * The dispatch belongs in the query layer, where every surface shares it.
- */
 function startStub(): Promise<{ server: Server; url: string; events: string[] }> {
   const events: string[] = [];
   return new Promise((resolve) => {
@@ -43,7 +37,7 @@ describe("MCP publish/unpublish fire the same webhooks as the manage routes", ()
   const savedPrivateFlag = process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE;
 
   beforeAll(async () => {
-    process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE = "true"; // loopback stub target
+    process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE = "true";
     s = await setupApi();
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     stub = await startStub();
@@ -59,7 +53,6 @@ describe("MCP publish/unpublish fire the same webhooks as the manage routes", ()
     const adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "hook-suite", userId: adminId } });
     expect(minted.statusCode, minted.body).toBe(200);
-    // The MCP process must deliver to the loopback stub too.
     mcp = new McpClient({ DATABASE_URL: TEST_DB, MCP_TOKEN: minted.json().token as string, MCP_HTTP_PORT: "", PAPERBOY_WEBHOOK_ALLOW_PRIVATE: "true" });
     await mcp.initialize();
   }, 90_000);

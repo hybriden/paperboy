@@ -10,18 +10,10 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * S2-H1: section scopes are per-site (user_scope.site_id). The write paths
- * (createUser / adminUpdateUser) must store each scope under the SECTION'S OWN
- * site, not the NOT-NULL DEFAULT 'site_default'. Otherwise an Author scoped to a
- * section in a non-default site reads back EMPTY sections (getAccessContext filters
- * by the active site) and deny-by-default hides all their content. Red-first:
- * before the fix the scope lands on site_default and the non-default assertions fail.
- */
 describe("multisite — Author section scopes land on the section's own site (S2-H1)", () => {
   let s: Suite;
   const raw = createDb(TEST_DB);
-  let ctxA: AccessContext; // admin, Default site
+  let ctxA: AccessContext;
   let siteBId: string;
   let sectionInB: string;
   let sectionInDefault: string;
@@ -62,7 +54,7 @@ describe("multisite — Author section scopes land on the section's own site (S2
       roles: ["Author"],
       sections: [sectionInDefault],
     });
-    const ctx = await getAccessContext(s.app.db, authorId); // Default site
+    const ctx = await getAccessContext(s.app.db, authorId);
     expect(ctx.sections).toContain(sectionInDefault);
   });
 

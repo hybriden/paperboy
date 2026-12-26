@@ -21,15 +21,6 @@ function emptyBlocksText(blockKind: "all" | "forms" | "blocks", folderId: string
   return folderId ? "This folder is empty. Drag blocks here." : "No shared blocks yet.";
 }
 
-/**
- * Assets pane: Shared Blocks (reusable, own lifecycle) + Globals + Media.
- * Local/inline blocks are NOT here — they live inside their page's content area.
- *
- * Globals sit here because they are per-site singletons kept out of the page
- * tree ("config, not content structure"). Before this tab nothing in the admin
- * listed them at all, so a site's header/footer/settings were editable only by
- * typing a name you already knew into the command palette.
- */
 export function AssetPane({
   blockTypes,
   locale,
@@ -39,19 +30,15 @@ export function AssetPane({
   headerActions,
 }: {
   blockTypes: ContentTypeDef[];
-  /** The language being edited: a new shared block starts in it. */
   locale: string;
   selectedId: string | null;
   onSelect: (id: string) => void;
   canCreate: boolean;
-  /** Optional controls (e.g. the pin/auto-hide toggle) rendered in the header. */
   headerActions?: React.ReactNode;
 }) {
   const [tab, setTab] = useState<"blocks" | "globals" | "media">("blocks");
   const [creating, setCreating] = useState(false);
   const [folderId, setFolderId] = useState<string | null>(null);
-  // Forms are shared blocks technically, but editors look for "my form", not
-  // "my block" — a kind filter appears once the library holds at least one.
   const [blockKind, setBlockKind] = useState<"all" | "forms" | "blocks">("all");
   const qc = useQueryClient();
   const toast = useToast();
@@ -75,8 +62,6 @@ export function AssetPane({
     onError: (e) => toast.error("Couldn’t delete block", (e).message),
   });
 
-  // Only the shared blocks in the current folder (null = root/unfiled),
-  // then the kind filter on top.
   const hasForms = blocks.data?.some((b) => isFormType(b.type)) ?? false;
   const visibleBlocks = blocks.data?.filter(
     (b) =>
@@ -149,8 +134,7 @@ export function AssetPane({
                     const payload = { kind: "block", documentId: b.documentId, blockType: b.type, name: b.name };
                     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(payload));
                     e.dataTransfer.effectAllowed = "copy";
-                    // Broadcast for the (cross-origin) preview iframe, where the
-                    // browser hides dataTransfer — PreviewPane relays it to the bridge.
+                    // Why: The browser hides dataTransfer from a cross-origin preview iframe, so the payload is broadcast for PreviewPane to relay.
                     window.dispatchEvent(new CustomEvent("pb:dragsource", { detail: payload }));
                   }}
                   onDragEnd={() => window.dispatchEvent(new CustomEvent("pb:dragend"))}
@@ -227,15 +211,12 @@ function CreateBlockDialog({
 }: {
   blockTypes: ContentTypeDef[];
   locale: string;
-  /** File the new block into this folder (null = root). */
   folderId: string | null;
   onClose: () => void;
   onCreated: (id: string) => void;
 }) {
   const qc = useQueryClient();
-  // The editor's pick, else the first block type. Derived, not initial state:
-  // opened before the types loaded, the dialog had no type and "Create block"
-  // stayed disabled.
+  // Why: Deriving the fallback type covers opening before the types load; as initial state it stayed empty and Create was disabled.
   const [chosen, setType] = useState("");
   const type = chosen || (generalBlockTypes(blockTypes)[0]?.name ?? blockTypes[0]?.name ?? "");
   const [name, setName] = useState("");
@@ -257,10 +238,6 @@ function CreateBlockDialog({
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent title="New shared block" description="A reusable block with its own publishing lifecycle." size="sm">
         <label className="field-label" htmlFor="nb-type">Block type</label>
-        {/* Parts (a form's field blocks) CAN be shared deliberately — one
-            consent checkbox reused across forms — but they are the rare case,
-            so they go last under their own heading instead of burying the
-            four everyday block types among ten of them. */}
         <TypePicker
           id="nb-type"
           label="Block type"

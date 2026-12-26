@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pickTranslateSource } from "./translate-offer";
 
-/** Regression (2026-06-07): an nb-only article opened in en got no "Translate from …" offer — the contract is directionless. */
 describe("pickTranslateSource", () => {
   it("canonical direction: en→nb (default has content, viewing empty nb)", () => {
     expect(

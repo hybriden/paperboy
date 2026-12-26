@@ -7,7 +7,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// What the API mints (GET /manage/preview-token): the token and its site proof.
 const SECRET = "a-real-preview-secret";
 const mac = (m: string) => createHmac("sha256", SECRET).update(m).digest("hex");
 function minted(site: string) {
@@ -15,8 +14,6 @@ function minted(site: string) {
   return { pbt: `${exp}.${mac(exp)}`, pbs: `${site}.${mac(`site.${exp}.${site}`)}` };
 }
 
-// One PREVIEW_SECRET serves every site, so the token alone opened this site's
-// drafts for anyone who could preview ANOTHER site of the instance.
 describe("isPreviewRequest checks the site with PAPERBOY_SITE_ID", () => {
   it("accepts a token minted in this site and refuses one from another", async () => {
     vi.stubEnv("PREVIEW_SECRET", SECRET);
@@ -45,7 +42,7 @@ describe("matchesPreviewSecret (S2-M11 + S2-M2)", () => {
   });
   it("refuses the committed dev default in production (no draft exposure)", () => {
     vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("PREVIEW_SECRET", "dev-preview-secret-change-me"); // the committed default
+    vi.stubEnv("PREVIEW_SECRET", "dev-preview-secret-change-me");
     expect(matchesPreviewSecret("dev-preview-secret-change-me")).toBe(false);
   });
 });

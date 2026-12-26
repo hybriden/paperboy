@@ -1,12 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-// Minimal valid-ish payloads for magic-byte sniffing.
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
 const PDF = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(64, 0x20)]);
 
-/** Build a multipart/form-data body with a single file field. */
 function multipart(field: string, filename: string, contentType: string, data: Buffer) {
   const boundary = "----paperboytest1234567890";
   const head = Buffer.from(
@@ -91,7 +89,7 @@ describe("Media: upload, serve, list, and the image field type", () => {
   });
 
   it("still rejects a disguised executable (415)", async () => {
-    const EXE = Buffer.concat([Buffer.from([0x4d, 0x5a]), Buffer.alloc(64, 0)]); // "MZ"
+    const EXE = Buffer.concat([Buffer.from([0x4d, 0x5a]), Buffer.alloc(64, 0)]);
     const res = await upload(s.app, admin, "x.pdf", "application/pdf", EXE);
     expect(res.statusCode).toBe(415);
   });
@@ -114,11 +112,9 @@ describe("Media: upload, serve, list, and the image field type", () => {
   });
 
   it("an `image` field resolves to {url,alt} in delivery (public) and is null when the asset is missing", async () => {
-    // Upload an asset and set alt.
     const asset = (await upload(s.app, admin, "hero.png", "image/png", PNG)).json();
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/assets/${asset.documentId}`, headers: authHeaders(admin), payload: { alt: "Hero alt" } });
 
-    // A shared HeroBlock with heroImage set, published.
     const block = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(admin), payload: { type: "HeroBlock", locale: "en", name: "Img Hero" } });
     const blockId = block.json().documentId;
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${blockId}?locale=en`, headers: authHeaders(admin), payload: { data: { title: "Has image", heroImage: asset.documentId } } });
@@ -130,7 +126,6 @@ describe("Media: upload, serve, list, and the image field type", () => {
     expect(img.url).toContain("/api/v1/media/");
     expect(img.alt).toBe("Hero alt");
 
-    // Missing asset → null (not a throw).
     const block2 = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(admin), payload: { type: "HeroBlock", locale: "en", name: "No Image" } });
     const b2 = block2.json().documentId;
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${b2}?locale=en`, headers: authHeaders(admin), payload: { data: { title: "ghost", heroImage: "doesnotexist000000000000" } } });

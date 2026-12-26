@@ -17,12 +17,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerFormSubmissionRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* --------------------------- form submissions --------------------------
-   * Visitor personal data, so: its own permission (never content.read), site
-   * scoped like content, and every read of the CSV audit-logged — an export is
-   * a copy of personal data leaving the system.
-   */
-
   app.get(
     "/forms",
     { preHandler: [requirePermission("submission.read")], schema: { tags: ["manage"], summary: "Forms in the active site, with submission counts", response: { 200: z.array(FormListRowSchema) } } },
@@ -131,8 +125,7 @@ export function registerFormSubmissionRoutes(appBase: FastifyInstance): void {
         actorUserId: userOf(req).id,
         action: "form.submissions_erased",
         ip: req.ip,
-        // The address itself is the subject of an erasure request — record that
-        // one happened and how much it removed, not the address.
+        // Why: The address is the subject of an erasure request, so it must not live on in the audit log.
         detail: { deleted: res.deleted },
       });
       return res;

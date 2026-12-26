@@ -17,7 +17,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerKeyRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* --------------------------- delivery keys ---------------------------- */
   app.post(
     "/delivery-keys",
     { preHandler: [requireCsrf, requirePermission("deliverykey.manage")], schema: { tags: ["manage"], body: z.object({ name: z.string(), type: z.enum(["public", "preview"]) }), response: { 200: z.object({ key: z.string() }) } } },
@@ -52,7 +51,6 @@ export function registerKeyRoutes(appBase: FastifyInstance): void {
     },
   );
 
-  /* ------------------------------ MCP tokens ----------------------------- */
   app.get(
     "/mcp-tokens",
     { preHandler: [requirePermission("user.manage")], schema: { tags: ["manage"], response: { 200: z.array(McpTokenRow) } } },
@@ -62,13 +60,6 @@ export function registerKeyRoutes(appBase: FastifyInstance): void {
     "/mcp-tokens",
     { preHandler: [requireCsrf, requirePermission("user.manage")], schema: { tags: ["manage"], body: z.object({ name: z.string().min(1).max(80), userId: z.string().optional(), allSites: z.boolean().optional() }), response: { 200: z.object({ token: z.string() }) } } },
     async (req) => {
-      // A token is PERSONAL by default: it acts as whoever minted it. An explicit
-      // userId provisions one for another account (a service user) — no extra gate,
-      // because user.manage can already set that account's password and roles.
-      //
-      // And it is SITE-SCOPED by default, to the site it was minted in — the same
-      // rule delivery keys follow. `allSites` is the deliberate opt-out for a
-      // cross-site agent; createMcpToken reads undefined as "the active site".
       const input = {
         name: req.body.name,
         userId: req.body.userId ?? userOf(req).id,

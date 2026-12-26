@@ -6,13 +6,6 @@ import { SeoFilesConfig } from "./public-files.js";
 import { LocalePrefix } from "./redirects.js";
 import { STOCK_PROVIDERS } from "./stock.js";
 
-/**
- * Response shapes of the Management API that the admin reads. The routes
- * validate and serialize with these schemas and the admin types its calls
- * with `z.infer` of the same ones, so the two can't drift (they had: the
- * admin's copy of the stock-key status lacked "undecryptable").
- */
-
 export const DeliveryKeyRow = z.object({
   id: z.number(),
   name: z.string(),
@@ -35,12 +28,9 @@ export const McpTokenRow = z.object({
 });
 export type McpTokenRow = z.infer<typeof McpTokenRow>;
 
-/** Write-only AI provider config status (the key itself is never returned). */
 export const AiConfigStatus = z.object({
   configured: z.boolean(),
-  // "undecryptable": a key IS stored but the current MFA_SECRET/SESSION_SECRET
-  // can't open it (rotated) — distinct from "none", or the admin re-enters a
-  // key that then silently overwrites one nobody knew was there.
+  // Why: Reporting this as "none" would make an admin overwrite a stored key without knowing it was there.
   source: z.enum(["db", "env", "none", "undecryptable"]),
   provider: z.enum(AI_PROVIDERS),
   last4: z.string().nullable(),
@@ -50,10 +40,8 @@ export const AiConfigStatus = z.object({
 });
 export type AiConfigStatus = z.infer<typeof AiConfigStatus>;
 
-/** Form email settings (Settings → Email). The password / API key is never returned. */
 export const MailStatus = z.object({
   source: z.enum(["db", "env", "none"]),
-  /** Why the saved CMS config isn't in use, if it isn't. */
   problem: z.string().nullable(),
   provider: z.enum(MAIL_PROVIDERS).nullable(),
   from: z.string().nullable(),
@@ -68,7 +56,6 @@ export const MailStatus = z.object({
 });
 export type MailStatus = z.infer<typeof MailStatus>;
 
-/** Write-only stock image provider config status (the key itself is never returned). */
 export const StockConfigStatus = z.object({
   configured: z.boolean(),
   provider: z.enum(STOCK_PROVIDERS),
@@ -89,7 +76,6 @@ export const WebhookRow = z.object({
 });
 export type WebhookRow = z.infer<typeof WebhookRow>;
 
-/** A Form document in the active site, with how much it has collected and who hears about it. */
 export const FormListRow = z.object({
   formId: z.string(),
   name: z.string(),
@@ -97,7 +83,6 @@ export const FormListRow = z.object({
   lastAt: z.string().nullable(),
   notify: z.object({
     published: z.boolean(),
-    /** "no-provider" = the instance has no mail configured. */
     email: z.enum(["on", "off", "no-recipients", "no-provider"]),
     recipients: z.string(),
     webhooks: z.boolean(),
@@ -106,9 +91,6 @@ export const FormListRow = z.object({
 });
 export type FormListRow = z.infer<typeof FormListRow>;
 
-/** One form submission — visitor PERSONAL DATA. `fieldSnapshot` is the form's
- *  fields AS ANSWERED, so a row stays readable (and a consent stays evidence)
- *  after the form itself is edited. */
 export const SubmissionRow = z.object({
   submissionId: z.string(),
   formId: z.string(),
@@ -117,7 +99,6 @@ export const SubmissionRow = z.object({
   fieldSnapshot: z.array(z.object({ name: z.string(), label: z.string(), kind: z.string() })),
   meta: z.record(z.string(), z.unknown()),
   createdAt: z.string(),
-  /** When the retention sweep deletes this row; null = kept until removed by hand. */
   expiresAt: z.string().nullable(),
 });
 export type SubmissionRow = z.infer<typeof SubmissionRow>;
@@ -128,9 +109,7 @@ export const ManagedUserRow = z.object({
   id: z.string(),
   email: z.string(),
   name: z.string(),
-  /** Roles in every site. */
   roles: z.array(RoleName),
-  /** Roles in one site each (#130). A site Admin sees only their site's. */
   siteRoles: z.array(RoleGrantInSite),
   sections: z.array(z.string()),
   locked: z.boolean(),
@@ -138,7 +117,6 @@ export const ManagedUserRow = z.object({
 });
 export type ManagedUserRow = z.infer<typeof ManagedUserRow>;
 
-/** "What needs my attention" (GET /manage/dashboard). */
 export const DashboardOut = z.object({
   wip: z.array(
     z.object({

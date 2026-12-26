@@ -4,14 +4,6 @@ import { createClient, matchRedirect as clientMatch } from "@paperboycms/client"
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Redirects (Settings → Redirects): rules stored per site, served as one
- * manifest, applied by the frontend only where no page answers. These pin the
- * link-equity rules — page targets never chain, a slug change or move leaves a
- * 301 behind, loops are refused — plus the traffic endpoint, import/export and
- * the site URL scheme.
- */
-
 type Rule = {
   id: number;
   source: string;
@@ -99,35 +91,27 @@ describe("redirects", () => {
     expect(query.json().message).toContain("query");
   });
 
-  // "/docs/*" → "/docs/latest" carries the rest of the path over, so a missing
-  // /docs/x went to /docs/latest/x, then /docs/latest/latest/x, forever: the
-  // visitor got "too many redirects" and the list showed no problem.
   it("refuses a prefix rule whose target is inside its own prefix", async () => {
     for (const target of ["/docs/latest", "/DOCS/latest/", "/docs/a/b"]) {
       const res = await create({ source: "/docs/*", target });
       expect(res.statusCode, `${target}: ${res.body}`).toBe(422);
       expect(res.json().message).toContain("/docs/");
     }
-    // A page published under the prefix is the same loop.
     const underBlog = await create({ source: "/en/blog/*", targetDocumentId: postId });
     expect(underBlog.statusCode, underBlog.body).toBe(422);
-    // Outside the prefix, and an exact rule into its own subtree, stay fine.
     expect((await create({ source: "/docs/*", target: "/documentation" })).statusCode).toBe(200);
     expect((await create({ source: "/guide", target: "/guide/start" })).statusCode).toBe(200);
 
-    // A looping rule saved before this check is flagged in the list.
     await s.app.db.insert(schemaTables.redirect).values({ siteId: "site_default", sourcePath: "/manual", matchType: "prefix", targetPath: "/manual/v2" });
     const saved = (await rules()).find((r) => r.sourcePath === "/manual")!;
     expect(saved.problems.map((p) => p.code)).toContain("loop");
   });
 
   it("collapses a chain at write, and re-points rules that pointed at a new rule's source", async () => {
-    // /via → /old-post, which is itself redirected to the post: stored as the post.
     const via = await create({ source: "/via", target: "/old-post" });
     expect(via.json().collapsed).toBe(true);
     expect(via.json().redirect.target).toMatchObject({ kind: "page", documentId: postId });
 
-    // /c → /d (nothing there yet), then /d → the blog: /c is re-pointed to the blog.
     expect((await create({ source: "/c", target: "/d" })).statusCode).toBe(200);
     const d = await create({ source: "/d", target: "/en/blog" });
     expect(d.json().repointed).toBe(1);
@@ -161,13 +145,11 @@ describe("redirects", () => {
     const auto = all.filter((r) => r.origin === "auto");
     expect(auto).toContainEqual(expect.objectContaining({ sourcePath: "/en/blog", target: expect.objectContaining({ documentId: blogId, url: "/en/news" }) }));
     expect(auto).toContainEqual(expect.objectContaining({ sourcePath: "/en/blog/hello-paperboy", target: expect.objectContaining({ documentId: postId, url: "/en/news/hello-paperboy" }) }));
-    // The editor's rule to the post now resolves to the post's NEW url: one hop, not two.
     expect((await manifest()).rules).toContainEqual(expect.objectContaining({ from: "/old-post", to: "/en/news/hello-paperboy" }));
     const t = await test("/en/blog/hello-paperboy");
     expect(t.hops).toBe(1);
     expect(t.steps.at(-1)).toMatchObject({ path: "/en/news/hello-paperboy", result: "page" });
 
-    // Renamed back: the old automatic rule (from the url it has again) is removed, a new one covers /en/news.
     await publishSlug(blogId, "blog");
     const after = await rules();
     expect(after.some((r) => r.sourcePath === "/en/blog" && r.origin === "auto")).toBe(false);
@@ -200,13 +182,11 @@ describe("redirects", () => {
     const nf = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json<{ path: string; hits: number; coveredBy: number | null }[]>();
     expect(nf).toEqual([expect.objectContaining({ path: "/missing-page", hits: 2, coveredBy: null })]);
 
-    // Once a rule answers the path, the 404 entry says so.
     await create({ source: "/missing-page", target: "/en/blog" });
     const covered = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json<{ coveredBy: number | null }[]>();
     expect(covered[0].coveredBy).not.toBeNull();
 
     expect((await s.app.inject({ method: "POST", url: "/api/v1/delivery/traffic", headers: { authorization: `Bearer ${PREVIEW_KEY}` }, payload: { notFound: ["/x"] } })).statusCode).toBe(403);
-    // A session cookie is not a credential here.
     expect((await s.app.inject({ method: "POST", url: "/api/v1/delivery/traffic", headers: { cookie: admin.cookie }, payload: { notFound: ["/x"] } })).statusCode).toBe(401);
   });
 
@@ -230,13 +210,13 @@ describe("redirects", () => {
       "/wp/om-oss/;/en/blog;301;old about",
       "/wp/borte/;;410;",
       "/wp/broken;not-a-path;301;",
-      "/old-post;/en/blog;301;", // updates the existing rule
+      "/old-post;/en/blog;301;",
     ].join("\n");
     const dry = await s.app.inject({ method: "POST", url: "/api/v1/manage/redirects/import", headers: authHeaders(admin), payload: { csv, dryRun: true } });
     expect(dry.statusCode).toBe(200);
     expect(dry.json()).toMatchObject({ created: 2, updated: 1, errors: 1 });
     expect(dry.json().rows).toContainEqual(expect.objectContaining({ line: 4, action: "error", message: expect.stringContaining("must be a path") }));
-    expect((await rules()).some((r) => r.sourcePath === "/wp/om-oss")).toBe(false); // dry run wrote nothing
+    expect((await rules()).some((r) => r.sourcePath === "/wp/om-oss")).toBe(false);
 
     const real = await s.app.inject({ method: "POST", url: "/api/v1/manage/redirects/import", headers: authHeaders(admin), payload: { csv, dryRun: false } });
     expect(real.json()).toMatchObject({ created: 2, updated: 1, errors: 1 });

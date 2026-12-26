@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { duplicateFieldKeys, fieldKeyFromLabel, formSpecFrom, isFormFieldType } from "@paperboy/shared";
 
-/**
- * The AUTHORING side of the forms contract (pure — no DB).
- *
- * A form's field key is an identifier the answer is stored under, and it is the
- * first control an editor meets on every field. Two things follow, both pinned
- * here: the key can be derived from the label the editor already typed, and a
- * key used twice must be reportable — because `formSpecFrom` keeps only the
- * first, so the second field silently vanishes from the form.
- */
-
 const field = (blockType: string, inline: Record<string, unknown>) => ({
   key: `k_${blockType}_${typeof inline.name === "string" ? inline.name : ""}`,
   blockType,
@@ -27,7 +17,6 @@ describe("fieldKeyFromLabel", () => {
   });
 
   it("keeps Norwegian labels legible instead of dropping the letter", () => {
-    // "Ønsket dato" must not become "nsketDato".
     expect(fieldKeyFromLabel("Ønsket dato")).toBe("oensketDato");
     expect(fieldKeyFromLabel("Årsak")).toBe("aarsak");
     expect(fieldKeyFromLabel("Spørsmål")).toBe("spoersmaal");
@@ -46,7 +35,6 @@ describe("fieldKeyFromLabel", () => {
   });
 
   it("returns nothing usable rather than a broken key", () => {
-    // The caller leaves the field alone; it must never write "" over a key.
     expect(fieldKeyFromLabel("")).toBe("");
     expect(fieldKeyFromLabel("???")).toBe("");
   });
@@ -63,7 +51,6 @@ describe("duplicateFieldKeys", () => {
   });
 
   it("is the warning for a field formSpecFrom drops", () => {
-    // The reason this matters: the third field never reaches the visitor.
     const area = [
       field("FormTextField", { name: "name", label: "Name" }),
       field("FormEmailField", { name: "email", label: "Email" }),
@@ -82,14 +69,12 @@ describe("duplicateFieldKeys", () => {
         field("FormEmailField", { name: "email", label: "Email" }),
       ]).size,
     ).toBe(0);
-    // Static text collects no answer, so two of them share no key.
     expect(
       duplicateFieldKeys([
         field("FormStaticText", { heading: "About you" }),
         field("FormStaticText", { heading: "About the project" }),
       ]).size,
     ).toBe(0);
-    // An empty key is caught by the type's own required-field validation.
     expect(
       duplicateFieldKeys([
         field("FormTextField", { name: "", label: "One" }),
@@ -108,7 +93,6 @@ describe("duplicateFieldKeys", () => {
   });
 
   it("reads the delivered shape as well as the stored one", () => {
-    // delivery serializes an inline block as { blockType, data }.
     const area = [
       { blockType: "FormTextField", data: { name: "name", label: "Name" } },
       { blockType: "FormTextField", data: { name: "name", label: "Also name" } },

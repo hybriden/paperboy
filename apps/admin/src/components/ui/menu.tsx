@@ -12,7 +12,6 @@ export function MenuContent({
   children: React.ReactNode;
   align?: "start" | "center" | "end";
   className?: string;
-  /** Accessible name, for a menu whose trigger does not already describe it. */
   label?: string;
 }) {
   return (

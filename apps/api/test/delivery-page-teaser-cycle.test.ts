@@ -1,17 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Pages that tease each other must all come back resolved.
- *
- * Found building a real site (2026-10-22): three articles, each with a
- * "related reading" list of the other two. Only the FIRST teaser of every list
- * was delivered; the rest came back as bare {documentId, type} stubs, so the
- * frontend drew empty cards. The structured-data walk resolved every page stub
- * it met in a content area (to learn whether it was a block), and each of those
- * resolves walked ITS related list again, A → B → A → … until the per-request
- * resolve budget was spent.
- */
 describe("delivery: pages teasing each other", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;

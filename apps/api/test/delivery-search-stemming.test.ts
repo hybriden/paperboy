@@ -1,12 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Site search: words are stemmed per locale (nb "bil" finds "bilene", en "run"
- * finds "running"), the last word also matches as a prefix (search as you type),
- * and without `type` only pages come back (a shared block or a global has no URL).
- * Neither stemming nor the prefix may match on private field text.
- */
 describe("delivery search: stemming, prefix, pages only", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -36,7 +30,6 @@ describe("delivery search: stemming, prefix, pages only", () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     enPage = await create("ArticlePage", "en", "Footwear");
-    // heading is public; seoNotes is delivery:"private" (see the seed).
     await publish(enPage, "en", { heading: "Running shoes for wetlands", seoNotes: "codename marmosets" });
     nbPage = await create("ArticlePage", "nb", "Kjøretøy");
     await publish(nbPage, "nb", { heading: "Bilene kjørte gjennom fjellovergangene" });
@@ -58,7 +51,6 @@ describe("delivery search: stemming, prefix, pages only", () => {
     expect(await search("runni", "&locale=en")).toContain(enPage);
     expect(await search("shoes wetl", "&locale=en")).toContain(enPage);
     expect(await search("fjellover", "&locale=nb")).toContain(nbPage);
-    // Earlier words are whole words: "wetl" alone is a prefix, but not mid-query.
     expect(await search("wetl shoes", "&locale=en")).not.toContain(enPage);
   });
 

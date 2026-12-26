@@ -8,7 +8,6 @@ import { DocParams } from "./params.js";
 export function registerTrashRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* -------------------------------- trash ------------------------------- */
   app.get(
     "/content/trash",
     { preHandler: [requirePermission("content.read")], schema: { tags: ["manage"], response: { 200: z.array(z.object({ documentId: z.string(), type: z.string(), kind: z.string(), name: z.string(), deletedAt: z.string() })) } } },

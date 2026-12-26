@@ -20,8 +20,6 @@ describe("opeAction — on-page (edit) mode", () => {
   });
 
   it("STAYS on a content area — the click that used to teleport", () => {
-    // A click on page background bubbles to the nearest [data-pb-field], which
-    // is usually the content area wrapping the blocks.
     expect(opeAction({ ...edit, blockIndex: null, fieldName: "mainArea", pageFieldType: "contentArea" }))
       .toEqual({ kind: "stay" });
   });
@@ -39,11 +37,8 @@ describe("opeAction — on-page (edit) mode", () => {
   });
 
   it("STAYS with a hint when a BLOCK click can only be handled in the form", () => {
-    // A deliberate click on a block deserves an explanation; a stray background
-    // click (above) deserves silence.
     expect(opeAction({ ...edit, blockIndex: 1, fieldName: "items", blockFieldType: "contentArea" }))
       .toEqual({ kind: "stay", hint: "form-only" });
-    // A shared block resolves no block field — it is edited on its own page.
     expect(opeAction({ ...edit, blockIndex: 1, fieldName: "title", blockFieldType: undefined }))
       .toEqual({ kind: "stay", hint: "form-only" });
   });

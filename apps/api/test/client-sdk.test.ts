@@ -3,17 +3,8 @@ import type { DeliveryContent as SharedDeliveryContent } from "@paperboy/shared"
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-// COMPILE-TIME parity: the client ships its own DeliveryContent (zero-dep npm
-// package); it must stay assignable BOTH ways with the server's shared schema
-// type. A drift in either direction breaks this file's typecheck/transform.
 const _sharedToClient: ClientDeliveryContent = {} as SharedDeliveryContent;
 const _clientToShared: SharedDeliveryContent = {} as ClientDeliveryContent;
-
-/**
- * @paperboycms/client end-to-end: the SDK talks REAL HTTP to a listening api
- * (not inject), so the full contract — auth header, query building, ETag
- * replay, error mapping — is exercised exactly as a consumer would.
- */
 
 describe("@paperboycms/client against a live server", () => {
   let s: Suite;
@@ -38,7 +29,7 @@ describe("@paperboycms/client against a live server", () => {
     expect(home?.name).toBe("Home");
     expect(home?.documentId).toBe(s.ids.homeId);
 
-    expect(await pub.getById(s.ids.secretId)).toBeNull(); // seeded secret draft
+    expect(await pub.getById(s.ids.secretId)).toBeNull();
     const secret = await prev.getById(s.ids.secretId);
     expect(secret?.documentId).toBe(s.ids.secretId);
   });
@@ -60,7 +51,6 @@ describe("@paperboycms/client against a live server", () => {
     expect(page.items.length).toBe(1);
     expect(page.total).toBe(all.total);
 
-    // Filter on a data field: tag one post, then find exactly it.
     const target = all.items[0];
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${target.documentId}?locale=en`, headers: authHeaders(admin), payload: { data: { author: "SDK Fixture" }, merge: true } });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${target.documentId}/publish?locale=en`, headers: authHeaders(admin) });
@@ -74,7 +64,6 @@ describe("@paperboycms/client against a live server", () => {
     const id = created.json().documentId as string;
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(admin), payload: { data: { title: "SDK", body: "the okapisdktoken hides here" } } });
 
-    // Draft only → public search is blind, preview search finds it.
     expect((await pub.search("okapisdktoken")).items.length).toBe(0);
     expect((await prev.search("okapisdktoken")).items.some((i) => i.documentId === id)).toBe(true);
 
@@ -93,7 +82,7 @@ describe("@paperboycms/client against a live server", () => {
     const first = await cached.getById(s.ids.homeId);
     const second = await cached.getById(s.ids.homeId);
     expect(statuses).toEqual([200, 304]);
-    expect(second).toEqual(first); // 304 → identical body from the cache
+    expect(second).toEqual(first);
   });
 
   it("errors are typed: a bad key throws PaperboyError(401) with a helpful message", async () => {

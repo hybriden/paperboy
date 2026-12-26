@@ -24,28 +24,14 @@ import {
   scalarToString,
 } from "@paperboy/shared";
 
-/**
- * The in-product content agent ("Build from brief"). A server-side tool-use
- * loop that runs AS the signed-in user: every tool wraps the same data-layer
- * functions the REST API and the MCP server use, so RBAC, Zod validation and
- * the audit log all apply per call.
- *
- * Safety is structural, not prompt-deep: the tool registry below contains NO
- * publish/unpublish/trash/delete tools — the agent can only produce drafts.
- * A human reviews in the preview pane and publishes.
- */
+// Why: The tool list has no publish or delete tools on purpose: injected text in a brief or page must never do more than create drafts.
 
 export interface AgentEvent {
   type: "status" | "tool" | "tool_done" | "done" | "error";
-  /** Narration / tool label / error message. */
   text?: string;
-  /** Tool name for tool / tool_done events. */
   name?: string;
   ok?: boolean;
-  /** Drafts created so far (done event). */
   created?: Array<{ documentId: string; name: string; type: string }>;
-  /** PRE-EXISTING documents this run edited (done/error events) — the reviewer's
-   *  list of what to check beyond the new drafts. */
   touched?: Array<{ documentId: string; name: string; locale: string }>;
 }
 
@@ -54,38 +40,26 @@ interface AgentDeps {
   ctx: AccessContext;
   cfg: AiConfig;
   emit: (ev: AgentEvent) => void;
-  /** Aborted when the editor's SSE connection closes: stops before the next model call or tool run. */
   signal?: AbortSignal;
-  /** Where a failure that ended the run is logged (the editor only gets a safe summary). */
   onError?: (err: unknown) => void;
 }
 
-/**
- * Audit one agent write like the REST/MCP wrappers do — the data layer does not
- * audit by itself, so without this a brief's writes (including edits to
- * EXISTING documents, the prompt-injection target) left no trail. `ip: "agent"`
- * marks them the way MCP writes carry `ip: "mcp"`.
- */
 function agentAudit(d: { db: Database; ctx: AccessContext }, action: string, documentId: string, locale?: string | null, detail?: unknown): Promise<void> {
   return audit(d.db, { siteId: d.ctx.siteId, actorUserId: d.ctx.userId, action, documentId, locale, ip: "agent", detail });
 }
 
-/** What one run has created and which existing documents it has edited. */
 interface RunState {
   created: Array<{ documentId: string; name: string; type: string }>;
   touched: Map<string, { documentId: string; name: string; locale: string }>;
 }
 type RunDeps = AgentDeps & { run: RunState };
 
-/* ------------------------------ tool registry ----------------------------- */
-
 interface AgentTool {
   name: string;
   description: string;
   schema: z.ZodObject<z.ZodRawShape>;
   run: (input: unknown, deps: RunDeps) => Promise<unknown>;
-  /** The result echoes STORED content (which anyone with edit rights wrote), so
-   *  the loop fences it as data before it enters the transcript. */
+  // Why: Stored content can carry instructions written by anyone with edit rights, so it must be fenced as data before the model reads it.
   echoesContent?: true;
 }
 
@@ -135,9 +109,6 @@ export const TOOLS: AgentTool[] = [
     description: "Read a content item's working version (draft else published) for a locale.",
     schema: z.object({ documentId: z.string(), locale: loc }),
     run: async (a, d) =>
-      // resolveRequestedLocale, not `?? "en"`: the document's own site decides the
-      // default, and a locale-less call on a document with no variant there fails
-      // loudly instead of silently reading an empty branch.
       getContent(d.db, d.ctx, a.documentId, await resolveRequestedLocale(d.db, a.documentId, a.locale, d.ctx)),
     echoesContent: true,
   }),
@@ -154,7 +125,6 @@ export const TOOLS: AgentTool[] = [
       const created = await createContent(d.db, d.ctx, {
         type: a.type,
         parentId: a.parentId ?? null,
-        // A NEW document has no variants yet, so this resolves to the site default.
         locale: a.locale ?? (await resolveDefaultLocale(d.db, d.ctx.siteId)),
         name: a.name,
       });
@@ -181,15 +151,9 @@ export const TOOLS: AgentTool[] = [
         slug: a.slug,
         displayInNav: a.displayInNav,
         data: a.data,
-        // Merge by default (agent-API rule #5): a full replace silently drops
-        // fields set by prior calls and bricks the next publish. Mirrors the MCP
-        // update_content default.
         merge: true,
       });
       await agentAudit(d, "content.update", documentId, locale);
-      // Editing a document this run did NOT create is legitimate (a translation
-      // brief) but is exactly what a content-borne instruction would aim for —
-      // so it is recorded for the reviewer, not merely allowed.
       const key = `${documentId}:${locale}`;
       if (!d.run.created.some((c) => c.documentId === documentId) && !d.run.touched.has(key)) {
         d.run.touched.set(key, { documentId, name: updated.name, locale });
@@ -208,8 +172,7 @@ export const TOOLS: AgentTool[] = [
       afterId: z.string().nullable().optional(),
     }),
     run: async (a, d) => {
-      // Confined to this run's own drafts: no brief ever needs the existing site
-      // rearranged, so a page body saying "move <id> under <other>" gets nothing.
+      // Why: Only this run's own drafts may move, so a page body saying "move this page" cannot rearrange the existing site.
       if (!d.run.created.some((c) => c.documentId === a.documentId)) {
         throw new Error(
           `move_content only moves pages created in this run — ${String(a.documentId)} was not. Existing pages are never moved by a brief; leave it where it is.`,
@@ -231,8 +194,6 @@ export const TOOLS: AgentTool[] = [
     run: async (a, d) => aiTranslateBatch(a.texts, a.targetLocale, d.cfg),
   }),
 ];
-
-/* ------------------------------- the loop -------------------------------- */
 
 const SYSTEM = `You are a content editor working inside Paperboy, a headless CMS, acting on behalf of the signed-in user.
 
@@ -258,23 +219,13 @@ Rules:
 - When finished, summarise what you created in one short paragraph.`;
 
 const MAX_TURNS = 16;
-// A large site's transcript (16k-char tool results × several turns) can push a
-// single non-streaming completion past 90s; a timed-out CALL must not crash the
-// RUN (the loop reports the drafts created so far instead).
 const CALL_TIMEOUT_MS = 180_000;
 const DEADLINE_MS = 8 * 60_000;
-
-/* ------------------------- provider-neutral loop I/O ----------------------- */
-// The loop thinks in a NEUTRAL transcript; each model call converts it to the
-// configured provider's dialect (Anthropic tool_use blocks vs OpenAI
-// tool_calls). One loop, two wire formats — adding a dialect never touches the
-// tool registry or the loop logic.
 
 interface NeutralToolCall {
   id: string;
   name: string;
   input: Record<string, unknown>;
-  /** Set when the provider sent unparseable arguments — surfaced as a tool error. */
   inputError?: string;
 }
 interface ToolResult {
@@ -290,7 +241,6 @@ type NeutralTurn =
 interface ModelTurn {
   text: string;
   toolCalls: NeutralToolCall[];
-  /** anthropic: the response content as received, echoed back verbatim next turn. */
   raw?: unknown[];
 }
 
@@ -312,8 +262,7 @@ const AnthropicBlocks = z.array(
 async function callAnthropicModel(cfg: AiConfig, transcript: NeutralTurn[], signal?: AbortSignal): Promise<ModelTurn> {
   const messages = transcript.map((t) => {
     if (t.kind === "user") return { role: "user", content: t.text };
-    // A thinking model's turn goes back exactly as received (thinking blocks and
-    // their signatures included); rebuilding it would drop them (#93).
+    // Why: Rebuilding a thinking model's turn would drop its thinking blocks and signatures, so it goes back exactly as received.
     if (t.kind === "assistant" && t.raw) return { role: "assistant", content: t.raw };
     if (t.kind === "assistant") {
       const blocks: unknown[] = [];
@@ -368,7 +317,6 @@ async function callOpenAiModel(cfg: AiConfig, transcript: NeutralTurn[], signal?
           : {}),
       });
     } else {
-      // OpenAI has no error flag on tool messages — the "Error: …" content string carries it.
       for (const r of t.results) messages.push({ role: "tool", tool_call_id: r.id, content: r.content });
     }
   }
@@ -395,7 +343,6 @@ async function callOpenAiModel(cfg: AiConfig, transcript: NeutralTurn[], signal?
 const callModel = (cfg: AiConfig, transcript: NeutralTurn[], signal?: AbortSignal): Promise<ModelTurn> =>
   (cfg.provider ?? "anthropic") === "openai" ? callOpenAiModel(cfg, transcript, signal) : callAnthropicModel(cfg, transcript, signal);
 
-/** One-line human label for a tool call, shown in the activity stream. */
 function toolLabel(name: string, input: Record<string, unknown>): string {
   switch (name) {
     case "create_content":
@@ -424,11 +371,8 @@ function toolLabel(name: string, input: Record<string, unknown>): string {
 
 function modelFailureText(err: unknown, onError: AgentDeps["onError"]): string {
   if (err instanceof Error && err.name === "AbortError") {
-    // The per-call timeout fired (the client's own signal was checked above).
     return `The model didn't answer within ${CALL_TIMEOUT_MS / 1000}s and the run stopped. The drafts below were created — run the brief again to continue from them.`;
   }
-  // Any other provider failure (429, 5xx, a bad response) ends the run —
-  // but the reviewer must still learn what it already wrote (rule #6).
   onError?.(err);
   return "The AI provider returned an error and the run stopped. The drafts below were created — review them, then run the brief again to continue.";
 }
@@ -493,7 +437,7 @@ export async function runContentAgent(
     try {
       resp = await callModel(deps.cfg, transcript, deps.signal);
     } catch (err) {
-      if (cancelled()) return; // the abort interrupted the model call itself
+      if (cancelled()) return;
       emit({ type: "error", text: modelFailureText(err, deps.onError), ...outcome() });
       return;
     }

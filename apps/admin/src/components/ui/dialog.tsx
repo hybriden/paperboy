@@ -3,7 +3,6 @@ import { Icon } from "../../lib/icons.js";
 
 export const Dialog = RDialog.Root;
 
-/** Named widths, each clamped to the viewport so dialogs stay usable on phones. */
 const sizeClass = {
   sm: "w-[min(400px,94vw)]",
   md: "w-[min(460px,94vw)]",

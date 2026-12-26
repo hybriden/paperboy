@@ -2,14 +2,6 @@ import { createDb, createUser, currentCode, verifyLogin, verifySecondFactor } fr
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Audit 2026-09-30: the lockout counted concurrent failures atomically, but the
- * GATE still read `locked_until` with a plain SELECT, checked the guess, and
- * only then recorded the failure. Every request already in flight was checked,
- * so a parallel burst from many IPs got far more than MAX_FAILED guesses at
- * the 6-digit code — which, for a 2FA account, is the only login factor. The
- * attempt must be reserved (counted, lock-checked) BEFORE the guess is checked.
- */
 describe("the lockout caps CONCURRENT guesses, not only the counter", () => {
   let s: Suite;
   const raw = createDb(TEST_DB);
@@ -32,10 +24,6 @@ describe("the lockout caps CONCURRENT guesses, not only the counter", () => {
     await raw.sql.end();
   });
 
-  // Which guess of a parallel burst gets the last attempt is a race, so these
-  // assert what the fix guarantees regardless of order: with ONE attempt left,
-  // exactly one guess is checked (and counted) and every other one is refused
-  // unchecked. The old read-then-check gate checked — and counted — them all.
   const failedAttempts = async (where: { id?: string; email?: string }) =>
     ((where.id
       ? await raw.sql`SELECT failed_attempts FROM users WHERE id = ${where.id}`
@@ -58,7 +46,6 @@ describe("the lockout caps CONCURRENT guesses, not only the counter", () => {
   });
 
   it("once the burst has spent the last attempt, even the right password is refused", async () => {
-    // Locked by the previous burst (failed_attempts = 5, locked_until set).
     await expect(verifyLogin(s.app.db, pwEmail, "Correct!Passw0rd")).rejects.toThrow();
   });
 

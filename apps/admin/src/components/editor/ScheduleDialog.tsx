@@ -5,7 +5,6 @@ import { api } from "../../lib/api.js";
 import { Dialog, DialogContent } from "../ui/dialog.js";
 import { useToast } from "../ui/toast.js";
 
-/** ISO (UTC) ↔ datetime-local input value (local time) conversions. */
 function toLocalInput(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -14,7 +13,7 @@ function toLocalInput(iso: string | null): string {
 }
 function fromLocalInput(v: string): string | null {
   if (!v) return null;
-  return new Date(v).toISOString(); // browser parses datetime-local as local time
+  return new Date(v).toISOString();
 }
 
 function scheduledToast(updated: ContentDetail): [title: string, description: string] {
@@ -48,7 +47,7 @@ export function ScheduleDialog({
   const save = useMutation({
     mutationFn: (body: { publishAt: string | null; expireAt: string | null }) => api.schedule(documentId, locale, body),
     onSuccess: (updated) => {
-      void qc.invalidateQueries({ queryKey: ["dashboard"] }); // scheduling changes the dashboard's scheduled count
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success(...scheduledToast(updated));
       onDone(updated);
       onOpenChange(false);

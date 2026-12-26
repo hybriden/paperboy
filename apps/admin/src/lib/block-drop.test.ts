@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { FieldDef } from "@paperboy/shared";
 import { blockInstanceFromDrop, insertBlockAt, newBlock, newBlockKey } from "./block-drop.js";
 
-// A content-area field; allowedBlocks empty = any block type allowed.
 const area = (allowedBlocks: string[] = []): FieldDef =>
   ({
     name: "mainArea",
@@ -47,10 +46,6 @@ describe("blockInstanceFromDrop", () => {
   });
 
   it("refuses a nested-only PART dropped into an area that allows any block", () => {
-    // Same rule the in-form ContentArea handler enforces: an area with no
-    // allow-list means "any GENERAL block", so a part (a Form's field block)
-    // must not land there. Without this the drop succeeded and the SERVER then
-    // 422'd on save — a landed block that vanishes.
     const r = blockInstanceFromDrop(
       { kind: "block", documentId: "doc1", blockType: "FormDateField" },
       area(),

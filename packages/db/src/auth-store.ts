@@ -23,20 +23,7 @@ import {
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
 
-/**
- * Reserve one guess BEFORE checking it: count it and lock the account on the
- * MAX_FAILED-th, in one atomic UPDATE that only matches an unlocked row. A
- * gate that read `locked_until`, checked the guess and only then counted the
- * failure let every request already in flight be checked — a parallel burst
- * got far more than MAX_FAILED guesses. The count is evaluated by Postgres
- * under the row lock, so N concurrent wrong guesses advance it by N. Returns
- * false when the account is locked (the guess must then be refused unchecked).
- * A correct guess resets the counter via clearFailedAuth.
- *
- * A lock that has run out starts a fresh count. It used to keep counting from
- * the threshold, so ONE wrong guess after expiry locked the account again:
- * anyone who knew an address could keep it locked with four requests an hour.
- */
+// Why: The guess is counted before it is checked, in one UPDATE, or a parallel burst gets more guesses than the lockout allows.
 async function reserveAuthAttempt(db: Database, userId: string): Promise<boolean> {
   const expired = sql`(${users.lockedUntil} is not null and ${users.lockedUntil} <= now())`;
   const count = sql`(case when ${expired} then 1 else ${users.failedAttempts} + 1 end)`;
@@ -55,14 +42,9 @@ async function reserveAuthAttempt(db: Database, userId: string): Promise<boolean
 async function clearFailedAuth(db: Database, userId: string): Promise<void> {
   await db.update(users).set({ failedAttempts: 0, lockedUntil: null }).where(eq(users.id, userId));
 }
-// Absolute session lifetime: a login is valid for this long regardless of
-// activity. Exported so the api can pin the session COOKIE's Max-Age to the
-// same value (a persistent cookie that outlived the server session, or vice
-// versa, would surprise-logout the user). The idle window is set to match, so
-// inactivity alone never logs you out before the absolute cap is reached.
-export const SESSION_ABSOLUTE_HOURS = 24 * 30; // 30 days
-const SESSION_IDLE_MINUTES = 60 * 24 * 30; // 30 days
-const SESSION_SLIDE_STEP_MS = 60_000; // readSession moves the idle window at most once a minute
+export const SESSION_ABSOLUTE_HOURS = 24 * 30;
+const SESSION_IDLE_MINUTES = 60 * 24 * 30;
+const SESSION_SLIDE_STEP_MS = 60_000;
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -73,63 +55,50 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ab, bb);
 }
 
-/**
- * Verify credentials with account lockout. Returns the user id on success.
- * Throws a generic unauthorized error on any failure (no user enumeration).
- */
 export async function verifyLogin(db: Database, email: string, password: string): Promise<string> {
   const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
   const user = rows[0];
   const generic = Errors.unauthorized("Invalid email or password");
 
   if (!user) {
-    // Spend time to blunt timing-based enumeration.
+    // Why: An unknown address must take as long as a wrong password, or the timing reveals which accounts exist.
     await hashPassword(password).catch(() => undefined);
     throw generic;
   }
   if (!(await reserveAuthAttempt(db, user.id))) {
-    // SECURITY: do not reveal lock state (enumeration); spend time to match the
-    // verify path, then return the SAME generic error as a wrong password.
+    // Why: Neither the error nor the timing may show that the account is locked, or it reveals which accounts exist.
     await argon2.verify(user.passwordHash, password).catch(() => false);
     throw generic;
   }
 
   const ok = await argon2.verify(user.passwordHash, password).catch(() => false);
-  if (!ok) throw generic; // already counted by the reservation
+  if (!ok) throw generic;
 
   await clearFailedAuth(db, user.id);
   return user.id;
 }
 
-/** Lift a login lockout now (every-site Admins: the lock is on the account). */
 export async function adminUnlockUser(db: Database, ctx: AccessContext, userId: string): Promise<void> {
   requirePermission(ctx, "user.manage");
   const done = await db.update(users).set({ failedAttempts: 0, lockedUntil: null }).where(eq(users.id, userId)).returning({ id: users.id });
   if (!done[0]) throw Errors.notFound("User");
 }
 
-/**
- * Re-verify the account password for a sensitive action (change-password,
- * enable/disable-2FA) WITH the same per-account lockout as
- * login (S3-L3) — otherwise a session holder could brute-force the password on
- * these unguarded reauth paths. Throws a generic unauthorized on any failure
- * (locked, wrong, or unknown).
- */
+// Why: Shares the login lockout, or someone holding a session could brute-force the password here.
 export async function verifyReauth(db: Database, userId: string, password: string): Promise<void> {
   const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   const user = rows[0];
   const generic = Errors.unauthorized("Current password is incorrect");
   if (!user) throw generic;
   if (!(await reserveAuthAttempt(db, user.id))) {
-    await argon2.verify(user.passwordHash, password).catch(() => false); // match the verify path's timing
+    await argon2.verify(user.passwordHash, password).catch(() => false);
     throw generic;
   }
   const ok = await argon2.verify(user.passwordHash, password).catch(() => false);
-  if (!ok) throw generic; // already counted by the reservation
+  if (!ok) throw generic;
   await clearFailedAuth(db, user.id);
 }
 
-/** Self-service password change: verify the current password, then re-hash. */
 export async function changePassword(
   db: Database,
   userId: string,
@@ -140,16 +109,9 @@ export async function changePassword(
   await verifyReauth(db, userId, oldPassword);
   const passwordHash = await hashPassword(newPassword);
   await db.update(users).set({ passwordHash }).where(eq(users.id, userId));
-  // Invalidate every session (keep none — force re-login everywhere) and OAuth connection.
   await evictOtherSessions(db, userId);
 }
 
-/**
- * Everything a user's access is computed from, read in ONE parallel round trip
- * (it runs on every admin request; one query after another it was ~10 round
- * trips before the route did any work): all their roles and section scopes,
- * and the sites in their stable order.
- */
 interface Grants {
   roleRows: Array<{ role: RoleName; siteId: string | null }>;
   scopeRows: Array<{ sectionId: string; siteId: string }>;
@@ -164,27 +126,23 @@ async function loadGrants(db: Database, userId: string): Promise<Grants> {
   return { roleRows, scopeRows, siteIds: sites.map((r) => r.id) };
 }
 
-/** The sites a user can open (same rule as userSiteIds in sites.ts). */
 function openSitesOf(g: Grants): string[] | "all" {
   if (g.roleRows.some((r) => r.siteId === null)) return "all";
   const held = new Set(g.roleRows.map((r) => r.siteId));
   return g.siteIds.filter((id) => held.has(id));
 }
 
-/** The roles a user holds in `siteId`: their every-site roles plus that site's own. */
 function rolesIn(g: Grants, siteId: string): Array<{ role: RoleName; everySite: boolean }> {
   return g.roleRows.filter((r) => r.siteId === null || r.siteId === siteId).map((r) => ({ role: r.role, everySite: r.siteId === null }));
 }
 
-/** Where a request with no site choice lands: the Default site, unless the
- *  user only holds roles in other sites — then the first of those. */
 function homeSiteId(g: Grants): string {
   const ids = openSitesOf(g);
   if (ids !== "all" && !ids.includes(DEFAULT_SITE_ID)) {
     const [first] = ids;
     if (first !== undefined) return first;
   }
-  if (!g.siteIds.includes(DEFAULT_SITE_ID)) throw Errors.notFound("Default site"); // 0012 guarantees it exists
+  if (!g.siteIds.includes(DEFAULT_SITE_ID)) throw Errors.notFound("Default site");
   return DEFAULT_SITE_ID;
 }
 
@@ -197,21 +155,16 @@ export async function getAccessContext(
 }
 
 function accessContextFrom(userId: string, g: Grants, activeSiteId?: string): AccessContext {
-  // The active site: an explicit choice (admin site switcher, Phase 3) or the
-  // user's home site. Roles and section scopes both depend on it.
   const siteId = activeSiteId ?? homeSiteId(g);
   const grants = rolesIn(g, siteId);
   const roles = grants.map((g) => g.role);
   const permissions = new Set<Permission>();
   for (const g of grants) {
     for (const p of ROLE_PERMISSIONS[g.role] ?? []) {
-      // A one-site role never reaches what every site shares (#130).
       if (g.everySite || !INSTANCE_PERMISSIONS.includes(p)) permissions.add(p);
     }
   }
-  // Site-wide WRITE is Admin/Editor only; a Viewer's site-wide reach is READ.
-  // Splitting these is what stops `[Author, Viewer]` from becoming a site-wide
-  // writer — see AccessContext.siteWide. Author alone is section-scoped for both.
+  // Why: Viewer widens reading only: counted as site-wide write, an Author who is also Viewer could write anywhere.
   const siteWide = roles.some((r) => r === "Admin" || r === "Editor");
   const readSiteWide = siteWide || roles.includes("Viewer");
   return {
@@ -240,19 +193,11 @@ function sessionUserFrom(user: Awaited<ReturnType<typeof loadUser>>, g: Grants, 
   };
 }
 
-/** The signed-in user as the admin sees them: roles and permissions IN the active site. */
 export async function getSessionUser(db: Database, userId: string, activeSiteId?: string): Promise<SessionUser> {
   const [user, g] = await Promise.all([loadUser(db, userId), loadGrants(db, userId)]);
   return sessionUserFrom(user, g, accessContextFrom(userId, g, activeSiteId));
 }
 
-/**
- * A browser request's whole auth state, in two round trips: the session
- * (checked and slid in one statement), then the user and their grants at once.
- * `siteHeader` (the admin's site switcher) is honoured only for a site that
- * exists AND that the user can open; otherwise the request lands on their home
- * site. Same rules as readSession + getSessionUser + getAccessContext.
- */
 export async function resolveSessionRequest(
   db: Database,
   token: string,
@@ -267,15 +212,6 @@ export async function resolveSessionRequest(
   return { ...sess, user: sessionUserFrom(user, g, accessCtx), accessCtx };
 }
 
-/* --------------------------- two-factor (TOTP) ---------------------------- */
-
-/**
- * Resolve how an account authenticates, by email, WITHOUT verifying a password.
- * Used by the email-first login: a 2FA account goes straight to a TOTP challenge
- * (passwordless); everyone else is asked for a password. Returns null for unknown
- * emails so the caller can treat them like a password account (no enumeration of
- * existence beyond the unavoidable "this email has 2FA" signal).
- */
 export async function findLoginMethod(db: Database, email: string): Promise<{ userId: string; totpEnabled: boolean } | null> {
   const rows = await db.select({ id: users.id, totp: users.totpEnabled }).from(users).where(eq(users.email, email)).limit(1);
   const row = rows[0];
@@ -288,7 +224,6 @@ export async function getMfaStatus(db: Database, userId: string): Promise<{ enab
   return { enabled: Boolean(row?.enabled), backupCodesRemaining: Array.isArray(row?.codes) ? row.codes.length : 0 };
 }
 
-/** Start enrollment: generate a secret (stored encrypted, NOT yet enabled) + return the otpauth URI. */
 export async function beginTotpSetup(db: Database, userId: string): Promise<{ secret: string; uri: string }> {
   const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   const user = rows[0];
@@ -299,12 +234,7 @@ export async function beginTotpSetup(db: Database, userId: string): Promise<{ se
   return { secret, uri: totpUri(secret, user.email) };
 }
 
-/** Evict the user's sessions on a security-posture change. Keeps the current
- *  request's session (keepToken) so the actor isn't logged out mid-action; all
- *  OTHER sessions are dropped so a held/hijacked session can't outlive the change.
- *  OAuth connections go too: one consented from a held session would otherwise
- *  keep its never-expiring refresh token. Minted MCP tokens stay (deliberate
- *  credentials, listed and revoked under Agent access). */
+// Why: OAuth connections go too: one approved from a stolen session would otherwise keep its never-expiring refresh token.
 async function evictOtherSessions(db: Database, userId: string, keepToken?: string | null): Promise<void> {
   if (keepToken) {
     await db.delete(session).where(and(eq(session.userId, userId), ne(session.id, sha256(keepToken))));
@@ -314,17 +244,9 @@ async function evictOtherSessions(db: Database, userId: string, keepToken?: stri
   await revokeUserGrants(db, userId);
 }
 
-/**
- * Confirm enrollment with a code → enable 2FA and issue one-time backup codes.
- *
- * Requires the account PASSWORD, exactly like disableTotp. Without it a stolen
- * session could enrol the attacker's own authenticator, and the evictOtherSessions
- * below would then sign the real owner out — permanently, because a 2FA account
- * logs in passwordlessly (email → code), so the owner's password no longer reaches
- * any login path and /2fa/disable needs a session they can't obtain.
- */
+// Why: Without the password, a stolen session could enrol its own authenticator and lock the owner out for good.
 export async function enableTotp(db: Database, userId: string, code: string, password: string, keepSessionToken?: string | null): Promise<{ backupCodes: string[] }> {
-  await verifyReauth(db, userId, password); // same per-account lockout as login (S3-L3)
+  await verifyReauth(db, userId, password);
   const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   const user = rows[0];
   if (!user?.totpSecret) throw Errors.badRequest("Start 2FA setup first");
@@ -332,54 +254,37 @@ export async function enableTotp(db: Database, userId: string, code: string, pas
   const codes = generateBackupCodes();
   const hashed = await Promise.all(codes.map(hashBackupCode));
   await db.update(users).set({ totpEnabled: true, backupCodes: hashed }).where(eq(users.id, userId));
-  // Turning 2FA on is a posture change — evict the user's other sessions (S2-L1).
   await evictOtherSessions(db, userId, keepSessionToken);
   return { backupCodes: codes };
 }
 
-/** Disable 2FA (requires the account password — a re-auth gate). */
 export async function disableTotp(db: Database, userId: string, password: string, keepSessionToken?: string | null): Promise<void> {
-  await verifyReauth(db, userId, password); // same per-account lockout as login (S3-L3)
+  await verifyReauth(db, userId, password);
   await db.update(users).set({ totpSecret: null, totpEnabled: false, backupCodes: null }).where(eq(users.id, userId));
-  await evictOtherSessions(db, userId, keepSessionToken); // posture change → drop other sessions (S2-L1)
+  await evictOtherSessions(db, userId, keepSessionToken);
 }
 
-/**
- * Verify a TOTP code OR consume a one-time backup code (the 2FA login step).
- * For a 2FA account this is the SOLE factor, so it carries the same protections
- * as the password path: a per-account lockout after repeated failures (H4), and
- * single-use TOTP codes — a step <= the last accepted one is a replay (M12).
- */
 export async function verifySecondFactor(db: Database, userId: string, code: string): Promise<boolean> {
   const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   const user = rows[0];
   if (!user?.totpEnabled || !user.totpSecret) return false;
-  // Locked: refuse even a correct code (matches verifyLogin), no enumeration.
-  // The reservation counts this guess up front, so a parallel burst can't
-  // outrun the lockout.
   if (!(await reserveAuthAttempt(db, userId))) return false;
 
   const clearLock = { failedAttempts: 0, lockedUntil: null };
   const step = matchTotpStep(decryptSecret(user.totpSecret, "totp"), code);
   if (step !== null) {
-    // Replay of an already-consumed (or older) step — refused, and counted like
-    // any other failed attempt (one double-submit is far below the lock threshold).
     if (user.lastTotpStep != null && step <= user.lastTotpStep) return false;
     await db.update(users).set({ ...clearLock, lastTotpStep: step }).where(eq(users.id, userId));
     return true;
   }
-  // Fall back to a backup code (one-time): match its hash, then remove it.
   const hashes = Array.isArray(user.backupCodes) ? user.backupCodes : [];
   const used = await verifyBackupCode(code, hashes);
   if (used) {
     await db.update(users).set({ ...clearLock, backupCodes: hashes.filter((h) => h !== used) }).where(eq(users.id, userId));
     return true;
   }
-  // Wrong code: already counted toward the per-account lockout by the reservation.
   return false;
 }
-
-/* -------------------------------- sessions -------------------------------- */
 
 export async function createSession(
   db: Database,
@@ -405,10 +310,6 @@ export async function readSession(
   const id = sha256(token);
   const now = new Date();
   const slid = new Date(now.getTime() + SESSION_IDLE_MINUTES * 60_000);
-  // Check the session and slide its idle window in ONE statement (this runs on
-  // every admin request). The window only moves when it is more than a minute
-  // behind: a write is a durable commit, and against a 30-day window a minute
-  // is invisible, so most requests write (and wait for) nothing.
   const rows = await db.execute<{ user_id: string; csrf_token: string }>(sql`
     WITH live AS (
       SELECT user_id, csrf_token FROM session
@@ -419,7 +320,6 @@ export async function readSession(
     )
     SELECT user_id, csrf_token FROM live`);
   if (rows[0]) return { userId: rows[0].user_id, csrfToken: rows[0].csrf_token };
-  // Missing or expired: an expired row is removed (a no-op for a missing one).
   await db.delete(session).where(eq(session.id, id));
   return null;
 }
@@ -427,8 +327,6 @@ export async function readSession(
 export async function destroySession(db: Database, token: string): Promise<void> {
   await db.delete(session).where(eq(session.id, sha256(token)));
 }
-
-/* ------------------------------ delivery keys ----------------------------- */
 
 export async function createDeliveryKey(
   db: Database,
@@ -438,20 +336,18 @@ export async function createDeliveryKey(
 ): Promise<{ key: string }> {
   requirePermission(ctx, "deliverykey.manage");
   const prefix = type === "public" ? "pk_live_" : "prv_";
-  const secret = randomBytes(32).toString("base64url"); // 256-bit
+  const secret = randomBytes(32).toString("base64url");
   const key = `${prefix}${secret}`;
-  // D1: the key belongs to the active site — it will only ever see that site.
   await db.insert(deliveryKey).values({ name, keyHash: sha256(key), keyPrefix: prefix, type, siteId: ctx.siteId });
   return { key };
 }
 
-/** List delivery keys (metadata only — never the secret). */
 export async function listDeliveryKeys(db: Database, ctx: AccessContext) {
   requirePermission(ctx, "deliverykey.manage");
   const rows = await db
     .select()
     .from(deliveryKey)
-    .where(eq(deliveryKey.siteId, ctx.siteId)) // only the active site's keys
+    .where(eq(deliveryKey.siteId, ctx.siteId))
     .orderBy(desc(deliveryKey.id));
   return rows.map((r) => ({
     id: r.id,
@@ -465,32 +361,24 @@ export async function listDeliveryKeys(db: Database, ctx: AccessContext) {
 
 export async function revokeDeliveryKey(db: Database, ctx: AccessContext, id: number): Promise<void> {
   requirePermission(ctx, "deliverykey.manage");
-  // Return the affected row so a no-op (missing/typo id) is a 404, not a false
-  // success that writes a misleading "revoked" audit entry.
   const updated = await db
     .update(deliveryKey)
     .set({ revokedAt: new Date() })
-    .where(and(eq(deliveryKey.id, id), eq(deliveryKey.siteId, ctx.siteId))) // active site only
+    .where(and(eq(deliveryKey.id, id), eq(deliveryKey.siteId, ctx.siteId)))
     .returning({ id: deliveryKey.id });
   if (!updated[0]) throw Errors.notFound("Delivery key");
 }
 
-/** Rename a delivery key (the secret is unaffected). 404 if it doesn't exist. */
 export async function renameDeliveryKey(db: Database, ctx: AccessContext, id: number, name: string): Promise<void> {
   requirePermission(ctx, "deliverykey.manage");
   const updated = await db
     .update(deliveryKey)
     .set({ name })
-    .where(and(eq(deliveryKey.id, id), eq(deliveryKey.siteId, ctx.siteId))) // active site only
+    .where(and(eq(deliveryKey.id, id), eq(deliveryKey.siteId, ctx.siteId)))
     .returning({ id: deliveryKey.id });
   if (!updated[0]) throw Errors.notFound("Delivery key");
 }
 
-/**
- * Returns the key's perspective-bearing type AND the site it's scoped to (D1:
- * per-site delivery keys), or null if invalid/revoked. The site narrows EVERY
- * delivery read to that key's site — the structural no-leak boundary across sites.
- */
 export async function verifyDeliveryKey(
   db: Database,
   key: string,
@@ -499,9 +387,6 @@ export async function verifyDeliveryKey(
   return resolved && { type: resolved.type, siteId: resolved.siteId };
 }
 
-/** verifyDeliveryKey plus the delivery epoch (webhooks.ts) in the SAME round
- *  trip: the delivery response cache needs both on every request, and a hit
- *  then costs one query. */
 export async function verifyDeliveryKeyWithEpoch(
   db: Database,
   key: string,
@@ -522,23 +407,11 @@ export async function verifyDeliveryKeyWithEpoch(
   return { type: row.type, siteId: row.siteId, epoch: row.epoch };
 }
 
-/**
- * Delete sessions past their absolute expiry. readSession removes an expired row
- * only when its cookie is presented again, so sessions that simply stop being
- * used would otherwise accumulate forever. Swept hourly with the other retention jobs.
- */
 export async function runSessionRetention(db: Database, now: Date = new Date()): Promise<{ deleted: number }> {
   const res = await db.delete(session).where(lte(session.expiresAt, now)).returning({ id: session.id });
   return { deleted: res.length };
 }
 
-/* --------------------------------- audit ---------------------------------- */
-
-/**
- * Prune audit rows older than `days`. days<=0 keeps everything (the default —
- * audit_log is a compliance trail, pruned only on an explicit opt-in). Swept on
- * the same hourly timer as submission retention.
- */
 export async function runAuditRetention(db: Database, days: number, now: Date = new Date()): Promise<{ deleted: number }> {
   if (!days || days <= 0) return { deleted: 0 };
   const cutoff = new Date(now.getTime() - days * 86_400_000);
@@ -546,17 +419,12 @@ export async function runAuditRetention(db: Database, days: number, now: Date = 
   return { deleted: res.length };
 }
 
-/**
- * Actions over what every site shares. They are filed under no site, so a
- * one-site Admin's log never shows sign-ins, tokens or the shared model.
- * (user.* is filed by its route: under the site only when a site Admin acts.)
- */
+// Why: Filed under no site, so a one-site Admin's log never shows sign-ins, tokens or the shared model.
 const INSTANCE_ACTIONS = /^(auth|contenttype|type_template|locale|mcptoken|mcp\.oauth)\.|^site\.(create|rename|delete|ai_config|stock_config|agent_review|mail_config)$/;
 
 export async function audit(
   db: Database,
   entry: {
-    /** The site it happened in (the request's active site); dropped for INSTANCE_ACTIONS. */
     siteId?: string | null;
     actorUserId?: string | null;
     action: string;
@@ -577,10 +445,6 @@ export async function audit(
   });
 }
 
-/** Read the append-only audit log (most-recent first), joined to actor names.
- *  Cursor-paged (`before` = id of the oldest row already shown) and filterable
- *  by action (prefix — "content." selects the category), actor, document and
- *  time range. */
 export async function listAudit(
   db: Database,
   ctx: AccessContext,
@@ -597,12 +461,9 @@ export async function listAudit(
   requirePermission(ctx, "audit.read");
   const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
   const conds = [];
-  // A one-site Admin reads their own site's log; instance rows stay hidden.
   if (!ctx.permissions.includes("user.manage")) conds.push(eq(auditLog.siteId, ctx.siteId));
   if (opts.before) conds.push(sql`${auditLog.id} < ${opts.before}`);
-    // Prefix match so "content." selects the whole category; exact actions work
-    // too. LIKE wildcards in the input are escaped, not interpreted (stripping
-    // `_` was a bug: actions like "type_template.create" became unfilterable).
+    // Why: Wildcards are escaped, not stripped: stripping "_" made actions like type_template.create impossible to filter.
     if (opts.action) conds.push(like(auditLog.action, `${opts.action.replace(/[\\%_]/g, (c) => `\\${c}`)}%`));
   if (opts.actorUserId) conds.push(eq(auditLog.actorUserId, opts.actorUserId));
   if (opts.documentId) conds.push(eq(auditLog.documentId, opts.documentId));

@@ -1,20 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Pages dropped into a content area render as TEASERS (Optimizely-style): the
- * area entry references the page, delivery resolves it through the chokepoint
- * to {name, urlPath, public data}, and the frontend renders a compact card.
- * Pins: (1) a page is placeable even when allowedBlocks names blocks only,
- * (2) delivery resolves the entry with a urlPath, (3) no-leak — unpublishing
- * the page drops the entry from the published perspective.
- */
 describe("pages in content areas → teasers", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
   const pub = { "x-api-key": PUBLIC_KEY };
-  let hostId: string; // the page whose mainArea holds the teaser
-  let targetId: string; // the page dropped into the area
+  let hostId: string;
+  let targetId: string;
 
   beforeAll(async () => {
     s = await setupApi();
@@ -50,8 +42,6 @@ describe("pages in content areas → teasers", () => {
   });
 
   it("a page is placeable in an area whose allowedBlocks names blocks only", async () => {
-    // Seed LandingPage.mainArea allows HeroBlock/CardBlock/ListBlock — the
-    // page-kind exemption must let "LandingPage" through anyway.
     const res = await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${hostId}?locale=en`,
@@ -83,7 +73,7 @@ describe("pages in content areas → teasers", () => {
     expect(area[0].blockType).toBe("LandingPage");
     expect(area[0].content.name).toBe("Teaser Target");
     expect(area[0].content.urlPath).toBe("/teaser-target");
-    expect(area[0].content.kind).toBe("page"); // frontends key teaser rendering on this
+    expect(area[0].content.kind).toBe("page");
   });
 
   it("no-leak: unpublishing the page drops its teaser from the published area", async () => {
@@ -101,9 +91,6 @@ describe("pages in content areas → teasers", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().data.mainArea).toHaveLength(0);
 
-    // At populate=0 (the default) the entry is delivered SHALLOW — and the
-    // shallow branch skipped the perspective check, so the unpublished page's
-    // documentId and type still leaked into the published area.
     const shallow = await s.app.inject({
       method: "GET",
       url: `/api/v1/delivery/content/${hostId}?locale=en&populate=0`,
@@ -114,17 +101,12 @@ describe("pages in content areas → teasers", () => {
   });
 
   it("nested: a page in an INLINE block's own content area delivers as a teaser (TeaserListBlock)", async () => {
-    // Dogfoods the built-in library: SectionPage hosts an inline TeaserListBlock
-    // whose `teasers` area references a page — the platform's teaser mechanism
-    // one level down. Coercion/delivery recurse into inline data, so the nested
-    // entry must resolve exactly like a top-level one.
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     for (const name of ["SectionPage", "TeaserListBlock"]) {
       const inst = await s.app.inject({ method: "POST", url: `/api/v1/manage/type-templates/${name}/instantiate`, headers: authHeaders(admin), payload: {} });
       expect(inst.statusCode, inst.body).toBe(200);
     }
 
-    // A fresh published page to tease (the earlier target got unpublished).
     const t = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(ed), payload: { type: "LandingPage", locale: "en", name: "Nested Target" } });
     const nestedTargetId = t.json().documentId as string;
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${nestedTargetId}?locale=en`, headers: authHeaders(ed), payload: { name: "Nested Target", slug: "nested-target", data: { heading: "Nested Target" } } });
@@ -164,9 +146,6 @@ describe("pages in content areas → teasers", () => {
   });
 
   it("blocks are still constrained by allowedBlocks (exemption is pages only)", async () => {
-    // QuoteBlock must actually EXIST for this to test allowedBlocks rather than the
-    // unknown-type guard — it isn't seeded, so install it first. (Before this, the
-    // test used an uninstalled name and so never exercised the allowlist at all.)
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const created = await s.app.inject({
       method: "POST",
@@ -203,7 +182,6 @@ describe("pages in content areas → teasers", () => {
       },
     });
     expect(res.statusCode).toBe(422);
-    // Installed, but not in LandingPage.mainArea's allowedBlocks → the allowlist path.
     expect(res.json().message).toContain("does not allow block");
   });
 

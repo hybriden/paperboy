@@ -2,16 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { McpClient } from "./mcp-stdio-client.js";
 
-/**
- * Toolsets (#120) and the same-risk merges (#121). An agent picks tools from
- * the listing, and 64 of them — users, keys, webhooks and audit beside the
- * page it is writing — was "an extreme count" in Glama's review. The default
- * listing is the CONTENT toolset; the rest is opt-in per server
- * (PAPERBOY_TOOLSETS) or per HTTP connection (?toolsets=). Roles still decide
- * what may be called; toolsets only decide what is listed.
- */
-
-/** What an agent writing content needs, and nothing else. */
 const CONTENT = [
   "assist_writing", "copy_variant", "create_content", "create_upload_link", "delete_asset", "discard_draft",
   "duplicate_content", "get_content", "list_assets", "list_content", "list_content_types", "list_sites",
@@ -34,7 +24,6 @@ describe("MCP toolsets", () => {
   beforeAll(async () => {
     s = await setupApi();
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // Every site: instance-wide tools refuse a site-scoped token.
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "toolsets-suite", allSites: true } });
     expect(minted.statusCode).toBe(200);
     token = minted.json().token as string;
@@ -82,7 +71,6 @@ describe("MCP toolsets", () => {
     for (const name of ["list_users", "create_user", "update_content_type", "list_type_templates", "instantiate_type_template", "list_audit", "assist_writing"]) {
       expect(hasSite(name), name).toBe(false);
     }
-    // list_content_types too: a site lists the shared types plus its own (#159).
     for (const name of ["list_content", "list_tree", "create_content", "list_redirects", "list_webhooks", "list_sites", "list_content_types"]) {
       expect(hasSite(name), name).toBe(true);
     }
@@ -112,8 +100,6 @@ describe("MCP toolsets", () => {
     }, 60_000);
 
     it("upload_asset takes a stockImageId (the stock import path)", async () => {
-      // No stock provider in the test env: reaching the provider's own error
-      // proves the argument was accepted and routed to the stock import.
       const res = await c.call("upload_asset", { stockImageId: "abc123" });
       expect(res.isError).toBe(true);
       expect(res.text).toContain("No stock image provider is configured");
@@ -131,8 +117,6 @@ describe("MCP toolsets", () => {
       expect(res.json).toEqual({ deleted: 0 });
     }, 60_000);
 
-    // The tool wrapper answered `result ?? { ok: true }`, so a lookup that found
-    // nothing said {"ok": true}: an agent checking a publish read success.
     it("a lookup that finds nothing answers null, not ok", async () => {
       const missing = await c.call("delivery_get", { path: "/this-page-was-never-published" });
       expect(missing.isError, missing.text).toBe(false);
@@ -160,7 +144,6 @@ describe("MCP toolsets", () => {
         expect(res.isError, old).toBe(true);
         expect(res.text, old).toContain(`merged into ${now}`);
       }
-      // Renamed to the verb_noun pattern the rest of the surface uses.
       for (const [old, now] of [["publish", "publish_content"], ["unpublish", "unpublish_content"], ["ai_assist", "assist_writing"]]) {
         const res = await c.call(old, { documentId: "x" });
         expect(res.isError, old).toBe(true);

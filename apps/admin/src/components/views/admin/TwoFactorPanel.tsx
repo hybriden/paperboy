@@ -5,8 +5,6 @@ import { api } from "../../../lib/api.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* --------------------------- Two-factor auth ------------------------------ */
-/** Everything shown while 2FA is on. */
 function EnabledStep({ backupCodesRemaining }: { backupCodesRemaining: number }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -47,8 +45,7 @@ function QrStep({ secret, uri, onEnabled, onCancel }: Enrolment & { onEnabled: (
   const qc = useQueryClient();
   const toast = useToast();
   const [code, setCode] = useState("");
-  // Enabling 2FA re-auths too, so a stolen session can't enrol its own
-  // authenticator and lock the real owner out of a passwordless-login account.
+  // Why: A stolen session could otherwise enrol its own authenticator and lock the owner out of a passwordless account.
   const [enablePw, setEnablePw] = useState("");
   const codeRef = useRef<HTMLInputElement>(null);
   useEffect(() => { codeRef.current?.focus(); }, []);
@@ -101,10 +98,7 @@ type Step = { name: "idle" } | ({ name: "qr" } & Enrolment) | { name: "backup"; 
 
 function StepBody({ step, setStep }: { step: Step; setStep: (s: Step) => void }) {
   const status = useQuery({ queryKey: ["mfa-status"], queryFn: ({ signal }) => api.mfaStatus(signal) });
-  // Error/loading FIRST. `status.data?.enabled` is undefined on a failed
-  // fetch, which fell through to the "Two-factor is off" branch below and
-  // told a user who HAS 2FA on that they don't — while offering to enrol
-  // again. Unknown state must read as unknown.
+  // Why: A failed fetch otherwise fell through to "off" and told a user with 2FA on that they had none.
   if (status.isError) {
     return (
       <p className="text-danger">

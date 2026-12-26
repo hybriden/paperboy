@@ -1,24 +1,13 @@
 import { isSafeUrl } from "./url.js";
 import { isRecord } from "./values.js";
 
-/* ---------------------- richtext (TipTap) sanitization -------------------- */
-// The admin RichTextEditor is StarterKit (heading 2/3) + Link. ProseMirror
-// hard-rejects ANY doc containing a node/mark type outside that schema, an
-// empty text node, or content violating a node's content model — and TipTap
-// then falls back to an EMPTY editor: one bad node blanks the whole document
-// in the admin while delivery still renders it (and the next save from that
-// editor would wipe the field). Agent-written docs reliably contain such nodes
-// ({type:"separator"}, {text:""}, snake_case PM names), so every richtext
-// write is normalized to the editor's schema here. Real incidents: an MCP
-// write with `{"text":""}` and another with `{"type":"separator"}` each
-// blanked the editor for the whole page.
+// Why: One node outside the editor's schema makes it open empty, and the next save would then wipe the field.
 const RICHTEXT_NODES = new Set([
   "doc", "paragraph", "text", "heading", "blockquote", "bulletList",
   "orderedList", "listItem", "codeBlock", "horizontalRule", "hardBreak",
-  "image", // block-level <img> (drag a media asset into the editor)
+  "image",
 ]);
 const RICHTEXT_MARKS = new Set(["bold", "italic", "strike", "code", "underline", "link"]);
-// Unknown-but-unambiguous spellings agents produce → the canonical type.
 const NODE_ALIASES: Record<string, string> = {
   separator: "horizontalRule", divider: "horizontalRule", hr: "horizontalRule",
   horizontal_rule: "horizontalRule", bullet_list: "bulletList", ordered_list: "orderedList",
@@ -29,13 +18,7 @@ const MARK_ALIASES: Record<string, string> = {
   strong: "bold", b: "bold", em: "italic", i: "italic",
   strikethrough: "strike", s: "strike", u: "underline", a: "link", hyperlink: "link",
 };
-/**
- * Attrs the admin editor itself emits, per node type (StarterKit heading 2/3,
- * codeBlock `language`, orderedList `start`/`type`; the AssetImage extension's
- * `width` + `data-document-id` on top of Image's own). Attrs are stored and
- * DELIVERED verbatim to every frontend, so anything outside this list — style,
- * class, event handlers, srcset — is dropped rather than passed through.
- */
+// Why: Attributes are delivered as stored to every frontend, so style, class and event handlers must be dropped here.
 const NODE_ATTRS: Record<string, ReadonlySet<string>> = {
   heading: new Set(["level"]),
   codeBlock: new Set(["language"]),
@@ -44,11 +27,9 @@ const NODE_ATTRS: Record<string, ReadonlySet<string>> = {
 };
 const LINK_ATTRS: ReadonlySet<string> = new Set(["href", "target", "rel", "title"]);
 const LINK_TARGETS = new Set(["_blank", "_self"]);
-/** The editor's configured heading levels (StarterKit `heading: { levels: [2, 3] }`). */
 const HEADING_LEVEL = { min: 2, max: 3 };
 const INLINE_NODES = new Set(["text", "hardBreak"]);
 const VOID_NODES = new Set(["horizontalRule", "hardBreak", "image"]);
-/** Parents whose content model is inline-only / block-only / listItem-only. */
 const INLINE_PARENTS = new Set(["paragraph", "heading"]);
 const BLOCK_PARENTS = new Set(["doc", "blockquote", "listItem"]);
 const LIST_PARENTS = new Set(["bulletList", "orderedList"]);
@@ -64,7 +45,6 @@ export const clampHeadingLevel = (level: unknown): number =>
 
 const isScalar = (v: unknown): boolean => v === null || ["string", "number", "boolean"].includes(typeof v);
 
-/** The allowlisted, scalar-valued subset of `attrs`; undefined when nothing survives. */
 function keepAttrs(attrs: unknown, allowed: ReadonlySet<string> | undefined): RichTextNode | undefined {
   if (!allowed || !isRecord(attrs)) return undefined;
   const out: RichTextNode = {};
@@ -72,7 +52,6 @@ function keepAttrs(attrs: unknown, allowed: ReadonlySet<string> | undefined): Ri
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Reduce a node's attrs to what the editor emits for its type (see NODE_ATTRS). */
 function sanitizeAttrsInPlace(node: RichTextNode): void {
   const attrs = keepAttrs(node.attrs, NODE_ATTRS[typeOf(node)]);
   if (node.type === "heading") node.attrs = { ...attrs, level: clampHeadingLevel(attrs?.level) };
@@ -88,20 +67,7 @@ function linkAttrs(attrs: unknown): RichTextNode | undefined {
   return kept;
 }
 
-/**
- * Sanitize a node's marks IN PLACE: drop non-objects, alias types, keep only allowed
- * mark types, drop a `link` whose href isn't safe, and keep only a link's own attrs.
- *
- * An empty result KEEPS the empty array — that is the pinned contract ("unknown marks
- * dropped, array kept"), and both call sites must agree on it or hoisting an image
- * breaks the sanitizer's fixpoint.
- *
- * There is exactly ONE of these on purpose. The per-node walk and the image-hoist path
- * each had their own copy, and when the href check was added to only one, an image
- * lifted out of an invalid container kept an unfiltered `javascript:` link mark — the
- * hole the check exists to close. The fixpoint property test (sanitize∘sanitize ===
- * sanitize) is what surfaced the divergence.
- */
+// Why: Keep one copy of this: a second one missed the link check and let a javascript: link through on moved images.
 function sanitizeMarksInPlace(node: RichTextNode): void {
   if (!Array.isArray(node.marks)) return;
   node.marks = node.marks
@@ -116,21 +82,15 @@ function sanitizeMarksInPlace(node: RichTextNode): void {
     });
 }
 
-/** Collect the inline (text/hardBreak) descendants of arbitrarily-nested nodes. */
 function inlineDescendants(nodes: RichTextNode[]): RichTextNode[] {
   return nodes.flatMap((n) => (isInline(n) ? [n] : inlineDescendants(childNodes(n))));
 }
 
-/** True when an image node carries a usable src (PM requires the attribute). */
 function validImage(n: RichTextNode): boolean {
   const src = isRecord(n.attrs) ? n.attrs.src : undefined;
-  // Scheme-checked, not merely non-empty: an image node used to accept any string,
-  // so `src: "javascript:…"` / `data:text/html;…` survived the write chokepoint and
-  // was delivered verbatim by the PUBLIC Delivery API.
   return typeof src === "string" && src !== "" && isSafeUrl(src);
 }
 
-/** Collect valid image descendants of RAW (pre-sanitize) nodes, aliased. */
 function collectImages(children: unknown): RichTextNode[] {
   if (!Array.isArray(children)) return [];
   const out: RichTextNode[] = [];
@@ -142,8 +102,6 @@ function collectImages(children: unknown): RichTextNode[] {
     if (!validImage(n)) continue;
     const img: RichTextNode = { ...n, type: "image" };
     delete img.content;
-    // Same helpers as the per-node pass — a hoisted image must be byte-identical
-    // to what re-sanitizing would produce (fixpoint), marks and attrs included.
     sanitizeMarksInPlace(img);
     sanitizeAttrsInPlace(img);
     out.push(img);
@@ -151,14 +109,10 @@ function collectImages(children: unknown): RichTextNode[] {
   return out;
 }
 
-/** The keys a TipTap/ProseMirror node carries; everything else is dropped. */
 const RT_NODE_KEYS = new Set(["type", "text", "attrs", "marks", "content"]);
 
 function pickNodeKeys(raw: RichTextNode): RichTextNode {
-  // Rebuild from the TipTap node shape only: any other key (`html`, `onclick`,
-  // `raw`…) would otherwise ride through to the public delivery output.
-  // (Input key order is kept, as the old spread did, so sanitizing twice is
-  // byte-identical.)
+  // Why: Spreading the node would carry extra keys such as html or onclick into the public output.
   const node: RichTextNode = {};
   for (const [key, value] of Object.entries(raw)) {
     if (RT_NODE_KEYS.has(key)) node[key] = value;
@@ -167,7 +121,6 @@ function pickNodeKeys(raw: RichTextNode): RichTextNode {
 }
 
 function salvageUnknownNode(node: RichTextNode): RichTextNode[] {
-  // Unknown type: hoist its (already-sanitized) children into this position.
   const inner = childNodes(node);
   if (typeof node.text === "string" && node.text !== "") {
     return [{ type: "text", text: node.text, ...(node.marks ? { marks: node.marks } : {}) }];
@@ -184,13 +137,11 @@ function sanitizeNode(raw: RichTextNode): RichTextNode[] {
   sanitizeMarksInPlace(node);
   sanitizeAttrsInPlace(node);
   if (type === "text") {
-    // PM forbids empty text nodes; a text node never has content.
     if (typeof node.text !== "string" || node.text === "") return [];
     delete node.content;
     return [node];
   }
   if (type === "image") {
-    // PM requires the src attribute; a srcless image invalidates the doc.
     if (!validImage(node)) return [];
     delete node.content;
     return [node];
@@ -198,16 +149,11 @@ function sanitizeNode(raw: RichTextNode): RichTextNode[] {
   if (VOID_NODES.has(type)) delete node.content;
   else node.content = sanitizeRichTextNodes(node.content, type);
   if (!RICHTEXT_NODES.has(type)) return salvageUnknownNode(node);
-  // Images can't live inside inline-only parents (paragraph/heading) and
-  // would be silently dropped by the content-model pass — hoist them out
-  // as block-level siblings instead.
   return INLINE_PARENTS.has(type) ? [node, ...collectImages(raw.content)] : [node];
 }
 
 function shapeListItems(nodes: RichTextNode[]): RichTextNode[] {
-  // listItem children only: wrap loose blocks / inline runs. Empty containers
-  // are dropped BEFORE wrapping (a listItem holding only an empty blockquote
-  // is PM-invalid — found by the property suite's fixpoint check).
+  // Why: Empty containers must go before wrapping, because a list item that holds only an empty blockquote is invalid in the editor.
   const items: RichTextNode[] = [];
   for (const n of nodes) {
     if (isEmptyContainer(n)) continue;
@@ -219,11 +165,6 @@ function shapeListItems(nodes: RichTextNode[]): RichTextNode[] {
 }
 
 function shapeBlocks(nodes: RichTextNode[]): RichTextNode[] {
-  // block content only: group consecutive loose inline nodes into paragraphs,
-  // drop block containers that ended up empty (PM requires block+), and wrap
-  // loose listItems in a list (a bare listItem under doc/blockquote is
-  // PM-invalid — found by the property suite's fixpoint check). Consecutive
-  // loose items merge into one bulletList.
   const out: RichTextNode[] = [];
   let run: RichTextNode[] = [];
   const flush = () => {
@@ -251,40 +192,27 @@ function shapeBlocks(nodes: RichTextNode[]): RichTextNode[] {
 
 function shapeToParent(nodes: RichTextNode[], parentType: string): RichTextNode[] {
   if (parentType === "codeBlock") {
-    // code blocks allow text only, without marks
     return inlineDescendants(nodes)
       .filter((n) => n.type === "text")
       .map((n) => ({ type: "text", text: n.text }));
   }
-  // inline content only: flatten any block child to its inline descendants
   if (INLINE_PARENTS.has(parentType)) return inlineDescendants(nodes);
   if (LIST_PARENTS.has(parentType)) return shapeListItems(nodes);
   if (BLOCK_PARENTS.has(parentType)) return shapeBlocks(nodes);
   return nodes;
 }
 
-/** Sanitize a node list against the parent's content model. Returns a clean list. */
 function sanitizeRichTextNodes(children: unknown, parentType: string): RichTextNode[] {
   if (!Array.isArray(children)) return [];
-  // Pass 1 — per node: alias types, drop unknown marks, strip empty text nodes,
-  // recurse, and salvage the children of unknown node types (drop the husk;
-  // ONE unknown husk would otherwise blank the entire document in the editor).
   const nodes = children.filter(isRecord).flatMap(sanitizeNode);
-  // Pass 2 — shape to the parent's content model (a structure violation also
-  // makes PM reject the whole doc, e.g. a paragraph inside a paragraph).
   return shapeToParent(nodes, parentType);
 }
 
-/** A block container PM rejects when empty (block+ content model). */
 function isEmptyContainer(n: RichTextNode): boolean {
   return (n.type === "blockquote" || n.type === "listItem" || LIST_PARENTS.has(typeOf(n))) && childNodes(n).length === 0;
 }
 
-/** Normalize a TipTap doc to the shape the admin editor can actually load. */
 export function sanitizeRichTextDoc(doc: unknown): RichTextNode {
   const content = sanitizeRichTextNodes(isRecord(doc) ? doc.content : undefined, "doc");
-  // The fallback paragraph carries content: [] like every sanitized paragraph,
-  // so sanitize(sanitize(x)) === sanitize(x) exactly (single-pass fixpoint).
-  // Only type + content: any other doc-level key is dropped like a node's.
   return { type: "doc", content: content.length ? content : [{ type: "paragraph", content: [] }] };
 }

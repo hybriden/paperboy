@@ -10,11 +10,6 @@ import {
   seoRoleEligible,
 } from "@paperboy/shared";
 
-/**
- * The schema.org catalog behind delivery's per-@type emission and the type
- * editor's "add missing fields" helper. Pure: imports @paperboy/shared only.
- */
-
 const f = (name: string, type: FieldDef["type"], extra: Partial<FieldDef> = {}) =>
   ({ name, type, seoRole: extra.seoRole, schemaProp: extra.schemaProp }) as Pick<
     FieldDef,
@@ -28,7 +23,6 @@ describe("isCreativeWorkType: the emission split", () => {
     }
     expect(isCreativeWorkType("Product")).toBe(false);
     expect(isCreativeWorkType("Event")).toBe(false);
-    // Unknown custom types fall to the safe Thing subset on purpose.
     expect(isCreativeWorkType("JobPosting")).toBe(false);
     expect(isCreativeWorkType("LocalBusiness")).toBe(false);
   });
@@ -56,13 +50,11 @@ describe("schemaFieldGaps: coverage against a type's fields", () => {
   it("a same-named untagged field becomes a TAG candidate, not a duplicate", () => {
     const gaps = schemaFieldGaps("Event", [f("startDate", "datetime")])!;
     const g = gaps.find((x) => x.suggestion.prop === "startDate")!;
-    expect(g.coveredBy).toBeNull(); // untagged → delivery would NOT emit it
-    expect(g.tagField).toBe("startDate"); // so the apply step tags it instead of adding
+    expect(g.coveredBy).toBeNull();
+    expect(g.tagField).toBe("startDate");
   });
 
   it("a type-mismatched same-named field is NOT a tag candidate", () => {
-    // A text 'startDate' can't carry the datetime suggestion — adding a new
-    // field (under a clashing name the editor will surface) beats mis-tagging.
     const gaps = schemaFieldGaps("Event", [f("startDate", "text")])!;
     expect(gaps.find((x) => x.suggestion.prop === "startDate")!.tagField).toBeNull();
   });
@@ -104,8 +96,7 @@ describe("normalizeSchemaFields: the AI schema_fields reply contract", () => {
 
   it("THROWS on garbage instead of letting it reach the editor (rule #1)", () => {
     expect(() => normalizeSchemaFields("I cannot help with that.")).toThrow();
-    expect(() => normalizeSchemaFields("[]")).toThrow(); // empty list is not a usable suggestion
-    // shape violations: bad field name, bad type, dotted-too-deep schemaProp
+    expect(() => normalizeSchemaFields("[]")).toThrow();
     expect(() => normalizeSchemaFields(JSON.stringify([{ prop: "x", field: { name: "1bad", displayName: "X", type: "text" } }]))).toThrow();
     expect(() => normalizeSchemaFields(JSON.stringify([{ prop: "x", field: { name: "ok", displayName: "X", type: "nope" } }]))).toThrow();
     expect(() => normalizeSchemaFields(JSON.stringify([{ prop: "x", field: { name: "ok", displayName: "X", type: "text", schemaProp: "a.b.c" } }]))).toThrow();
@@ -115,7 +106,7 @@ describe("normalizeSchemaFields: the AI schema_fields reply contract", () => {
     const suggestions = JSON.parse(normalizeSchemaFields(valid));
     const gaps = resolveSchemaSuggestions(suggestions, [f("datePosted", "datetime")]);
     expect(gaps[0].coveredBy).toBeNull();
-    expect(gaps[0].tagField).toBe("datePosted"); // tags the existing field instead of duplicating
+    expect(gaps[0].tagField).toBe("datePosted");
   });
 });
 

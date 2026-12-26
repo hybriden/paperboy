@@ -5,9 +5,6 @@ import { Renderer } from "./Renderer";
 
 const SCRIPT_URL = `${["javascript", ":"].join("")}alert(1)`;
 
-// The seed HeroBlock's CTA is a plain `text` field, so the write-time link-scheme
-// guard (LinkValue) never sees it. React 19 neutralises `javascript:` but passes
-// `data:` / `vbscript:` through — the renderer must scheme-guard the href itself.
 function heroPage(data: Record<string, unknown>): DeliveryContent {
   return {
     documentId: "doc1",
@@ -48,8 +45,6 @@ describe("Renderer — HeroBlock CTA href is scheme-guarded", () => {
     expect(renderToStaticMarkup(<Renderer content={heroPage({ ctaUrl: "https://x" })} />)).toContain('href="https://x"');
   });
 
-  // The built-in template HeroBlock declares `primaryLink` (a delivery-resolved
-  // link value {href, text, …}) instead of the seed's `ctaUrl`.
   it("renders the template's primaryLink as the CTA, with its own text", () => {
     const html = renderToStaticMarkup(<Renderer content={heroPage({ primaryLink: { href: "/pricing", text: "See pricing" } })} />);
     expect(html).toContain('href="/en/pricing"');

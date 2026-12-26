@@ -1,23 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * `by-slug` must answer for the slug the SELECTED version actually has.
- *
- * The candidate scan matched ANY `content_version` row with that slug — drafts and
- * superseded history included — and then re-resolved the DOCUMENT through the
- * chokepoint. The chokepoint correctly returns only the published version, so no
- * draft CONTENT leaked; but nothing checked that the version it returned actually
- * carries the requested slug. Two consequences:
- *
- *  1. An unreleased slug is confirmable with the PUBLIC key: rename a draft to
- *     `secret-campaign-2027` and `by-slug?slug=secret-campaign-2027` answers 200
- *     (with the published content), while a made-up slug answers 404. That is an
- *     existence oracle over unreleased URLs — embargoed campaigns, unannounced
- *     products — readable by anyone holding the key that ships in every frontend.
- *  2. Every slug a page has EVER had keeps answering 200 forever, so renaming a
- *     page silently creates permanent duplicate content at the old URL.
- */
 describe("delivery by-slug answers only for the selected version's slug", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -104,8 +87,6 @@ describe("delivery by-slug answers only for the selected version's slug", () => 
   });
 
   it("the preview perspective still resolves the draft slug", async () => {
-    // The draft slug is legitimately addressable under a PREVIEW key — that is
-    // what preview is for. Only the published perspective must refuse it.
     const id = await page("Oracle Preview", "oracle-preview-live");
     expect((await setDraftSlug(id, "oracle-preview-draft")).statusCode).toBe(200);
     const res = await s.app.inject({

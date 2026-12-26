@@ -1,22 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Reported bug: importing the SAME stock photo more than once piled up
- * byte-identical duplicate assets (one production photo ended up tripled —
- * every duplicate came in via the MCP `import_stock_image` tool, where an agent
- * re-running the same "find a photo of X" task searched, got the same top hit,
- * and imported it again because nothing deduped). The import chokepoint
- * (`importStockImage`) minted a fresh documentId + file + asset row every call.
- *
- * Fix: import is idempotent per provider photo within a site — a second import
- * of the same provider+providerId returns the existing asset instead of a copy.
- *
- * Faithful surface: the real `POST /stock/import` route (parity-wrapped with the
- * MCP tool over the same `importStockImage`). The provider HTTP calls are mocked
- * so the test never touches the network.
- */
-
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 
 function requestUrl(input: string | URL | Request): string {
@@ -24,11 +8,10 @@ function requestUrl(input: string | URL | Request): string {
   return input instanceof URL ? input.href : input.url;
 }
 
-/** Stand in for Unsplash: photo lookup → JSON, download-tracking → ok, CDN → PNG bytes. */
 function mockUnsplashFetch(): typeof globalThis.fetch {
   return (async (input: string | URL | Request): Promise<Response> => {
     const url = requestUrl(input);
-    if (url.includes("/download")) return new Response("ok", { status: 200 }); // tracking ping (best-effort)
+    if (url.includes("/download")) return new Response("ok", { status: 200 });
     if (url.startsWith("https://api.unsplash.com/photos/")) {
       const id = decodeURIComponent(url.split("/photos/")[1].split(/[?/]/)[0]);
       return new Response(
@@ -58,7 +41,6 @@ describe("Stock import is idempotent per provider photo (no duplicate assets)", 
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // Configure a provider key (env fallback) so resolveStockProvider returns Unsplash.
     (s.app as unknown as { stockConfig: { unsplashKey?: string } }).stockConfig.unsplashKey = "test-key";
     realFetch = globalThis.fetch;
     globalThis.fetch = mockUnsplashFetch();
@@ -92,27 +74,21 @@ describe("Stock import is idempotent per provider photo (no duplicate assets)", 
     expect(second.statusCode).toBe(200);
     const b = second.json();
 
-    // The crux of the reported bug: a second import must NOT mint a new asset.
     expect(b.documentId).toBe(a.documentId);
     expect(await stockAssets("dup-photo")).toHaveLength(1);
   });
 
   it("re-import with an explicit alt UPDATES the stored alt (an accepted argument is never silently dropped)", async () => {
-    // Reported bug (harmonix automation, 2026-08-04): import_stock_image accepted
-    // `alt`, but the idempotent fast path returned the existing asset untouched —
-    // the authored, context-aware alt text silently lost to the provider's own
-    // description, while the call looked successful (agent-API rule #1).
     const first = await importPhoto("alt-photo");
     expect(first.statusCode).toBe(200);
-    expect(first.json().alt).toBe("a photo of alt-photo"); // provider description when no alt is passed
+    expect(first.json().alt).toBe("a photo of alt-photo");
 
     const authored = "Rows of server racks in a dim data center corridor.";
     const second = await importPhoto("alt-photo", authored);
     expect(second.statusCode).toBe(200);
-    expect(second.json().documentId).toBe(first.json().documentId); // still idempotent — no duplicate
-    expect(second.json().alt).toBe(authored); // the caller's alt wins
+    expect(second.json().documentId).toBe(first.json().documentId);
+    expect(second.json().alt).toBe(authored);
 
-    // Persisted on the asset, not just echoed back.
     const listed = await s.app.inject({ method: "GET", url: "/api/v1/manage/assets", headers: authHeaders(admin) });
     const row = listed.json<Array<{ documentId: string; alt: string }>>().find((a) => a.documentId === first.json().documentId);
     expect(row?.alt).toBe(authored);

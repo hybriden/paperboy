@@ -102,7 +102,6 @@ describe("updateBlockAtPath", () => {
     const nextInner = nextColumns[0]!;
     expect(nextInner.inline?.text).toBe("New");
 
-    // Original data must be unchanged
     const origColumns = (bOuter.inline?.columnsArea as BlockInstance[] | undefined) ?? [];
     const origInner = origColumns[0]!;
     expect(origInner.inline?.text).toBe("Old");
@@ -137,7 +136,6 @@ describe("nested content area drop and add-block integration", () => {
     const bOuter = makeBlock("kOuter", "ColumnsBlock", { columnsArea: [bInner] });
     const data = { mainArea: [bOuter] };
 
-    // Path from preview message for a drop on columnsArea inside bOuter (index 0)
     const msgPath = [{ field: "mainArea", blockIndex: 0 }];
     const resolvedPath = resolveBlockPath(data, msgPath);
     expect(resolvedPath).toEqual([{ field: "mainArea", key: "kOuter" }]);
@@ -173,7 +171,6 @@ describe("nested content area drop and add-block integration", () => {
     const bOuter = makeBlock("kOuter", "AccordionBlock", { accordionArea: [bInner] });
     const data = { mainArea: [bOuter] };
 
-    // Target is itemArea inside bInner (index 0) inside bOuter (index 0)
     const msgPath = [
       { field: "mainArea", blockIndex: 0 },
       { field: "accordionArea", blockIndex: 0 },
@@ -212,7 +209,6 @@ describe("nested content area drop and add-block integration", () => {
   });
 
   it("enforces allowedBlocks schema validation on nested content areas", () => {
-    // Nested area inside Columns allows ONLY "CardBlock"
     const columnsAreaDef: FieldDef = {
       name: "columnsArea",
       displayName: "Columns area",
@@ -225,7 +221,6 @@ describe("nested content area drop and add-block integration", () => {
       group: "Content",
     } as unknown as FieldDef;
 
-    // Disallowed block drop rejected
     const disallowedDrop = blockInstanceFromDrop(
       { kind: "block", documentId: "docHero", blockType: "HeroBlock" },
       columnsAreaDef,
@@ -233,7 +228,6 @@ describe("nested content area drop and add-block integration", () => {
     );
     expect(disallowedDrop).toEqual({ ok: false, reason: "not-allowed" });
 
-    // Allowed block drop accepted
     const allowedDrop = blockInstanceFromDrop(
       { kind: "block", documentId: "docCard", blockType: "CardBlock" },
       columnsAreaDef,
@@ -241,7 +235,6 @@ describe("nested content area drop and add-block integration", () => {
     );
     expect(allowedDrop.ok).toBe(true);
 
-    // allowedBlockTypesFor only offers allowed types
     const types: ContentTypeDef[] = [
       { name: "HeroBlock", kind: "block", fields: [] } as unknown as ContentTypeDef,
       { name: "CardBlock", kind: "block", fields: [] } as unknown as ContentTypeDef,

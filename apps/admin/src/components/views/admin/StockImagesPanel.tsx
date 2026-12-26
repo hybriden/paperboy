@@ -5,7 +5,6 @@ import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 import { UNDECRYPTABLE_KEY } from "./undecryptable-key.js";
 
-/* ----------------------------- Stock images ------------------------------- */
 function stockStatusText(status: StockConfigStatus | undefined): string {
   switch (status?.source) {
     case "db":
@@ -30,7 +29,7 @@ export function StockImagesPanel() {
     mutationFn: () =>
       api.setStockConfig({
         provider: "unsplash",
-        apiKey: keyInput.trim() ? keyInput.trim() : undefined, // blank = keep current
+        apiKey: keyInput.trim() ? keyInput.trim() : undefined,
       }),
     onSuccess: (s) => {
       qc.setQueryData(["stock-config"], s);
@@ -61,7 +60,6 @@ export function StockImagesPanel() {
           <span className="text-muted">{stockStatusText(status)}</span>
         </div>
         <form className="space-y-1.5" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-          {/* Hint below the row — same alignment rule as the AI panel above. */}
           <div className="flex flex-wrap items-end gap-3">
             <label className="text-sm" style={{ minWidth: 160 }}>
               <span className="field-label">Provider</span>

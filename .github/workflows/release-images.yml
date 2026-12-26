@@ -1,43 +1,12 @@
 name: Release images
 
-# Publish the container image this stack is built from, so running Paperboy
-# does not require building it from source.
-#
-# Why this exists: compose built `paperboy/app:latest` and `paperboy/admin:latest`
-# LOCALLY, which meant anyone who wanted to run the CMS had to clone this repo and
-# wait for a full pnpm monorepo build. It also made "clone the frontend starter and
-# get a CMS with it" impossible — there was nothing to pull. With these published,
-# the Astro starter's demo compose can bring up the whole thing from one clone.
-#
-#   ghcr.io/hybriden/paperboy-app     api (+ the admin SPA it serves) · init(migrate+seed) · web · mcp
-#
-# Built from the `app` target of the one Dockerfile. `paperboy-admin` (the SPA
-# behind nginx) is no longer published: the api serves the admin itself now, so
-# its last pushed tags are frozen — consumers should drop that service.
-#
-# MULTI-ARCH (amd64 + arm64), because for a while these were amd64-only and that
-# quietly broke the promise above on every ARM machine:
-#
-#   no matching manifest for linux/arm64/v8 in the manifest list entries
-#
-# which is what an Apple Silicon Mac gets — so "clone the starter and get a CMS
-# with it" failed for a large share of the people it was written for, and an
-# aarch64 server had to build from source instead of pulling.
-#
-# Each architecture builds on its OWN NATIVE RUNNER and is pushed by digest; a
-# second job then stitches the digests into one manifest list per tag. The
-# alternative — one runner with QEMU — emulates a full pnpm monorepo build:
-# amd64 alone takes ~3 minutes, and emulated arm64 would be several times that
-# on every push to main.
-
 on:
   push:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
-# The only job here that needs more than read: pushing packages. Nothing else is
-# granted, so a compromised dependency in a build cannot touch the repo.
+# Why: Only package pushes need write access; granting more would let a compromised build dependency touch the repo.
 permissions:
   contents: read
   packages: write
@@ -81,9 +50,7 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
-          # Labels only here — the TAGS are applied once, by the merge job. A
-          # per-arch build that tagged `latest` would leave it pointing at one
-          # architecture for as long as the other took to finish.
+          # Why: Tagging in a per-arch build would leave latest pointing at one architecture until the other finished.
 
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -92,22 +59,14 @@ jobs:
           target: ${{ matrix.target }}
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Pushed by digest, unnamed by tag: the merge job below is what gives
-          # these a name a human types.
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
-          # The admin SPA inlines VITE_* at build time. VITE_WEB_URL is left EMPTY
-          # on purpose: a published image must not carry one deployment's frontend
-          # origin. At runtime the admin reads the site's preview URL from the API,
-          # which is the setting that actually belongs to a deployment.
+          # Why: VITE_WEB_URL stays empty because a published image must not carry one deployment's frontend origin.
           build-args: |
             VITE_WEB_URL=
-          # Scoped per ARCH as well as per target: one shared scope would have the
-          # two architectures evicting each other's layers on every run.
+          # Why: One cache scope for both architectures would have them evict each other's layers on every run.
           cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch }}
 
-      # The digest is the only thing the merge job needs, and an empty file named
-      # after it is the smallest way to carry one.
       - name: Export digest
         run: |
           mkdir -p /tmp/digests
@@ -122,9 +81,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # One manifest list per tag, pointing at both architectures. Until this runs,
-  # nothing in the registry is named — so a failed arch cannot publish a
-  # half-populated `latest`.
   merge:
     name: publish manifest (${{ matrix.target }})
     runs-on: ubuntu-latest
@@ -156,9 +112,6 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
-          # `latest` tracks main so the documented compose files keep working;
-          # the sha tag is what you pin a real deployment to, because "latest"
-          # is not a version and cannot be rolled back to.
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long
@@ -170,9 +123,7 @@ jobs:
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
         run: |
-          # Two digests expected (amd64 + arm64). Fewer means an arch silently
-          # dropped out, and a one-arch manifest is the bug this job exists to
-          # prevent — so fail rather than publish it.
+          # Why: Fewer than two digests means an architecture dropped out silently, and a one-arch latest breaks every ARM machine.
           count=$(ls -1 | wc -l)
           echo "digests: $count"
           test "$count" -eq 2 || { ls -la; echo "expected 2 digests, got $count"; exit 1; }

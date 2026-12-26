@@ -2,19 +2,6 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { type FieldDef, coerceFieldValue } from "@paperboy/shared";
 
-/**
- * Pure unit + property tests for the richtext (TipTap) sanitizer in
- * packages/shared/src/richtext.ts.
- *
- * The sanitizer (`sanitizeRichTextDoc` / `sanitizeRichTextNodes`) is NOT
- * exported — it is reached through the exported `coerceFieldValue` with a
- * `richtext` field, which calls `sanitizeRichTextDoc(doc)` for any value that
- * looksLikeTiptapDoc. That is the production entry point too (API + MCP + admin
- * all coerce through coerceFieldValue), so this is the right surface to pin.
- *
- * No DB, no Fastify, no setupApi — these import @paperboy/shared only.
- */
-
 const RT: FieldDef = {
   name: "body",
   displayName: "Body",
@@ -29,7 +16,6 @@ const RT: FieldDef = {
   group: "Content",
 };
 
-/** Sanitize a doc through the production coercion chokepoint. */
 const san = (doc: unknown): { type: string; content: Array<Record<string, unknown>> } =>
   coerceFieldValue(RT, doc) as { type: string; content: Array<Record<string, unknown>> };
 
@@ -41,7 +27,6 @@ describe("richtext sanitizer: unknown node types are husked, not blanked", () =>
       type: "doc",
       content: [{ type: "callout", content: [{ type: "paragraph", content: [{ type: "text", text: "in" }] }] }],
     });
-    // The whole doc is NOT blanked: the salvaged paragraph survives.
     expect(types(out.content)).toEqual(["paragraph"]);
     expect((out.content[0].content as Array<{ text: string }>)[0].text).toBe("in");
   });
@@ -62,8 +47,8 @@ describe("richtext sanitizer: unknown node types are husked, not blanked", () =>
     const out = san({
       type: "doc",
       content: [
-        { type: "separator" }, // alias → horizontalRule
-        { type: "callout", content: [{ type: "text", text: "salvaged" }] }, // unknown → husked
+        { type: "separator" },
+        { type: "callout", content: [{ type: "text", text: "salvaged" }] },
         { type: "paragraph", content: [{ type: "text", text: "after" }] },
       ],
     });
@@ -86,7 +71,6 @@ describe("richtext sanitizer: text nodes", () => {
   it("drops a text node whose `text` is not a string", () => {
     const out = san({
       type: "doc",
-      // a non-string text is invalid for PM and is dropped
       content: [{ type: "paragraph", content: [{ type: "text", text: 123 }, { type: "text", text: "ok" }] }],
     });
     const para = out.content[0].content as Array<{ type: string; text: string }>;
@@ -144,7 +128,6 @@ describe("richtext sanitizer: snake_case / aliased node names normalized", () =>
 describe("richtext sanitizer: images", () => {
   it("drops srcless images (PM requires the src attr)", () => {
     const out = san({ type: "doc", content: [{ type: "image", attrs: { alt: "no src" } }] });
-    // doc would be empty → fallback empty paragraph
     expect(types(out.content)).toEqual(["paragraph"]);
   });
 
@@ -156,7 +139,7 @@ describe("richtext sanitizer: images", () => {
   it("keeps a block-level image with a valid src", () => {
     const out = san({ type: "doc", content: [{ type: "image", attrs: { src: "/uploads/a.png", alt: "A" } }] });
     expect(types(out.content)).toEqual(["image"]);
-    expect(out.content[0].content).toBeUndefined(); // void node — no content
+    expect(out.content[0].content).toBeUndefined();
   });
 
   it("hoists an image out of a paragraph to a block-level sibling right after it", () => {
@@ -165,7 +148,6 @@ describe("richtext sanitizer: images", () => {
       content: [{ type: "paragraph", content: [{ type: "text", text: "around " }, { type: "image", attrs: { src: "/uploads/b.png" } }] }],
     });
     expect(types(out.content)).toEqual(["paragraph", "image"]);
-    // the image is gone from inside the paragraph (inline-only content model)
     expect(types(out.content[0].content as Array<{ type: string }>)).toEqual(["text"]);
     expect((out.content[1].attrs as { src: string }).src).toBe("/uploads/b.png");
   });
@@ -292,22 +274,12 @@ describe("richtext sanitizer: content-model structural fixes", () => {
     expect(out.content[0].content).toEqual([]);
   });
 
-  // Was "preserves unrelated top-level doc keys": that pass-through is how
-  // arbitrary keys reached public delivery (audit 2026-09-30). A doc is
-  // {type, content} only.
   it("drops unrelated top-level doc keys", () => {
     const out = san({ type: "doc", content: [], foo: "bar" }) as unknown as { foo?: string };
     expect(out.foo).toBeUndefined();
   });
 });
 
-/**
- * Node and mark attrs are stored and DELIVERED verbatim to every frontend, so the
- * sanitizer keeps only what the admin editor (StarterKit heading 2/3 + Link +
- * Image) can itself produce, and drops style, class, event handlers and unknown
- * keys. Only `src` and `href` were scheme-checked before; everything else rode
- * through.
- */
 describe("richtext sanitizer: attrs are allowlisted per node / mark", () => {
   it("drops style/onclick on a paragraph, class/onclick on a link mark, srcset/style on an image", () => {
     const out = san({
@@ -361,9 +333,6 @@ describe("richtext sanitizer: attrs are allowlisted per node / mark", () => {
 });
 
 describe("richtext sanitizer: property — never throws, fixpoint (idempotent)", () => {
-  // Build a recursive arbitrary of arbitrary junk "doc-like" JSON: random type
-  // strings (mix of real, aliased, and garbage), optional text/marks/attrs/content,
-  // depth bounded so fast-check terminates.
   const knownType = fc.constantFrom(
     "doc",
     "paragraph",
@@ -414,10 +383,9 @@ describe("richtext sanitizer: property — never throws, fixpoint (idempotent)",
     ),
   })).node;
 
-  // depth ≤ 4 via fast-check's natural size control + maxLength caps above.
   const docArb = fc.oneof(
     fc.record({ type: fc.constant("doc"), content: fc.array(nodeArb, { maxLength: 4 }) }),
-    nodeArb, // also feed bare node-shaped junk (coerce wraps via looksLikeTiptapDoc)
+    nodeArb,
   );
 
   it("(a) never throws on arbitrary doc-like junk", () => {
@@ -430,11 +398,6 @@ describe("richtext sanitizer: property — never throws, fixpoint (idempotent)",
   });
 
   it("(b) sanitizing is a SINGLE-PASS fixpoint: sanitize(sanitize(x)) deep-equals sanitize(x)", () => {
-    // The editor applies the sanitizer ONCE — so one pass must already be a
-    // fixpoint, or a doc that "needs two passes" reaches ProseMirror invalid
-    // and blanks the editor. This strict form caught two real bugs: a loose
-    // listItem under doc surviving pass 1, and the empty-doc fallback paragraph
-    // missing its content array.
     fc.assert(
       fc.property(docArb, (doc) => {
         const once = san(doc);
@@ -446,27 +409,16 @@ describe("richtext sanitizer: property — never throws, fixpoint (idempotent)",
   });
 
   it("regression: the fixpoint counterexamples found by fast-check", () => {
-    // Loose listItem under doc wrapping a list holding an empty blockquote —
-    // previously survived pass 1 as a PM-invalid bare listItem.
     const out = san({ type: "doc", content: [{ type: "listItem", content: [{ type: "bullet_list", content: [{ type: "blockquote" }] }] }] }) as { content: Array<{ type: string }> };
     expect(san(out)).toEqual(out);
-    // Everything inside was empty → the whole thing collapses to the fallback.
     expect(out.content).toEqual([{ type: "paragraph", content: [] }]);
 
-    // A loose listItem WITH real content gets wrapped in a bulletList.
     const wrapped = san({ type: "doc", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "hi" }] }] }] }) as { content: Array<{ type: string }> };
     expect(wrapped.content[0].type).toBe("bulletList");
     expect(san(wrapped)).toEqual(wrapped);
   });
 });
 
-/**
- * Audit 2026-09-30: the sanitizer allowlisted marks and attrs, but copied every
- * OTHER key of a node (and of the doc) through verbatim — `{type:"paragraph",
- * html:"<img onerror=…>"}` survived write-time sanitisation and was delivered
- * publicly, one naive renderer away from executing. Nodes are rebuilt from the
- * TipTap node shape only.
- */
 describe("unknown node keys are dropped, not passed through", () => {
   it("drops arbitrary keys on nodes and on the doc", () => {
     const out = coerceFieldValue(RT, {

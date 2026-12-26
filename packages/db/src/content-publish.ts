@@ -15,9 +15,6 @@ import { getAgentReviewRequired } from "./site.js";
 import { isUniqueViolation } from "./unique-violation.js";
 import { dispatchWebhooks, markDeliveryChanged } from "./webhooks.js";
 
-/* -------------------------------- publish --------------------------------- */
-
-/** Strict pre-publish checks: full validation, placement rules, sibling slug uniqueness. */
 async function assertDraftPublishable(
   db: Database,
   item: typeof contentItem.$inferSelect,
@@ -28,8 +25,6 @@ async function assertDraftPublishable(
   const type = requireType(reg, item.type);
   const parsed = dataSchemaFor(type, true, reg.blockTypes).safeParse(draft.data);
   if (!parsed.success) {
-    // Tell the (often agentic) caller HOW to recover, not just what's wrong:
-    // the draft is salvageable with a partial update — no need to rebuild it.
     throw Errors.validation(
       formatValidation(parsed.error) +
         " — the DRAFT is missing/has invalid fields (drafts save with relaxed validation; publish is strict)." +
@@ -38,10 +33,6 @@ async function assertDraftPublishable(
     );
   }
   await assertAllowedTypes(db, type, draft.data, item.siteId, reg);
-  // Placeholder names are never publishable (agent-API rule 1: no
-  // garbage-in-success-out). "Untitled" is the auto-default a version gets when
-  // nobody ever set its name — publishing one put a live page at /untitled
-  // titled "Untitled" (2026-06-06 incident). Self-teaching per rule 2.
   if (/^Untitled( \(copy\))?$/.test(draft.name)) {
     throw Errors.validation(
       `This ${loc} version is still named "${draft.name}" — the auto-placeholder, not a real name. ` +
@@ -49,11 +40,6 @@ async function assertDraftPublishable(
         `(or set_field {field: "name"}), then publish again.`,
     );
   }
-  // A form stores one answer per key, so two fields sharing one means the
-  // second never reaches a visitor — formSpecFrom keeps the first. The admin
-  // warns while editing, but an agent writing over MCP/REST has no admin to
-  // read: without this the publish succeeded and served a form missing a
-  // question nobody was told about (agent-API rule 1, rule 2 for the wording).
   if (isFormType(item.type)) {
     const area = draft.data.fields;
     const clashes = [...duplicateFieldKeys(Array.isArray(area) ? area : [])];
@@ -66,32 +52,19 @@ async function assertDraftPublishable(
       );
     }
   }
-  // Early, unlocked sibling-slug check so a SCHEDULED publish fails at scheduling
-  // time, not at go-live; promoteDraft re-checks under the lock before writing.
+  // Why: An early check without the lock, so a scheduled publish fails now and not at go-live; promoteDraft checks again under the lock.
   if (item.kind === "page" && draft.slug) {
     await assertSlugUnique(db, item.documentId, item.parentId, loc, draft.slug);
   }
 }
 
-/** Internal: promoteDraft found nothing to promote; its transaction rolls back. */
 class PromotionSkipped extends Error {}
 
-/**
- * Core publish promotion (NO RBAC — callers authorize). Demotes the prior
- * current-published row and promotes `draftId` to live, allocating a fresh cv
- * atomically and clearing its scheduled publish_at. An expire_at still ahead is
- * preserved (it becomes the live row's expiry); one already past is cleared. Shared by the manual
- * publish route AND the scheduled-publish ticker. A page's URL segment is
- * re-checked against its siblings under the slug lock, on the row as it is NOW
- * (a concurrent save may have changed it since the caller read it).
- */
 async function promoteDraft(
   db: Database,
   item: Pick<typeof contentItem.$inferSelect, "documentId" | "kind" | "siteId" | "parentId">,
   loc: string,
-  /** The row the caller CHECKED: promoted only if it is still that revision. A
-   *  save that lands between the checks and here would go live unchecked and,
-   *  with agent review on, unreviewed. */
+  // Why: A save that lands after the checks would go live unchecked and unreviewed, so only the checked revision is promoted.
   checked: { id: number; revision: number },
   actorUserId: string | null,
   opts: { scheduledBy?: Date } = {},
@@ -104,10 +77,7 @@ async function promoteDraft(
         const [row] = await tx.select({ slug: contentVersion.slug }).from(contentVersion).where(eq(contentVersion.id, draftId));
         if (row?.slug) await assertSlugUnique(tx, documentId, item.parentId, loc, row.slug);
       }
-      // Allocate the cache-version atomically with the promotion.
       const cv = await nextCv(tx);
-      // When the variant first went live is carried forward from any earlier
-      // published version (unpublished since or not); the first publish sets it.
       const now = new Date();
       const [earlier] = await tx
         .select({ at: contentVersion.firstPublishedAt })
@@ -115,7 +85,6 @@ async function promoteDraft(
         .where(and(eq(contentVersion.documentId, documentId), eq(contentVersion.locale, loc), isNotNull(contentVersion.firstPublishedAt)))
         .orderBy(asc(contentVersion.firstPublishedAt))
         .limit(1);
-      // Demote previous published row for this variant.
       await tx
         .update(contentVersion)
         .set({ isCurrentPublished: false })
@@ -126,9 +95,7 @@ async function promoteDraft(
             eq(contentVersion.isCurrentPublished, true),
           ),
         );
-      // Promote the draft to the live published version for this variant. An
-      // expiry still ahead stays; one already past is cleared, or the row went
-      // live hidden (delivery skips it) and the next tick unpublished it again.
+      // Why: An expiry already past is cleared, or the row goes live hidden and the next tick unpublishes it again.
       const promoted = await tx
         .update(contentVersion)
         .set({
@@ -151,17 +118,13 @@ async function promoteDraft(
           ),
         )
         .returning({ id: contentVersion.id });
-      // Zero rows: the row is gone (discarded), was saved again after the checks,
-      // or is no longer a due scheduled draft. Throwing rolls the demote back, so
-      // the live version stays live.
+      // Why: Throwing rolls the demotion back, so the live version stays live.
       if (promoted.length === 0) throw new PromotionSkipped();
     });
   } catch (err) {
     if (err instanceof PromotionSkipped) {
       throw Errors.conflict("This draft changed while it was being published (saved again, discarded or unscheduled), so nothing was published — re-read it and publish again.");
     }
-    // A concurrent publish promoted this variant first (content_version_one_published
-    // held the single-published invariant). Self-teaching 409, not an opaque 500 (S2-L5).
     if (isUniqueViolation(err)) {
       throw Errors.conflict("This content was just published by a concurrent operation — re-read it and retry.");
     }
@@ -169,13 +132,6 @@ async function promoteDraft(
   }
 }
 
-/**
- * Agent-publish language/branch guard (2026-06-07: an agent wrote a Norwegian
- * article and published it into 'en' — a Norwegian post went live on the
- * English blog). Only fires for agent provenance (via mcp/agent); a HUMAN
- * pressing Publish has seen the content and is never second-guessed. Only
- * fires on a STRONG signal (see detectContentLanguage) — "unknown" passes.
- */
 async function assertLanguageMatchesBranch(
   db: Database,
   item: typeof contentItem.$inferSelect,
@@ -194,14 +150,6 @@ async function assertLanguageMatchesBranch(
   );
 }
 
-/**
- * Fan a publish/unpublish out to the site's webhooks WITHOUT blocking the write.
- * Lives in the query layer so every surface that promotes or demotes a row —
- * REST, MCP, the scheduler — announces it; when only the manage route fired
- * these, an agent publish over MCP never triggered a rebuild. Per-hook failures
- * are recorded in webhook_delivery by dispatchWebhooks; only a failure to
- * dispatch at all is logged here.
- */
 function announceContent(
   db: Database,
   event: "content.published" | "content.unpublished",
@@ -215,8 +163,6 @@ function announceContent(
   );
 }
 
-/** Run a change that may move a PAGE's public URL with redirect tracking —
- *  every changed URL in its subtree gets a 301 (redirects.ts). */
 export function withUrlTracking<T>(db: Database, item: { kind: string; siteId: string; documentId: string }, change: () => Promise<T>): Promise<T> {
   return item.kind === "page" ? trackUrlChanges(db, item.siteId, item.documentId, change) : change();
 }
@@ -247,9 +193,6 @@ export async function publishContent(
   await assertAgentReviewCleared(db, ctx, documentId, loc, draft);
 
   if (!draft) {
-    // Unpublish → publish must round-trip. Unpublishing only demotes the live
-    // row (no draft is left behind), so with no draft to promote, re-promote
-    // the latest version of this variant instead of refusing.
     const latest = await latestVersion(db, documentId, loc);
     if (!latest || latest.isCurrentPublished) {
       throw Errors.conflict("Nothing to publish (no draft changes)");
@@ -262,7 +205,6 @@ export async function publishContent(
   }
 
   await assertDraftPublishable(db, item, loc, draft);
-  // Agent provenance only — never second-guess a human editor.
   if ((ctx.via === "mcp" || ctx.via === "agent") && !opts?.allowLanguageMismatch) {
     await assertLanguageMatchesBranch(db, item, loc, draft);
   }
@@ -272,13 +214,6 @@ export async function publishContent(
   return published;
 }
 
-/**
- * Agent-review gate (opt-in via Settings → Agent access): an agent cannot publish its
- * own unreviewed draft — a human must approve it first (or edit it, which
- * clears the flag). Self-teaching: the error tells the agent exactly what
- * unblocks it. Human publishes are never gated (publishing IS reviewing).
- * Every path that makes a draft live on an agent's behalf calls this.
- */
 async function assertAgentReviewCleared(
   db: Database,
   ctx: AccessContext,
@@ -295,17 +230,6 @@ async function assertAgentReviewCleared(
   }
 }
 
-/* ---------------------------- scheduled publish --------------------------- */
-
-/**
- * Schedule a draft to publish at `publishAt` and/or expire at `expireAt`.
- * - future `publishAt`: the draft keeps the schedule; the ticker
- *   (runScheduledPublish) promotes it when due. Validated strictly NOW so a
- *   scheduled publish can't silently fail later.
- * - now/past `publishAt`: publishes immediately (carrying `expireAt`).
- * - null `publishAt`: (re)sets/clears expiry on the draft and/or the live
- *   published row, and cancels any pending scheduled publish.
- */
 export async function schedulePublish(
   db: Database,
   ctx: AccessContext,
@@ -335,7 +259,6 @@ export async function schedulePublish(
       .limit(1)
   )[0];
 
-  // Future scheduled publish of the working draft.
   if (opts.publishAt && opts.publishAt > now) {
     if (!draft) throw Errors.conflict("Nothing to schedule (no draft changes)");
     await assertSchedulerMayPublish(db, ctx, item, loc, draft, opts.allowLanguageMismatch);
@@ -346,7 +269,6 @@ export async function schedulePublish(
     return getContent(db, ctx, documentId, loc);
   }
 
-  // Immediate publish (publishAt now/past), carrying the requested expiry.
   if (opts.publishAt) {
     if (!draft) throw Errors.conflict("Nothing to publish (no draft changes)");
     await assertSchedulerMayPublish(db, ctx, item, loc, draft, opts.allowLanguageMismatch);
@@ -354,13 +276,11 @@ export async function schedulePublish(
       .update(contentVersion)
       .set({ publishAt: null, expireAt: opts.expireAt ?? null })
       .where(eq(contentVersion.id, draft.id));
-    // Tracked like every publish: a slug the draft changed leaves its 301 and pings IndexNow.
     await withUrlTracking(db, item, () => promoteDraft(db, item, loc, draft, ctx.userId));
     announceContent(db, "content.published", item, loc, draft.name, item.kind === "page" ? await computePath(db, documentId, loc) : null);
     return getContent(db, ctx, documentId, loc);
   }
 
-  // No publishAt: (re)set/clear expiry, cancel any pending scheduled publish.
   if (draft) {
     await db
       .update(contentVersion)
@@ -373,13 +293,12 @@ export async function schedulePublish(
       .update(contentVersion)
       .set({ expireAt: opts.expireAt ?? null })
       .where(eq(contentVersion.id, published.id));
-    markDeliveryChanged(db); // an expiry already past withdraws the live row now
+    markDeliveryChanged(db);
   }
   if (!draft && !published) throw Errors.conflict("Nothing to schedule");
   return getContent(db, ctx, documentId, loc);
 }
 
-/** The publishContent gates, for the schedule paths (future AND immediate). */
 async function assertSchedulerMayPublish(
   db: Database,
   ctx: AccessContext,
@@ -395,12 +314,6 @@ async function assertSchedulerMayPublish(
   }
 }
 
-/**
- * Promote due scheduled drafts and expire due published rows. SYSTEM action (no
- * ctx): the schedule was authorized when set. Idempotent and safe to run on an
- * interval; fires the same publish/unpublish webhooks as the manual path. `now`
- * is injectable for tests.
- */
 export async function runScheduledPublish(
   db: Database,
   now: Date = new Date(),
@@ -409,7 +322,6 @@ export async function runScheduledPublish(
   let expired = 0;
   let failed = 0;
 
-  // --- promote due scheduled drafts ---
   const due = await db
     .select()
     .from(contentVersion)
@@ -430,17 +342,12 @@ export async function runScheduledPublish(
           .limit(1)
       )[0];
       if (!item) {
-        // Document gone/trashed — drop the stale schedule.
         await db.update(contentVersion).set({ publishAt: null }).where(eq(contentVersion.id, d.id));
         continue;
       }
       try {
-        // The same strict checks a manual publish runs (validation, placement,
-        // placeholder name, form keys, sibling slug) — "save and publish are held
-        // to the same rules" must hold for the ticker too.
         await assertDraftPublishable(db, item, d.locale, d);
       } catch (err) {
-        // Leave as a draft, drop the schedule, and record why so the editor can see it.
         await db.update(contentVersion).set({ publishAt: null }).where(eq(contentVersion.id, d.id));
         await db.insert(auditLog).values({
           action: "content.schedule_failed",
@@ -451,8 +358,7 @@ export async function runScheduledPublish(
         failed++;
         continue;
       }
-      // `due` is a snapshot: the schedule may have been cancelled (or the draft
-      // discarded) since. Promote only if it is STILL a due scheduled draft.
+      // Why: `due` is a snapshot: the schedule may have been cancelled since, so only a draft that is still due is promoted.
       await withUrlTracking(db, item, () => promoteDraft(db, item, d.locale, d, d.createdBy, { scheduledBy: now }));
       const urlPath = item.kind === "page" ? await computePath(db, d.documentId, d.locale) : null;
       await dispatchWebhooks(db, {
@@ -468,9 +374,6 @@ export async function runScheduledPublish(
       });
       published++;
     } catch (err) {
-      // Leave a trail rather than swallow it (rule #6 spirit) — mirrors the
-      // validation branch and the expire loop, so a failed scheduled publish is
-      // diagnosable from the audit log (L7).
       await db
         .insert(auditLog)
         .values({ action: "content.schedule_failed", documentId: d.documentId, locale: d.locale, detail: { reason: err instanceof Error ? err.message : String(err) } })
@@ -479,7 +382,6 @@ export async function runScheduledPublish(
     }
   }
 
-  // --- expire due published rows ---
   const stale = await db
     .select()
     .from(contentVersion)
@@ -491,10 +393,7 @@ export async function runScheduledPublish(
       ),
     );
   for (const s of stale) {
-    // Per-row guard (mirrors the promote loop): one bad row must not abort the
-    // rest of the tick. Compute the path BEFORE demoting, so a failure can't leave
-    // a row demoted-without-its-unpublished-webhook (the next tick won't re-scan a
-    // no-longer-published row, so that event would be lost permanently).
+    // Why: The path is read before demoting: if it failed after, the next tick would skip the row and its webhook would be lost.
     try {
       const item = (
         await db.select().from(contentItem).where(eq(contentItem.documentId, s.documentId)).limit(1)
@@ -514,8 +413,6 @@ export async function runScheduledPublish(
       });
       expired++;
     } catch (err) {
-      // Leave a trail (rule #6 spirit) and keep going; the row stays published and
-      // is retried next tick (it wasn't demoted if the failure was before the UPDATE).
       await db
         .insert(auditLog)
         .values({ action: "content.schedule_failed", documentId: s.documentId, locale: s.locale, detail: { reason: err instanceof Error ? err.message : String(err) } })
@@ -535,12 +432,8 @@ export async function unpublishContent(
 ): Promise<ContentDetail> {
   requirePermission(ctx, "content.publish");
   const item = await loadAuthorized(db, ctx, documentId);
-  // The path is computed BEFORE demoting — afterwards the page is no longer publicly resolvable.
   const live = await currentPublished(db, documentId, loc);
   const urlPath = live && item.kind === "page" ? await computePath(db, documentId, loc) : null;
-  // ponytail: the fresh cv only versions the withdrawn ROW; the LIST ETag (max cv
-  // over returned items) stays byte-identical, so a CDN keeps serving the
-  // withdrawn item — open, pinned by withdrawal-invalidates-cache.test.ts.
   await withUrlTracking(db, item, async () => {
     const cv = await nextCv(db);
     await db

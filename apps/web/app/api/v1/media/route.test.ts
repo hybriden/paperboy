@@ -2,9 +2,6 @@ import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./[...path]/route";
 
-// The proxy rebuilt the upstream URL from the path segments only, so the
-// `?w=&format=&q=` that mediaUrl()/mediaSrcset() emit (and the API honours) was
-// dropped: every srcset candidate served the original bytes.
 const request = (url: string) => GET(new NextRequest(url), { params: Promise.resolve({ path: ["a", "b.jpg"] }) });
 const upstream = (init: ResponseInit = {}) => vi.fn(async () => new Response("img", { status: 200, ...init }));
 

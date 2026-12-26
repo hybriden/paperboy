@@ -13,8 +13,6 @@ export async function armsOf(db: Database, ids: number[]): Promise<Map<number, A
   return map;
 }
 
-/* ------------------------------- delivery --------------------------------- */
-
 export interface LiveExperiment {
   id: number;
   documentId: string;
@@ -26,7 +24,6 @@ export interface LiveExperiment {
   arms: { key: ExperimentArmKey; weight: number; blocks: unknown[] | null }[];
 }
 
-/** The experiments delivery ships for a site: running ones, plus drafts and paused ones under preview. */
 export async function liveExperiments(db: Database, siteId: string, preview: boolean): Promise<LiveExperiment[]> {
   const rows = await db
     .select()

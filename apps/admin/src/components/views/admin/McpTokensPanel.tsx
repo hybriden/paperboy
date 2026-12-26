@@ -7,7 +7,6 @@ import { Badge } from "../../ui/badge.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* ------------------------------- MCP tokens ------------------------------- */
 export function McpTokensPanel() {
   const qc = useQueryClient();
   const toast = useToast();

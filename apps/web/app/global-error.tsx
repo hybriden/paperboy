@@ -2,11 +2,7 @@
 
 import { DEFAULT_LOCALE } from "./lib/locale";
 
-/**
- * Last-resort boundary for errors thrown in the root layout itself, where
- * app/error.tsx cannot render (it lives inside that layout). Must therefore ship
- * its own <html>/<body>.
- */
+// Why: This replaces the root layout when that layout throws, so it must bring its own html and body.
 export default function GlobalError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (
     <html lang={DEFAULT_LOCALE}>

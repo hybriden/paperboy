@@ -4,11 +4,6 @@ import type { DeliveryContent } from "@paperboycms/client";
 import { standaloneAreaBlock } from "../lib/standalone-block";
 import { StandaloneBlock } from "./Renderer";
 
-// The standalone block preview route (/{locale}/preview/block/{documentId}) —
-// part of the documented preview contract — renders one delivered document
-// through the SAME Block component pages use inline. These pin the wrapping:
-// a drift here means the editor previews something pages won't show.
-
 function blockDoc(over: Partial<DeliveryContent> = {}): DeliveryContent {
   return {
     documentId: "blk1",
@@ -32,8 +27,6 @@ describe("standalone block preview", () => {
     const b = standaloneAreaBlock(doc);
     expect(b.shared).toBe(true);
     expect(b.blockType).toBe("HeroBlock");
-    // Everything Block reads off a resolved shared entry must be present —
-    // documentId (Form submissions post against it), data, fieldTypes, form.
     expect(b.content).toMatchObject({
       documentId: "blk1",
       type: "HeroBlock",
@@ -80,7 +73,6 @@ describe("standalone block preview", () => {
     expect(html).toContain("Your name");
     expect(html).toContain("Email");
     expect(html).toContain("Send");
-    // WebMCP (#119): the form is an agent tool, and the honeypot stays out of it.
     expect(html).toContain('toolname="contact_us"');
     expect(html).not.toContain("toolautosubmit");
     expect(html.match(/<input[^>]*name="pb_contact_reason"[^>]*>/)?.[0]).toContain('readOnly=""');

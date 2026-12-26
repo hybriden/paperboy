@@ -21,7 +21,6 @@ describe("Structure: page tree, asset pane, URL hierarchy", () => {
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // Build under the seeded start page "Home" (slug "home"): Home → About → Team.
     aboutId = await makePage(s.ids.homeId, "About", "about", true);
     teamId = await makePage(aboutId, "Team", "team", true);
   });
@@ -33,7 +32,7 @@ describe("Structure: page tree, asset pane, URL hierarchy", () => {
     const tree = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie: admin.cookie } });
     const nodes = tree.json<Array<{ documentId: string; kind: string }>>();
     expect(nodes.every((n) => n.kind === "page")).toBe(true);
-    expect(nodes.some((n) => n.documentId === s.ids.cardId)).toBe(false); // the shared CardBlock is absent
+    expect(nodes.some((n) => n.documentId === s.ids.cardId)).toBe(false);
   });
 
   it("the asset pane lists shared blocks (kind=block) with per-locale status", async () => {
@@ -44,11 +43,9 @@ describe("Structure: page tree, asset pane, URL hierarchy", () => {
   });
 
   it("builds a hierarchical URL from the page structure (start → child → grandchild)", async () => {
-    // Editor preview path (computePath via ContentDetail.urlPath)
     const team = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${teamId}?locale=en`, headers: { cookie: admin.cookie } });
     expect(team.json().urlPath).toBe("/home/about/team");
 
-    // Delivery resolves that hierarchical path to the grandchild.
     const byPath = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content/by-path?path=/home/about/team&locale=en", headers: pub });
     expect(byPath.statusCode).toBe(200);
     expect(byPath.json().documentId).toBe(teamId);
@@ -56,23 +53,20 @@ describe("Structure: page tree, asset pane, URL hierarchy", () => {
   });
 
   it("no-leak survives path-walking: a draft-only ancestor is unreachable under the public key", async () => {
-    const draftParent = await makePage(s.ids.homeId, "Draft Parent", "draftp", false); // NOT published
-    const kid = await makePage(draftParent, "Kid", "kid", true); // published, but parent is draft
+    const draftParent = await makePage(s.ids.homeId, "Draft Parent", "draftp", false);
+    const kid = await makePage(draftParent, "Kid", "kid", true);
 
-    // Public: cannot traverse the draft ancestor.
     const p1 = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content/by-path?path=/home/draftp&locale=en", headers: pub });
     expect(p1.statusCode).toBe(404);
     const p2 = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content/by-path?path=/home/draftp/kid&locale=en", headers: pub });
     expect(p2.statusCode).toBe(404);
 
-    // Preview: the same path resolves (draft-aware perspective).
     const pv = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content/by-path?path=/home/draftp/kid&locale=en", headers: prev });
     expect(pv.statusCode).toBe(200);
     expect(pv.json().documentId).toBe(kid);
   });
 
   it("paths are per-locale (the English path 404s under a different locale's segments)", async () => {
-    // Home's nb slug is "hjem", so /home/... is not an nb path.
     const nb = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content/by-path?path=/home/about/team&locale=nb", headers: pub });
     expect(nb.statusCode).toBe(404);
   });
@@ -86,7 +80,6 @@ describe("Structure: page tree, asset pane, URL hierarchy", () => {
   });
 
   it("renaming a parent's URL segment changes the child's resolved path", async () => {
-    // Rename About → "company" and re-publish.
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${aboutId}?locale=en`, headers: authHeaders(admin), payload: { slug: "company", data: { heading: "About" } } });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${aboutId}/publish?locale=en`, headers: authHeaders(admin) });
 

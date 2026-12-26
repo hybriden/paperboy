@@ -2,18 +2,6 @@ import { createDb, getDefaultSite } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Multisite — Phase 1 (schema + lossless migration). Asserts the foundation:
- *  - exactly one Default site exists after seed/migration;
- *  - every scoped table (content_item, delivery_key, asset, user_scope) is fully
- *    backfilled to it — NO null/orphan site_id (deny-by-default starts here);
- *  - createContent partitions new content by site (children inherit the parent;
- *    roots fall to the Default site);
- *  - createSite/listSites work and are permission-gated.
- *
- * Behaviour is unchanged from single-site in this phase — everything lives in one
- * site. Authz/delivery site-scoping is layered on in later phases.
- */
 describe("multisite phase 1 — site entity + lossless backfill", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -57,7 +45,6 @@ describe("multisite phase 1 — site entity + lossless backfill", () => {
       expect(await countNullSite(table), `${table} has null site_id`).toBe(0);
       expect(await distinctSites(table), `${table} points outside the Default site`).toEqual(["site_default"]);
     }
-    // asset starts empty in seed — still must have no null site_id.
     expect(await countNullSite("asset")).toBe(0);
   });
 
@@ -68,7 +55,6 @@ describe("multisite phase 1 — site entity + lossless backfill", () => {
   });
 
   it("createContent partitions new content by site: child inherits parent, root → Default", async () => {
-    // Child under the seeded Blog (in the Default site) inherits its site.
     const child = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -78,7 +64,6 @@ describe("multisite phase 1 — site entity + lossless backfill", () => {
     expect(child.statusCode, child.body).toBe(200);
     expect(await siteOf(child.json().documentId)).toBe("site_default");
 
-    // New root → column default (Default site).
     const root = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",

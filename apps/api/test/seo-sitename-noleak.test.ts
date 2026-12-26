@@ -1,19 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A `delivery:"private"` field must not reach the SEO block.
- *
- * `DeliveryCtx.siteName` read `siteName` straight off the raw SiteSettings row,
- * bypassing the field-exposure gate. So marking `siteName` private correctly removed
- * it from `/delivery/globals/SiteSettings` — while every PAGE still carried it as
- * `seo.og.siteName`, and apps/web renders that directly into
- * `<meta property="og:site_name">`.
- *
- * That contradicts the documented contract ("computed post-sanitize, so a private
- * role-tagged field can never leak") and delivery.ts's own fail-closed header. It is
- * the one place in the SEO path that skipped `sanitize`.
- */
 describe("seo.og.siteName respects field-level delivery exposure", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -27,7 +14,6 @@ describe("seo.og.siteName respects field-level delivery exposure", () => {
     await s.app.close();
   });
 
-  /** Flip SiteSettings.siteName's delivery flag on the content type. */
   async function setSiteNameDelivery(delivery: "public" | "private"): Promise<void> {
     const got = await s.app.inject({
       method: "GET",

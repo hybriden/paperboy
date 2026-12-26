@@ -1,14 +1,6 @@
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { errorMessage } from "./errors.js";
 
-/**
- * What a session LISTS. The default is `content`: what an agent writing pages
- * needs. The rest is opt-in, per server (PAPERBOY_TOOLSETS) or per HTTP
- * connection (?toolsets=), because 64 tools in every listing — users, keys and
- * webhooks beside the page being written — made agents slower to pick the right
- * one. Roles still decide what may be CALLED; toolsets only decide what is
- * listed. Every tool is in exactly one toolset (checked as it registers).
- */
 const TOOLSETS = {
   content: [
     "list_tree", "list_content", "get_content", "list_content_types", "list_sites", "list_versions",
@@ -34,9 +26,6 @@ const isToolset = (name: string): name is Toolset => Object.hasOwn(TOOLSETS, nam
 export const TOOLSET_NAMES = Object.keys(TOOLSETS).filter(isToolset);
 export const TOOLSET_OF = new Map<string, Toolset>(TOOLSET_NAMES.flatMap((set) => TOOLSETS[set].map((name) => [name, set] as const)));
 
-/** "content,redirects" | "all" | "" (the default) → the toolsets to list. An
- *  unknown name throws rather than falling back: a typo that silently listed
- *  the default would look like the setting worked. */
 export function parseToolsets(raw: string | null | undefined): Set<Toolset> {
   const names = (raw ?? "").split(",").map((n) => n.trim().toLowerCase()).filter(Boolean);
   if (names.length === 0) return new Set(["content"]);
@@ -56,17 +45,12 @@ export const bootToolsets = (() => {
   }
 })();
 
-/** Tools over data every site shares (writing content types, templates, users,
- *  the audit log, the AI config): a `site` argument would be ignored, so they
- *  don't offer one. A type's own scope is its `siteId`; listing types is per
- *  site (the shared ones plus that site's own). */
 export const INSTANCE_WIDE_TOOLS = new Set([
   "create_content_type", "update_content_type", "list_type_templates", "create_type_template",
   "update_type_template", "delete_type_template", "instantiate_type_template", "export_type_templates", "import_type_templates",
   "list_users", "create_user", "update_user", "delete_user", "list_audit", "assist_writing",
 ]);
 
-/** Retired tool names (#121): calling one answers with what replaced it. */
 export const RETIRED_TOOLS: Record<string, string> = {
   list_trash: "list_trash was merged into list_content: call it with {kind: \"trash\"}.",
   list_locales: "list_locales was merged into list_sites: read its `locales` field.",
@@ -77,23 +61,18 @@ export const RETIRED_TOOLS: Record<string, string> = {
   ai_assist: "ai_assist was renamed to assist_writing (same arguments).",
 };
 
-/** Writes that remove or take down data (MCP `destructiveHint`). Trash is
- *  absent on purpose: restore_content undoes it. */
+// Why: Trashing is left out on purpose, because restore_content undoes it.
 const DESTRUCTIVE_TOOLS = new Set([
   "unpublish_content", "discard_draft", "copy_variant", "restore_version", "delete_asset", "erase_form_submissions",
   "delete_type_template", "delete_redirect", "delete_user", "revoke_delivery_key", "delete_webhook",
-  // Ends a test for good; with apply it rewrites the page's area.
   "end_experiment",
-  // Replace a whole definition or list: what the call leaves out is gone.
   "update_content_type", "update_type_template", "update_user", "import_type_templates", "instantiate_type_template",
 ]);
-/** Writes where repeating the same call leaves the same state (MCP `idempotentHint`). */
 const IDEMPOTENT_TOOLS = new Set([
   "update_content", "set_field", "move_content", "update_content_type", "update_type_template",
   "update_asset_alt", "set_start_page", "update_redirect", "update_user", "rename_delivery_key",
   "update_experiment", "start_experiment", "pause_experiment",
 ]);
-/** Tools that reach a service outside this CMS (stock provider, AI model, arbitrary URL). */
 const OPEN_WORLD_TOOLS = new Set(["search_stock_images", "upload_asset", "assist_writing"]);
 const isReadOnlyTool = (name: string) => name === "assist_writing" || /^(list|get|delivery|search|test|export)_/.test(name);
 

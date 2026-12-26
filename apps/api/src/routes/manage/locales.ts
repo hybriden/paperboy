@@ -8,7 +8,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerLocaleRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ------------------------------ locales ------------------------------- */
   app.get(
     "/locales",
     { schema: { tags: ["manage"], response: { 200: z.array(Locale) } } },

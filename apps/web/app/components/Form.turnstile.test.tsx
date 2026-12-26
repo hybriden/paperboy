@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { FormSpec } from "@paperboycms/client";
 import { Form } from "./Form";
 
-// A `turnstile: true` form rendered a `.cf-turnstile` div but nothing ever
-// loaded the Turnstile API, so the widget never appeared, the token stayed ""
-// and the CMS refused every submission (by design — it never accepts an
-// unverifiable challenge).
 const spec = (turnstile: boolean): FormSpec => ({
   title: "Contact",
   fields: [{ kind: "text", name: "fullName", label: "Your name", required: true }],

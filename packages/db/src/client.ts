@@ -5,8 +5,7 @@ import * as schema from "./schema.js";
 
 export type Database = ReturnType<typeof createDb>["db"];
 export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
-/** Query helpers take a Queryable so a caller inside a transaction passes `tx` and
- *  never borrows a second pool connection (a full pool then deadlocks the API). */
+// Why: Inside a transaction pass `tx`: borrowing a second pool connection deadlocks the API when the pool is full.
 export type Queryable = Database | Transaction;
 
 export function createDb(connectionString: string, opts: { max?: number; logger?: Logger } = {}) {
@@ -15,17 +14,7 @@ export function createDb(connectionString: string, opts: { max?: number; logger?
   return { db, sql };
 }
 
-/**
- * Drizzle runs every query with `prepare: false`, and postgres.js then sends a
- * query with parameters as Parse/Describe, WAITS for the parameter types, and
- * only then Bind/Execute: two network round trips for every query (connection.js
- * `describeFirst`). A prepared statement is described once per connection and
- * then costs one. On a managed database that halves the wait of every query.
- * Only queries WITH parameters are prepared: a parameterless one may hold
- * several statements (migrations), which a prepared statement cannot. The
- * statement cache lives per connection, and postgres.js recycles connections
- * (max_lifetime), so it does not grow without bound.
- */
+// Why: Unprepared, a query with parameters costs two round trips; one without may hold several statements and cannot be prepared.
 function preparedByDefault<T extends postgres.Sql | postgres.TransactionSql>(client: T): T {
   return new Proxy(client, {
     get(target, prop) {
@@ -50,7 +39,6 @@ function preparedByDefault<T extends postgres.Sql | postgres.TransactionSql>(cli
   });
 }
 
-/** Lightweight liveness probe for health checks. */
 export async function ping(db: Database): Promise<void> {
   await db.execute(sqlTag`SELECT 1`);
 }

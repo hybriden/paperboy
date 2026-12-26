@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-/** The Form's operational settings: instructions to the server, never content.
- *  Delivering them would publish the site's notification recipients. */
 const FORM_SERVER_ONLY_FIELDS = new Set(["notifyWebhooks", "retentionDays", "captureMetadata", "notifyEmail", "notifyByEmail"]);
 
 import {
@@ -10,16 +8,8 @@ import {
   SEO_FIELD_NAMES,
 } from "@paperboy/shared";
 
-/**
- * Pins the invariants of the BUILT-IN type-template library (pure data in
- * packages/shared — no DB). The library ships on every instance, so a broken
- * entry is a product defect, not a content problem: these assertions make the
- * quality bar executable.
- */
 describe("Built-in type-template library", () => {
   it("ships the essential editorial set", () => {
-    // Removing a template from the library is a breaking change for every
-    // instance — this list is the deliberate surface.
     const names = BUILTIN_TYPE_TEMPLATES.map((t) => t.name).sort();
     expect(names).toEqual(
       [
@@ -28,7 +18,6 @@ describe("Built-in type-template library", () => {
         "LinkItemBlock", "LinkListBlock", "PersonBlock", "PersonPage",
         "QuestionBlock", "QuoteBlock", "SectionPage", "StartPage", "TeaserListBlock", "TextBlock",
         "VideoBlock",
-        // Forms: the container plus one block per kind of question.
         "Form", "FormCheckboxField", "FormConsentField", "FormDateField", "FormEmailField",
         "FormNumberField", "FormRadioField", "FormSelectField", "FormStaticText",
         "FormTextField", "FormTextareaField",
@@ -43,8 +32,6 @@ describe("Built-in type-template library", () => {
   });
 
   it("every contentArea allowedBlocks entry resolves to a built-in BLOCK template", () => {
-    // withBlocks relies on this: an instantiated page must be able to pull in
-    // every block its areas reference. An empty list means "any block".
     const byName = new Map(BUILTIN_TYPE_TEMPLATES.map((t) => [t.name, t]));
     for (const t of BUILTIN_TYPE_TEMPLATES) {
       for (const f of t.fields.filter((f) => f.type === "contentArea")) {
@@ -63,13 +50,6 @@ describe("Built-in type-template library", () => {
       expect(t.icon.startsWith("ph:"), `${t.name} icon should be a phosphor name`).toBe(true);
       for (const f of t.fields) {
         expect(f.helpText, `${t.name}.${f.name} needs helpText`).toBeTruthy();
-        // The library models rendered content — every field is meant for the
-        // frontend, so private (the fail-closed default) would be a mistake.
-        //
-        // The Form's OPERATIONAL settings are the deliberate exception: where
-        // notifications go, how long submissions are kept, and whether to store
-        // an IP address are instructions to the server, not content. Delivering
-        // them would hand every visitor the site's notification recipients.
         const serverOnly = t.name === "Form" && FORM_SERVER_ONLY_FIELDS.has(f.name);
         expect(f.delivery, `${t.name}.${f.name} should be ${serverOnly ? "private" : "public"}`).toBe(
           serverOnly ? "private" : "public",
@@ -85,20 +65,12 @@ describe("Built-in type-template library", () => {
         expect(SEO_FIELD_NAMES.has(f.name), `${t.name}.${f.name} collides with the reserved SEO group`).toBe(false);
       }
     }
-    // Every page except the person profile has an explicit title-role heading
-    // (PersonPage composes its title from first/last name in the frontend).
     for (const t of BUILTIN_TYPE_TEMPLATES.filter((t) => t.kind === "page" && t.name !== "PersonPage")) {
       expect(t.fields.some((f) => f.seoRole === "title"), `${t.name} needs a seoRole:title field`).toBe(true);
     }
   });
 
   it("the Form's settings are grouped into editor tabs — and every field deliberately", () => {
-    // Groups become tabs in the editor (native group→tab machinery). The form's
-    // CONTENT stays on the default tab so the questions area leads; the
-    // what-happens-next and compliance settings get their own tabs. A field
-    // added to Form without a deliberate group lands on the content tab and
-    // re-buries the builder — this map is the whole surface, so extending the
-    // type means extending this expectation.
     const form = BUILTIN_TYPE_TEMPLATES.find((t) => t.name === "Form")!;
     const byGroup = (g: string) => form.fields.filter((f) => (f.group ?? "Content") === g).map((f) => f.name).sort();
     expect(byGroup("Content")).toEqual(["fields", "intro", "submitLabel", "title"]);

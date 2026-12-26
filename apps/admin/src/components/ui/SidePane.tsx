@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../lib/icons.js";
 
-/** Pinned (always-shown, in-flow) vs auto-hide (collapsed to an edge rail). */
 export function usePinned(key: string, fallback = true): [boolean, () => void] {
   const [pinned, setPinned] = useState<boolean>(() => {
     try {
@@ -11,21 +10,17 @@ export function usePinned(key: string, fallback = true): [boolean, () => void] {
       return fallback;
     }
   });
-  // Persist as a side effect of the value changing, not inside the updater
-  // (which React may run more than once). Writes the current value on mount too,
-  // which is idempotent.
   useEffect(() => {
     try {
       localStorage.setItem(key, pinned ? "1" : "0");
     } catch {
-      /* ignore */
+      // Why: Storage can be blocked, and then the pin is just not remembered.
     }
   }, [key, pinned]);
   const toggle = useCallback(() => setPinned((p) => !p), []);
   return [pinned, toggle];
 }
 
-/** Header control: pin to keep the pane open, or unpin to let it auto-hide. */
 export function PinButton({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }) {
   return (
     <button
@@ -40,13 +35,6 @@ export function PinButton({ pinned, onToggle }: { pinned: boolean; onToggle: () 
   );
 }
 
-/**
- * Auto-hide rail: a thin always-visible strip on the workspace edge. Hovering it
- * (or the revealed flyout) rolls the full pane out as an overlay. Once the
- * pointer has been away for 1.5s it rolls back into the edge (no fade — a pure
- * slide). The 1.5s grace is JS-driven so the pane stays open AND interactive
- * during it; moving back in cancels the hide. Clicking the rail re-pins it.
- */
 const HIDE_DELAY_MS = 1500;
 
 export function AutoHideRail({
@@ -98,8 +86,6 @@ export function AutoHideRail({
         <Icon.Chevron width={14} height={14} className={isLeft ? "" : "rotate-180"} />
         <span className="text-xs font-medium [writing-mode:vertical-rl]">{label}</span>
       </button>
-      {/* Flyout overlay — rolls out on hover; rolls back into the edge 1.5s after
-          the pointer leaves (transform only, no fade — see .pb-flyout). */}
       <div
         style={{ width }}
         data-side={side}

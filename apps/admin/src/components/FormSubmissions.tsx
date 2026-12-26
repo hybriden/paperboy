@@ -11,21 +11,8 @@ import { Skeleton, SkeletonRows } from "./ui/skeleton.js";
 import { Surface } from "./ui/surface.js";
 import { useToast } from "./ui/toast.js";
 
-/**
- * What visitors sent through one Form, and the two ways to get rid of it.
- *
- * Reachable from the Form document's own "Submissions" tab (Editor) and from
- * the Forms page (/submissions), which lists every form first. Both hosts pass a
- * `formId` — a submissions list is always ABOUT a form, so there is no
- * everything-at-once view and no bulk export of the whole site.
- */
-
 const PAGE = 50;
 
-/** A failed load must never read as "nothing here" — that would be a lie, and
- *  the honest reading of a dropped request is that we don't know. 403 is its own
- *  case: the permission is enforced on the server, so it can differ from what
- *  this session's permission list says. */
 export function SubmissionsLoadError({ error, subject }: { error: unknown; subject: "form" | "site" }) {
   if (error instanceof ApiError && error.status === 403) {
     return (
@@ -42,9 +29,6 @@ export function SubmissionsLoadError({ error, subject }: { error: unknown; subje
   );
 }
 
-/** One answer as display text. Objects/arrays become JSON so a nested value is
- *  still visible (never "[object Object]"), and a checkbox reads the way the
- *  visitor saw it. */
 function answerText(v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
   if (typeof v === "boolean") return v ? "Yes" : "No";
@@ -53,9 +37,6 @@ function answerText(v: unknown): string {
   return JSON.stringify(v);
 }
 
-/** The answers in snapshot order — every question the form asked when it was
- *  answered, under the label it was asked with. Any stored key the snapshot
- *  doesn't mention is appended rather than hidden. */
 function answersOf(row: SubmissionRow): { key: string; label: string; text: string }[] {
   const out = row.fieldSnapshot.map((f) => ({
     key: f.name,
@@ -68,7 +49,6 @@ function answersOf(row: SubmissionRow): { key: string; label: string; text: stri
   return out;
 }
 
-/** One-line preview of a row: the answers that were actually given. */
 function summarise(row: SubmissionRow): string {
   return answersOf(row)
     .filter((a) => a.text !== "—")
@@ -294,14 +274,7 @@ export function FormSubmissions({ formId, canManage }: { formId: string; canMana
   );
 }
 
-/**
- * One submission in full, every answer under the LABEL it was asked with.
- *
- * Re-read from the server rather than shown from the list row: this is the one
- * place the whole answer set is displayed, and a row that has since been deleted
- * (by a colleague, or by the retention sweep) must read as gone instead of
- * rendering personal data that no longer exists.
- */
+// Why: The row may have been erased since the list loaded, and deleted personal data must not be shown from the list row.
 function SubmissionDialog({
   submissionId,
   canManage,

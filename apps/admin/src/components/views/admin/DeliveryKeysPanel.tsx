@@ -7,7 +7,6 @@ import { Badge } from "../../ui/badge.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* ----------------------------- Delivery keys ------------------------------ */
 const KEY_TYPES = ["public", "preview"] as const;
 
 export function DeliveryKeysPanel() {

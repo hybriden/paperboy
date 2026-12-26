@@ -21,7 +21,6 @@ describe("Tree reorder (move endpoint)", () => {
     expect(before.length).toBeGreaterThanOrEqual(2);
     const [first, second] = before;
 
-    // Move the 2nd item to the front (before the 1st).
     const res = await s.app.inject({
       method: "POST",
       url: `/api/v1/manage/content/${second}/move`,
@@ -47,7 +46,6 @@ describe("Tree reorder (move endpoint)", () => {
     });
     expect(denied.statusCode).toBe(403);
 
-    // Missing CSRF token.
     const noCsrf = await s.app.inject({
       method: "POST",
       url: `/api/v1/manage/content/${ids[0]}/move`,

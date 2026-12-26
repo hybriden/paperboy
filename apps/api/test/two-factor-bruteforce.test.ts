@@ -2,12 +2,6 @@ import { currentCode } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * H4 + M12: for a 2FA account the login is passwordless, so the TOTP code is the
- * SOLE factor. It must (M12) be single-use per time-step (no replay) and (H4) be
- * guarded by a per-account lockout like the password path — otherwise the only
- * factor protecting the account has no brute-force ceiling.
- */
 describe("2FA login hardening: single-use TOTP + per-account lockout", () => {
   let s: Suite;
   let editor: Awaited<ReturnType<typeof login>>;
@@ -35,7 +29,6 @@ describe("2FA login hardening: single-use TOTP + per-account lockout", () => {
     const code = currentCode(secret);
     const first = await submit(await challenge(), code);
     expect(first.statusCode).toBe(200);
-    // Same code, fresh challenge token: the time-step is already consumed.
     const replay = await submit(await challenge(), code);
     expect(replay.statusCode).toBe(401);
   });
@@ -45,7 +38,6 @@ describe("2FA login hardening: single-use TOTP + per-account lockout", () => {
     for (let i = 0; i < 5; i++) {
       expect((await submit(token, "000000")).statusCode).toBe(401);
     }
-    // Locked: even a correct, never-used code is refused.
     expect((await submit(token, currentCode(secret))).statusCode).toBe(401);
   });
 });

@@ -13,8 +13,7 @@ export function useDocumentActions({ documentId, locale, doc }: { documentId: st
   const navigate = useNavigate();
   const publish = useMutation({
     mutationFn: async () => {
-      // A save that failed (409, validation, network) must not be followed by a
-      // publish of the older server draft: save first, publish only if it lands.
+      // Why: Publishing after a failed save would put the older server draft live.
       if (!(await doc.saveNow())) throw new Error("Your latest changes could not be saved, so nothing was published.");
       return api.publish(documentId, locale);
     },
@@ -24,9 +23,7 @@ export function useDocumentActions({ documentId, locale, doc }: { documentId: st
       qc.setQueryData(["content", documentId, locale], updated);
       void qc.invalidateQueries({ queryKey: ["tree"] });
       void qc.invalidateQueries({ queryKey: ["blocks"] });
-      void qc.invalidateQueries({ queryKey: ["dashboard"] }); // publish changes WIP/scheduled/review counts
-      // Content areas badge a teaser whose target page is unpublished — publishing
-      // THIS page clears that badge wherever it is placed.
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
       void qc.invalidateQueries({ queryKey: ["pages"] });
       doc.setFieldErrors({});
       toast.success("Published", `“${updated.name}” is live in ${locale.toUpperCase()}.`);
@@ -44,8 +41,8 @@ export function useDocumentActions({ documentId, locale, doc }: { documentId: st
       qc.setQueryData(["content", documentId, locale], updated);
       void qc.invalidateQueries({ queryKey: ["tree"] });
       void qc.invalidateQueries({ queryKey: ["blocks"] });
-      void qc.invalidateQueries({ queryKey: ["dashboard"] }); // unpublish changes WIP/published counts
-      void qc.invalidateQueries({ queryKey: ["pages"] }); // …and re-badges every teaser pointing here
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["pages"] });
       toast.success("Unpublished", `Removed from the public delivery API.`);
     },
     onError: (e) => toast.error("Couldn’t unpublish", (e).message),
@@ -57,7 +54,7 @@ export function useDocumentActions({ documentId, locale, doc }: { documentId: st
       await api.discardDraft(documentId, locale);
     },
     onSuccess: () => {
-      doc.reseedFromServer(); // force re-init from server
+      doc.reseedFromServer();
       void qc.invalidateQueries({ queryKey: ["tree"] });
       void qc.invalidateQueries({ queryKey: ["blocks"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
@@ -77,13 +74,12 @@ export function useDocumentActions({ documentId, locale, doc }: { documentId: st
     onError: (e) => toast.error("Couldn’t duplicate", (e).message),
   });
 
-  // Human approval of an agent-written draft (clears the needs-review flag).
   const approve = useMutation({
     mutationFn: () => api.approveReview(documentId, locale),
     onSuccess: (updated) => {
       doc.mergeMeta({ needsReview: updated.needsReview, updatedVia: updated.updatedVia });
       qc.setQueryData(["content", documentId, locale], updated);
-      void qc.invalidateQueries({ queryKey: ["dashboard"] }); // approval clears needs-review → dashboard review count
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success("Draft approved", "The agent-written draft is marked as reviewed.");
     },
     onError: (e) => toast.error("Couldn’t approve", (e).message),

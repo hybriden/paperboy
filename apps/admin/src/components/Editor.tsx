@@ -37,13 +37,10 @@ interface EditorProps {
   types: ContentTypeDef[];
   user: SessionUser;
   onName?: (name: string | null) => void;
-  /** When the assets pane is hidden, bias the freed width to the preview (not the form). */
   widePreview?: boolean;
-  /** Phone layout: single full-width column, no live-preview split. */
   mobile?: boolean;
 }
 
-// Seed image pickers' stock search with the page subject (name + heading).
 const stockQueryFor = (form: ContentDetail): string =>
   [form.name, typeof form.data.heading === "string" ? form.data.heading : ""]
     .filter(Boolean).join(" ").trim().slice(0, 120);
@@ -51,8 +48,6 @@ const stockQueryFor = (form: ContentDetail): string =>
 export function Editor({ documentId, locale, setLocale, locales, types, user, onName, widePreview = false, mobile = false }: EditorProps) {
   const nestedOnlyTypeNames = useMemo(() => partTypeNames(types), [types]);
   const toast = useToast();
-  // Irreversible actions go through this. `MenuItem destructive` is styling only,
-  // so trash/unpublish/discard were each one click from destroying work.
   const confirm = useConfirm();
   const dialogs = useEditorDialogs();
   const split = useSplitLayout(widePreview);
@@ -61,21 +56,11 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
     queryFn: ({ signal }) => api.get(documentId, locale, signal),
   });
 
-  // Same key + shape as the asset pane (BlockSummary[]) — sharing the key with a
-  // different shape would let one consumer overwrite the other's cache.
   const sharedBlocks = useQuery({ queryKey: ["blocks"], queryFn: ({ signal }) => api.blocks(signal) });
 
-  // Site config (preview base URL + start page) for the "View on site" shortcut.
-  // Same query key as PreviewPane, so the request is shared, not duplicated.
   const site = useQuery({ queryKey: ["site"], queryFn: ({ signal }) => api.site(signal) });
-  // The preview iframe (mounted by PreviewPane). Inbound bridge messages are
-  // authenticated against ITS window, not just the preview origin — that
-  // origin is the public site, which any page there can post from.
   const previewFrameRef = useRef<HTMLIFrameElement>(null);
 
-  // The agent-review gate (Settings → Agent access). The "Needs review" badge is the
-  // visible side of this gate, so it only shows when review is actually required.
-  // Same query key as the settings panel, so the request is shared.
   const reviewGate = useQuery({ queryKey: ["agent-review"], queryFn: ({ signal }) => api.agentReview(signal) });
 
   const type = useMemo(
@@ -83,13 +68,6 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
     [types, detail.data?.type],
   );
   const tabs = usePropertyTabs(type, user);
-  /**
-   * Property filter. Empty = the pane behaves exactly as it always did, showing
-   * the open group; non-empty = matches from EVERY group, captioned.
-   *
-   * Additive on purpose: the tab strip keeps working, and nobody has to learn a
-   * new way to reach the fields they already know where to find.
-   */
   const [fieldQuery, setFieldQuery] = useState("");
 
   const canEdit = user.permissions.includes("content.update");
@@ -103,9 +81,6 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
   const { view, blockFrame } = editorView;
   const experiments = useExperimentEntry({ documentId, locale, previewable: editorView.previewable });
   const externalPreview = (blockFrame && borrowsPage) || !!experiments.forcedArm;
-  // ---- On-page edit (Optimizely-style OPE) ----------------------------------
-  // Derived from the view: in "onpage" the preview clicks open anchored overlay
-  // editors; in "split" they focus the sidebar field (classic side-by-side).
   const opeMode: PreviewMode = view === "onpage" && !experiments.forcedArm ? "edit" : "inspect";
 
   const doc = useDocumentForm({ documentId, locale, user, type, serverCopy: detail.data, onName, showGroup: tabs.setTab, onSaved: onPage.refreshAfterSave });
@@ -128,20 +103,17 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
     openBlock: setBlockPath,
   });
 
-  // Error first: on a failed load `form` never initialises, so the loading
-  // check would swallow the error and spin forever (e.g. a deleted document).
+  // Why: A failed load never initialises the form, so checking loading first would spin forever and hide the error.
   if (detail.isError) return <EditorLoadError error={detail.error} />;
   if (detail.isLoading || !form) return <EditorSkeleton />;
 
   const blocks = sharedBlocks.data ?? [];
-  // Live preview is a desktop-only split pane; never open it on phones.
   const previewOpen = view !== "props" && !mobile;
   const showSchedule = () => dialogs.setShowSchedule(true);
 
   return (
     <StockQueryContext.Provider value={stockQueryFor(form)}>
     <div className="flex h-full flex-col">
-      {/* Workflow toolbar */}
       <EditorToolbar
         documentId={documentId}
         locale={locale}

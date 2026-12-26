@@ -1,21 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Declared child ordering (childSort) on container pages.
- *
- * Motivating state (found live 2026-08-04): a blog container with 58 automated
- * posts where nothing ever assigned sortIndex — every child sat at 0, so the
- * admin tree listed them by insertion id, oldest first (newest post #58 of 58),
- * while both frontends overrode the order client-side. Nobody owned the order.
- *
- * The rule lives on the container as data ("manual" | "name" | "createdAt" |
- * "data.<field>", "-" prefix = descending): the tree follows it, delivery's
- * default order follows it (explicit ?sort= still wins), and new children
- * APPEND (sortIndex = max+1) so a curated manual order isn't undermined by the
- * next create.
- */
-
 describe("Container childSort: tree + delivery follow the declared rule", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -28,7 +13,6 @@ describe("Container childSort: tree + delivery follow the declared rule", () => 
     await s.app.close();
   });
 
-  /** Create a page (ArticlePage unless given) and return its documentId. */
   async function createPage(name: string, parentId: string | null, type = "ArticlePage"): Promise<string> {
     const res = await s.app.inject({
       method: "POST",
@@ -43,7 +27,6 @@ describe("Container childSort: tree + delivery follow the declared rule", () => 
   const setRule = (documentId: string, childSort: string, auth: Awaited<ReturnType<typeof login>> = ed) =>
     s.app.inject({ method: "POST", url: `/api/v1/manage/content/${documentId}/child-sort`, headers: authHeaders(auth), payload: { childSort } });
 
-  /** Child names under a parent, in tree order. */
   async function treeOrder(parentId: string): Promise<string[]> {
     const res = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/tree?parentId=${parentId}`, headers: { cookie: ed.cookie } });
     expect(res.statusCode).toBe(200);
@@ -92,8 +75,6 @@ describe("Container childSort: tree + delivery follow the declared rule", () => 
   });
 
   it("delivery default order follows the container rule; explicit ?sort= still wins", async () => {
-    // Seeded blog: hello-paperboy (2026-01-15) and modelling-listings (2026-02-02),
-    // tree order oldest-first — the declared -data.publishDate must flip it.
     const pub = { authorization: `Bearer ${PUBLIC_KEY}` };
     const byRule = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content?parentId=${s.ids.blogId}&locale=en`, headers: pub });
     expect(byRule.statusCode).toBe(200);
@@ -121,7 +102,7 @@ describe("Container childSort: tree + delivery follow the declared rule", () => 
     const res = await setRule(parent, "price descending");
     expect(res.statusCode).toBe(422);
     expect(res.body).toMatch(/data\.<field>/);
-    expect(res.body).toMatch(/-data\.publishDate/); // a copyable example (rule 2)
+    expect(res.body).toMatch(/-data\.publishDate/);
   });
 
   it("requires content.update (Viewer denied)", async () => {

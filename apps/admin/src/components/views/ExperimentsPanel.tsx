@@ -12,16 +12,10 @@ import { EmptyState } from "../ui/empty-state.js";
 import { Surface } from "../ui/surface.js";
 import { useToast } from "../ui/toast.js";
 
-/** The page editor link that opens an experiment's panel. */
 export const experimentLink = (e: ExperimentView): string => `/edit/${e.documentId}?lang=${encodeURIComponent(e.locale)}&experiment=${e.id}`;
 
 const FILTERS: [ExperimentStatus | "all", string][] = [["all", "All"], ["running", "Running"], ["draft", "Draft"], ["paused", "Paused"], ["ended", "Ended"]];
 
-/**
- * Settings → Experiments (#125), for the active site: every A/B experiment with
- * a status filter and search, and the site's privacy mode. Experiments are set
- * up and run from the page's content area; a row opens that panel.
- */
 export function ExperimentsPanel() {
   const navigate = useNavigate();
   const list = useQuery({ queryKey: ["experiments", "all"], queryFn: ({ signal }) => api.experiments({}, signal) });

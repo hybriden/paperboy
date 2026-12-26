@@ -36,17 +36,6 @@ import { TypePicker } from "./TypePicker.js";
 const EXPAND_KEY = "paperboy-tree-expanded";
 const ONLY_LOCALE_KEY = "paperboy-tree-only-locale";
 
-/**
- * Drag-and-drop spans the WHOLE tree from a single DndContext at the root (each
- * level keeps a SortableContext for reorder animation). Drop intent is decided
- * from the gesture (Notion/file-tree style):
- *   - dragged clearly to the RIGHT (horizontal intent) → "inside" = RE-PARENT
- *     (nest under the row it's over)
- *   - otherwise a plain reorder: "before"/"after" the target by vertical position.
- * Gating nesting on horizontal intent keeps ordinary vertical reorders from ever
- * being mis-read as nesting. Rows register their parentId in a shared registry so
- * the root handler can build the right move() call without threading state up.
- */
 type DropMode = "before" | "after" | "inside";
 interface TreeDnd {
   registry: Map<string, { parentId: string | null }>;
@@ -56,23 +45,18 @@ interface TreeDnd {
 }
 const TreeDndContext = createContext<TreeDnd | null>(null);
 
-const NEST_THRESHOLD_PX = 36; // a DELIBERATE rightward drag is needed to nest
+const NEST_THRESHOLD_PX = 36;
 
 function dropFromEvent(e: DragEndEvent | DragOverEvent): { id: string; mode: DropMode } | null {
   const over = e.over;
   const activeRect = e.active.rect.current.translated;
   if (!over || !activeRect || String(over.id) === String(e.active.id)) return null;
-  // Keyboard sensor: the active rect lands exactly on the target row (ratio
-  // 0.5), so the arrow direction — not the geometry — says which side. Nesting
-  // stays a pointer gesture; "Move to…" re-parents from the keyboard.
+  // Why: With the keyboard sensor the active rect lands exactly on the target row, so only the arrow key tells which side is meant.
   if (e.activatorEvent instanceof KeyboardEvent) {
     return { id: String(over.id), mode: e.delta.y < 0 ? "before" : "after" };
   }
   const center = activeRect.top + activeRect.height / 2;
   const ratio = (center - over.rect.top) / over.rect.height;
-  // Nest ONLY on a clear rightward drag AND while over the row's body (middle
-  // band). Hovering a row's top/bottom edge always reorders — so an ordinary
-  // reorder that drifts a little right can't accidentally nest.
   if (e.delta.x > NEST_THRESHOLD_PX && ratio > 0.25 && ratio < 0.75) {
     return { id: String(over.id), mode: "inside" };
   }
@@ -86,7 +70,6 @@ interface TreeProps {
   canDelete: boolean;
   types: ContentTypeDef[];
   locale: string;
-  /** Optional controls (e.g. the pin/auto-hide toggle) rendered in the header. */
   headerActions?: React.ReactNode;
 }
 
@@ -104,16 +87,12 @@ export function Tree({ selectedId, onSelect, canCreate, canDelete, types, locale
   const [moving, setMoving] = useState<{ documentId: string; name: string } | null>(null);
   const [sorting, setSorting] = useState<{ documentId: string; name: string; childSort: string } | null>(null);
   const site = useQuery({ queryKey: ["site"], queryFn: ({ signal }) => api.site(signal) });
-  // Locales (default first) so an untranslated node can show the code it DOES
-  // exist in, preferring the site default — mirrors Optimizely's tree.
   const locales = useQuery({ queryKey: ["locales"], queryFn: ({ signal }) => api.locales(signal) });
   const localeOrder = (locales.data ?? [])
     .slice()
     .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     .map((l) => l.code);
 
-  // "Show only the current language" — hides nodes with no version in the active
-  // locale (Optimizely's "Show content in current language only"). Persisted.
   const [onlyCurrentLocale, setOnlyCurrentLocale] = useState<boolean>(
     () => localStorage.getItem(ONLY_LOCALE_KEY) === "1",
   );
@@ -123,15 +102,13 @@ export function Tree({ selectedId, onSelect, canCreate, canDelete, types, locale
   };
 
   const toggle = (id: string) => {
-    // Derive from current state and persist here, not inside the updater (which
-    // React may run more than once); toggle is only ever called from a click.
     const next = new Set(expanded);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     try {
       localStorage.setItem(EXPAND_KEY, JSON.stringify([...next]));
     } catch {
-      /* ignore */
+      // Why: Storage can be blocked, and then the expanded rows are just not remembered.
     }
     setExpanded(next);
   };
@@ -145,17 +122,12 @@ export function Tree({ selectedId, onSelect, canCreate, canDelete, types, locale
     else if (e.key === "End") { e.preventDefault(); items[items.length - 1]?.focus(); }
   }
 
-  // ----- whole-tree drag-and-drop (reorder + drag-to-nest) -----
   const qc = useQueryClient();
   const toast = useToast();
-  // A stable Map that rows write into and drag maths reads. Held in state, not
-  // a ref: it is read during render (below, into the dnd object) and a ref read
-  // there is invisible to React. useState's initializer also creates it ONCE —
-  // useRef(new Map()) allocated a throwaway Map on every render.
   const [registry] = useState<Map<string, { parentId: string | null }>>(() => new Map());
   const [activeId, setActiveId] = useState<string | null>(null);
   const [over, setOver] = useState<{ id: string; mode: DropMode } | null>(null);
-  const dragEnabled = !filter; // filtering hides siblings, so disable drag while filtering
+  const dragEnabled = !filter;
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -185,7 +157,7 @@ export function Tree({ selectedId, onSelect, canCreate, canDelete, types, locale
     if (!target) return;
     if (drop.mode === "inside") {
       move.mutate({ id, parentId: drop.id });
-      if (!expanded.has(drop.id)) toggle(drop.id); // reveal the new child
+      if (!expanded.has(drop.id)) toggle(drop.id);
     } else if (drop.mode === "before") {
       move.mutate({ id, parentId: target.parentId, beforeId: drop.id });
     } else {
@@ -240,16 +212,12 @@ export function Tree({ selectedId, onSelect, canCreate, canDelete, types, locale
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
-          // Measure droppables ONCE before the drag and don't re-measure during
-          // it — guarantees no measure↔render feedback loop even if something
-          // shifts layout mid-drag.
+          // Why: Re-measuring during a drag can loop with rendering and hang the tab.
           measuring={{ droppable: { strategy: MeasuringStrategy.BeforeDragging } }}
           onDragStart={(e: DragStartEvent) => setActiveId(String(e.active.id))}
           onDragOver={(e: DragOverEvent) => {
             const d = dropFromEvent(e);
             const next = d && d.id !== String(e.active.id) ? d : null;
-            // Only update when it actually changes — avoids redundant re-renders
-            // during a drag (extra guard against measure↔render feedback).
             setOver((prev) => (prev?.id === next?.id && prev?.mode === next?.mode ? prev : next));
           }}
           onDragEnd={onDragEnd}
@@ -310,27 +278,19 @@ interface LevelProps {
   onSelect: (id: string) => void;
   filter: string;
   locale: string;
-  /** Locale codes in display order (site default first) for the untranslated chip. */
   localeOrder: string[];
-  /** Hide nodes with no version in the active locale (Optimizely's toggle). */
   onlyCurrentLocale: boolean;
   canCreate: boolean;
   canDelete: boolean;
   onNewChild: (parentId: string) => void;
   onMove: (documentId: string, name: string) => void;
   onSortChildren: (documentId: string, name: string, childSort: string) => void;
-  /** The PARENT's child ordering rule — anything but "manual" disables drag
-   *  reordering in this level (the rule owns the order, not the grip). */
   parentChildSort: string;
-  /** The documentId of the site start page (served at "/"), for the tree marker. */
   startPageId: string | null;
-  /** documentIds of all ancestors of this level — a hard guard so a data cycle
-   *  (a page that is somehow its own ancestor) can NEVER infinitely recurse the
-   *  render and freeze the tab. */
   ancestors: Set<string>;
 }
 
-const MAX_TREE_DEPTH = 50; // absolute backstop against runaway recursion
+const MAX_TREE_DEPTH = 50;
 const EMPTY_ANCESTORS: Set<string> = new Set();
 
 function emptyTreeText({ filter, onlyCurrentLocale, locale }: LevelProps): string {
@@ -341,16 +301,12 @@ function emptyTreeText({ filter, onlyCurrentLocale, locale }: LevelProps): strin
 function Level(props: LevelProps) {
   const { parentId, depth, filter } = props;
   const parentKey = parentId ?? "root";
-  // Keep the tree "live": refresh when the tab regains focus and poll on a slow
-  // cadence WHILE focused, so a publish/translate from another tab — or from the
-  // MCP agent — updates each node's status without a manual reload. Same-tab
-  // edits update instantly via the editor's ["tree"] invalidation.
   const q = useQuery({
     queryKey: ["tree", parentKey],
     queryFn: ({ signal }) => api.tree(parentId ?? undefined, signal),
     refetchOnWindowFocus: true,
     refetchInterval: 15_000,
-    refetchIntervalInBackground: false, // don't poll a backgrounded tab
+    refetchIntervalInBackground: false,
   });
 
   if (q.isLoading) {
@@ -363,13 +319,9 @@ function Level(props: LevelProps) {
   if (q.isError) return <p className="px-2 text-xs text-danger">Failed to load</p>;
 
   const all = q.data ?? [];
-  // Defensive: never render a node that is already one of its own ancestors.
-  // A stale/cyclic cache entry would otherwise draw the same documentId twice —
-  // and because expand state is keyed by id, expanding one would toggle the
-  // other. Filtering it out keeps every node unique in the rendered tree.
+  // Why: A stale or cyclic cache entry could make a page its own ancestor and recurse the render until the tab freezes.
   const inScope = all.filter((n) => !props.ancestors.has(n.documentId));
   const byText = filter ? inScope.filter((n) => n.name.toLowerCase().includes(filter)) : inScope;
-  // "Only current language": drop nodes with no version in the active locale.
   const nodes = props.onlyCurrentLocale ? byText.filter((n) => props.locale in n.locales) : byText;
   if (nodes.length === 0 && depth === 0) {
     return (
@@ -379,15 +331,10 @@ function Level(props: LevelProps) {
     );
   }
 
-  // One SortableContext per level (reorder animation within a sibling group); the
-  // DndContext + drop-intent handling live at the tree root so a drag can cross
-  // levels to nest under any page.
   return (
     <SortableContext items={nodes.map((n) => n.documentId)} strategy={verticalListSortingStrategy}>
       <ul role="group" className="m-0 list-none p-0">
-        {/* {...props} FIRST, then node — otherwise a `node` leaked through the
-            parent's props spread would override this row's own node, making
-            every descendant render as its ancestor (the "Home under Home" bug). */}
+        {/* Why: The spread must come first, or a node leaked through the parent's props makes every descendant render as its ancestor. */}
         {nodes.map((node) => (
           <Row key={node.documentId} {...props} node={node} />
         ))}
@@ -442,7 +389,6 @@ function useRowMutations({ node, locale, onSelect }: { node: TreeNode; locale: s
   return { duplicate, trash, deleteVariant, setStart };
 }
 
-/** Where on this row the drag would land; null when it isn't over it. A row is never its own nest target. */
 function dropModeOver(dnd: TreeDnd | null, documentId: string): DropMode | null {
   if (dnd?.over?.id !== documentId) return null;
   return dnd.over.mode === "inside" && dnd.activeId === documentId ? null : dnd.over.mode;
@@ -463,7 +409,6 @@ function statusLabelOf(loc: TreeNode["locales"][string] | undefined): string {
   return loc.hasUnpublishedChanges ? "Published · unpublished changes" : "Published";
 }
 
-/** Publish state in the active locale, or the locale an untranslated node does exist in. */
 function RowMarker({ node, locale, ind, dragEnabled }: { node: TreeNode; locale: string; ind: LocaleIndicator; dragEnabled: boolean }) {
   if (!ind.translated) {
     return (
@@ -508,8 +453,6 @@ function RowMenuItems({ node, locale, translated, isStartPage, canCreate, canDel
         <CtxItem onSelect={() => onSortChildren(node.documentId, node.name, node.childSort)}>Sort children…</CtxItem>
       )}
       {canCreate && <CtxItem onSelect={onDuplicate}>Duplicate</CtxItem>}
-      {/* Setting the start page needs publish rights; canDelete tracks the
-          same Editor/Admin roles as content.publish in the default RBAC. */}
       {canDelete && isPage && !isStartPage && <CtxItem onSelect={() => onSetStart(node.documentId)}>Set as start page</CtxItem>}
       {canDelete && isPage && isStartPage && <CtxItem onSelect={() => onSetStart(null)}>Unset start page</CtxItem>}
       <CtxItem
@@ -522,8 +465,6 @@ function RowMenuItems({ node, locale, translated, isStartPage, canCreate, canDel
       >
         Copy document ID
       </CtxItem>
-      {/* Delete just the active-language version — only when another
-          language remains (deleting the last one is "Move to trash"). */}
       {canDelete && translated && Object.keys(node.locales).length > 1 && (
         <CtxItem destructive onSelect={onDeleteVariant}>Delete {locale.toUpperCase()} version</CtxItem>
       )}
@@ -565,12 +506,9 @@ function DeleteVariantDialog({ name, locale, pending, onConfirm, onClose }: { na
 function Row(props: LevelProps & { node: TreeNode }) {
   const { node, depth, expanded, toggle, selectedId, onSelect, locale } = props;
   const dnd = useContext(TreeDndContext);
-  // A computed rule on the parent owns this level's order — dragging to reorder
-  // would be a lie (the rule re-sorts on the next fetch), so the grip goes away.
   const ruleSorted = props.parentChildSort !== "manual";
   const dragEnabled = (dnd?.dragEnabled ?? false) && !ruleSorted;
 
-  // Register this row's parent so the root drop handler can build the move() call.
   useEffect(() => {
     const reg = dnd?.registry;
     if (!reg) return;
@@ -582,29 +520,19 @@ function Row(props: LevelProps & { node: TreeNode }) {
   const dropMode = dropModeOver(dnd, node.documentId);
   const indent = depth * 14 + 4;
   const { duplicate, trash, deleteVariant, setStart } = useRowMutations({ node, locale, onSelect });
-  // Delete just THIS language variant (not the whole document). Confirmed —
-  // it's permanent and not recoverable from Trash. Used to re-translate: delete
-  // the wrong variant, then the editor's "Translate from …" offer reappears.
   const [confirmDelVariant, setConfirmDelVariant] = useState(false);
-  // Trashing a page unpublishes its whole subtree — same class of action as the
-  // variant delete above, so it gets the same kind of gate.
   const confirm = useConfirm();
   const isStartPage = props.startPageId === node.documentId;
   const isOpen = expanded.has(node.documentId);
   const isSelected = selectedId === node.documentId;
-  // The type's configured icon; falls back to a generic kind icon while the
-  // content-types query loads or for unknown types.
   const iconName = useTypeIconName(node.type);
-  // Translation state vs the active locale: an untranslated node is shown
-  // italic/muted with the code it DOES exist in (Optimizely-style), instead of
-  // a status dot that would be meaningless for a locale it has no version in.
   const ind = localeIndicator(node.locales, locale, props.localeOrder);
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.documentId, disabled: !dragEnabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   function onRowKey(e: React.KeyboardEvent) {
-    if (e.target !== e.currentTarget) return; // keys on the grip belong to dnd-kit
+    if (e.target !== e.currentTarget) return;
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(node.documentId); }
     else if (e.key === "ArrowRight" && node.hasChildren && !isOpen) { e.preventDefault(); toggle(node.documentId); }
     else if (e.key === "ArrowLeft" && isOpen) { e.preventDefault(); toggle(node.documentId); }
@@ -612,10 +540,7 @@ function Row(props: LevelProps & { node: TreeNode }) {
 
   return (
     <li ref={setNodeRef} style={style} role="none" className={isDragging ? "opacity-60" : ""}>
-      {/* The row sits in a relative wrapper; drop indicators are ABSOLUTE
-          overlays scoped to the row (not its children). In-flow indicators would
-          change row heights → dnd-kit re-measures → over flips → re-render →
-          re-measure: an oscillation that can hang the tab. */}
+      {/* Why: Drop indicators in the flow change row heights, so dnd-kit re-measures in a loop that can hang the tab. */}
       <div className="relative">
         <DropLine mode={dropMode} indent={indent} />
       <Ctx.Root>
@@ -628,10 +553,7 @@ function Row(props: LevelProps & { node: TreeNode }) {
             tabIndex={isSelected ? 0 : -1}
             onKeyDown={onRowKey}
             onClick={() => onSelect(node.documentId)}
-            // Pages can be dragged into a content area, where they render as a
-            // teaser (native HTML5 drag — same channel as the Assets pane).
-            // dnd-kit reorder/nest stays on the grip; a native drag starting
-            // there is suppressed so the two can't fight over the gesture.
+            // Why: A native drag starting on the grip is suppressed, or it fights dnd-kit over the same gesture.
             draggable={node.kind === "page"}
             onDragStart={(e) => {
               if (e.target instanceof Element && e.target.closest('[aria-label^="Drag to reorder"]')) {
@@ -746,7 +668,6 @@ function CtxItem({ children, onSelect, destructive }: { children: React.ReactNod
 
 type PageRef = { documentId: string; name: string; parentId: string | null };
 
-/** "Move to…" — pick a new parent (excluding the node itself and its descendants). */
 function MoveDialog({ node, onClose }: { node: { documentId: string; name: string }; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -754,7 +675,6 @@ function MoveDialog({ node, onClose }: { node: { documentId: string; name: strin
   const pages = useQuery({ queryKey: ["pages"], queryFn: ({ signal }) => api.pages(signal) });
   const all: PageRef[] = pages.data ?? [];
 
-  // Exclude self + all descendants (can't move a page under its own subtree).
   const excluded = new Set<string>([node.documentId]);
   for (let changed = true; changed; ) {
     changed = false;
@@ -782,7 +702,7 @@ function MoveDialog({ node, onClose }: { node: { documentId: string; name: strin
   const move = useMutation({
     mutationFn: () => api.move(node.documentId, { parentId: target === "__root__" ? null : target }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["tree"] }); // prefix: refresh every loaded level
+      void qc.invalidateQueries({ queryKey: ["tree"] });
       void qc.invalidateQueries({ queryKey: ["pages"] });
       void qc.invalidateQueries({ queryKey: ["content", node.documentId] });
       toast.success("Page moved", node.name);
@@ -812,8 +732,6 @@ function MoveDialog({ node, onClose }: { node: { documentId: string; name: strin
   );
 }
 
-/** What a container can order its children by (pageDates in @paperboy/shared
- *  defines the three dates); "__field__" is a custom data.<field> rule. */
 const SORT_KEYS: Array<{ value: string; label: string; hint?: string }> = [
   { value: "manual", label: "Manual (drag & drop)" },
   { value: "name", label: "Name" },
@@ -823,15 +741,12 @@ const SORT_KEYS: Array<{ value: string; label: string; hint?: string }> = [
   { value: "__field__", label: "A content field…" },
 ];
 
-/** [descending, ascending] in the words that fit the key. */
 function directionLabels(key: string): [string, string] {
   if (key === "name") return ["Z–A", "A–Z"];
   if (key === "__field__") return ["Descending (newest / highest first)", "Ascending (oldest / lowest first)"];
   return ["Newest first", "Oldest first"];
 }
 
-/** "Sort children…" — declare how a container orders its children. The rule is
- *  data on the page: the tree AND the delivery list order both follow it. */
 function SortChildrenDialog({ node, onClose }: { node: { documentId: string; name: string; childSort: string }; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -840,12 +755,10 @@ function SortChildrenDialog({ node, onClose }: { node: { documentId: string; nam
   const isKey = SORT_KEYS.some((k) => k.value === bare && k.value !== "__field__");
   const [key, setKey] = useState<string>(isKey ? bare : "__field__");
   const [field, setField] = useState<string>(isKey ? "" : bare.replace(/^data\./, ""));
-  // A rule saved without "-" is ascending; a fresh pick of a date defaults to newest first.
   const [descending, setDescending] = useState<boolean>(node.childSort === "manual" ? true : node.childSort.startsWith("-"));
   const rule = key === "manual" ? "manual" : `${descending ? "-" : ""}${key === "__field__" ? `data.${field.trim()}` : key}`;
   const fieldValid = key !== "__field__" || /^[A-Za-z][A-Za-z0-9_]*$/.test(field.trim());
   const hint = SORT_KEYS.find((k) => k.value === key)?.hint;
-  // Date fields of the page types, offered as suggestions (any field name still works).
   const dateFields = [...new Set((types.data ?? []).filter((t) => t.kind === "page").flatMap((t) => t.fields.filter((f) => f.type === "datetime").map((f) => f.name)))].sort();
   const directions = directionLabels(key);
 
@@ -873,7 +786,7 @@ function SortChildrenDialog({ node, onClose }: { node: { documentId: string; nam
           value={key}
           onChange={(e) => {
             setKey(e.target.value);
-            setDescending(e.target.value !== "name"); // names read A–Z, dates newest first
+            setDescending(e.target.value !== "name");
           }}
         >
           {SORT_KEYS.map((k) => (
@@ -931,15 +844,10 @@ function CreateDialog(props: {
   onCreated: (id: string) => void;
 }) {
   const qc = useQueryClient();
-  // The dialog can mount before the types query resolves, so the effective type
-  // FALLS BACK to the first option rather than being filled in by an effect: the
-  // select would otherwise show the first option while the state stayed "" and
-  // Create was disabled forever.
+  // Why: The dialog can mount before the types load, so the type is derived; as state it stayed empty and Create was disabled.
   const [chosenType, setChosenType] = useState("");
   const type = chosenType || props.types[0]?.name || "";
   const [name, setName] = useState("");
-  // Focus the name input on mount (replaces autoFocus — the a11y-clean pattern
-  // used by the sibling CreateBlockDialog).
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     nameRef.current?.focus();

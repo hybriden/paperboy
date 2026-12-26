@@ -3,22 +3,6 @@ import { type AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { postFollowingRedirectsSafely } from "@paperboy/db";
 
-/**
- * Webhook dispatch followed redirects.
- *
- * `assertPublicWebhookUrl` is called at create time AND again at dispatch (closing
- * DNS rebinding), but the actual `fetch` took undici's default `redirect: "follow"`.
- * So an allowlisted public host could answer 302 → http://169.254.169.254/… and the
- * server would obediently POST there: the pre-fetch host check guards nothing once
- * the transport follows hops on its own. Worse, the response status is persisted on
- * the webhook row and readable via listWebhooks, making it a blind scan oracle for
- * hosts inside the deployment network.
- *
- * packages/db/src/stock.ts already solved exactly this for image downloads by
- * following hops MANUALLY and re-checking each host; this pins the same discipline
- * for webhooks. The check predicate is injected so the test can make hop 1 legal
- * and hop 2 internal without controlling DNS.
- */
 describe("webhook dispatch — redirects are re-validated per hop", () => {
   let server: Server;
   let base: string;
@@ -48,7 +32,6 @@ describe("webhook dispatch — redirects are re-validated per hop", () => {
     await new Promise<void>((r) => server.close(() => r()));
   });
 
-  /** Mirrors the real guard's verdict: loopback allowed here, link-local never. */
   const assertAllowed = async (url: string): Promise<void> => {
     const host = new URL(url).hostname;
     if (host.startsWith("169.254.") || host === "::1") {
@@ -88,10 +71,6 @@ describe("webhook dispatch — redirects are re-validated per hop", () => {
   });
 
   it("connects to the address the guard VETTED, not to a second DNS answer (rebinding)", async () => {
-    // `pinned.example` does not resolve. If the request lands on the local server
-    // — with the Host header still naming pinned.example — the connect used the
-    // vetted address the guard returned, so a TTL-0 host cannot answer public to
-    // the check and 169.254.169.254 to the connect.
     const port = (server.address() as AddressInfo).port;
     const hosts: string[] = [];
     server.prependListener("request", (req) => hosts.push(req.headers.host ?? ""));

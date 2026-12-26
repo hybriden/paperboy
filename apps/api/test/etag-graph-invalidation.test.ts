@@ -2,26 +2,6 @@ import { createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * The ETag must change when anything the representation EMBEDS changes.
- *
- * It used to be the root item's own `cv`, which only moves when that item is
- * republished — so delivery returned 304 for representations that demonstrably
- * changed. Three reproduced ways, all pinned below:
- *
- *   1. republish an embedded shared block  → the page's rendered body changes
- *   2. rename + republish an ancestor      → urlPath / canonicalPath / breadcrumb
- *   3. republish SiteSettings              → seo.og.siteName, on EVERY page
- *
- * And it mattered more than a stale minute: the response carries
- * `stale-while-revalidate=300`, so each revalidation refreshed the CDN's own
- * freshness and the stale copy was served indefinitely. @paperboycms/client's
- * `etagCache` did the same in-process.
- *
- * `cv` is now the max over every row the request resolved (DeliveryCtx.maxCv), which
- * `variantRow` collects for nested refs, the ancestor slug walk, breadcrumbs and
- * siteName alike.
- */
 describe("delivery ETag reflects the whole resolved graph", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -59,7 +39,6 @@ describe("delivery ETag reflects the whole resolved graph", () => {
     expect(r.statusCode, r.body).toBe(200);
   };
 
-  /** ETag of the home page WITH its shared-block graph populated. */
   const homeEtag = async (): Promise<string> => {
     const r = await get(`/api/v1/delivery/content/${s.ids.homeId}?locale=en&populate=2`);
     expect(r.statusCode, r.body).toBe(200);
@@ -70,14 +49,12 @@ describe("delivery ETag reflects the whole resolved graph", () => {
     const before = await homeEtag();
     expect(before).toBeTruthy();
 
-    // The seeded shared card is referenced from Home's content area.
     await save(s.ids.cardId, { title: "Card retitled by the ETag test", body: null });
     await publish(s.ids.cardId);
 
     const after = await homeEtag();
     expect(after, "the page embeds this block, so its ETag must move").not.toBe(before);
 
-    // …and a client replaying the old ETag must not be told "not modified".
     const conditional = await get(`/api/v1/delivery/content/${s.ids.homeId}?locale=en&populate=2`, {
       "if-none-match": before,
     });
@@ -102,9 +79,6 @@ describe("delivery ETag reflects the whole resolved graph", () => {
   });
 
   it("a document that is NOT part of the representation (another site's) does not move the ETag", async () => {
-    // `variantRow` bumped maxCv before `resolveContent` found the item to be
-    // cross-site (or trashed) and dropped it — so a document the page never
-    // embeds still invalidated it on every republish.
     const site = await s.app.inject({ method: "POST", url: "/api/v1/manage/sites", headers: authHeaders(admin), payload: { slug: "brand-etag", name: "Brand ETag", defaultLocale: "en" } });
     expect(site.statusCode, site.body).toBe(200);
     const otherSite = { ...authHeaders(admin), "x-paperboy-site": site.json().id as string };
@@ -119,9 +93,6 @@ describe("delivery ETag reflects the whole resolved graph", () => {
     await save(pageId, { heading: "Moving", mainArea: [{ key: "c", blockType: "CardBlock", display: "automatic", ref: blockId, inline: null }] });
     await publish(pageId);
 
-    // Moving the block to another site is what an editor can no longer do by
-    // reference (write-time validation), so it is done underneath: the page now
-    // holds a cross-site ref, which delivery drops.
     await raw.sql`UPDATE content_item SET site_id = ${site.json().id as string} WHERE document_id = ${blockId}`;
     const pageUrl = `/api/v1/delivery/content/${pageId}?locale=en&populate=2`;
     const before = await get(pageUrl);
@@ -153,8 +124,6 @@ describe("delivery ETag reflects the whole resolved graph", () => {
       headers: { authorization: `Bearer ${PREVIEW_KEY}` },
     });
     expect(previewRes.statusCode).toBe(200);
-    // Both are valid ETags; the point is that a published 304 can't be satisfied by
-    // a preview representation or vice versa.
     const conditional = await s.app.inject({
       method: "GET",
       url: `/api/v1/delivery/content/${s.ids.homeId}?locale=en&populate=2`,

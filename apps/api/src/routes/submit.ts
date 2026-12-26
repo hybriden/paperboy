@@ -18,46 +18,14 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 
-/**
- * The PUBLIC form-submission endpoint — Paperboy's only anonymous write path.
- *
- * It lives in its own module, with its own registration, for a reason: the
- * delivery routes are the single READ chokepoint and stay GET-only, and a
- * reviewer must be able to see every rule that applies to public writes in one
- * file. The rules, and what each is for:
- *
- *  - **This handler ignores the session, so CSRF has nothing to ride.** The
- *    global onRequest hook DOES resolve a session cookie into `req.user` for
- *    every route (app.ts) — this handler simply never consults it; its only
- *    credential is the delivery key. So an anti-CSRF token here would protect
- *    nothing. The guarantee is the OUTCOME, not the absence of the hook:
- *    forms-submit.test.ts asserts a cookie-bearing request is treated exactly
- *    like an anonymous one, and this handler must never be refactored to read
- *    `req.user`/`req.accessCtx` or to share code with a session route.
- *  - **The delivery key pins the site.** A key for site A cannot submit to a
- *    form in site B; a cross-site form id reads as not-found.
- *  - **Heuristics before the form.** The honeypot and timing checks run
- *    before the form is loaded, so a naive bot costs only the key and site
- *    lookups — and the per-IP limit bounds even that.
- *  - **Turnstile server-side**, single-use token, when the form asks for it.
- *  - **Validation from the live definition** happens in the db chokepoint, not
- *    here — so no future caller can bypass it.
- *  - **A spam drop looks exactly like a success.** Telling a bot which check
- *    caught it is free tuning information; the audit log records the truth.
- */
+// Why: This route has no CSRF check, which is only safe while it never reads req.user, req.accessCtx or the session.
 
 const SubmitBody = z.object({
-  /** The answers, keyed by field name. */
   values: z.record(z.string(), z.unknown()).default({}),
-  /** The honeypot input. A human never sees it, so it must arrive empty. */
   honeypot: z.string().max(200).optional(),
-  /** Milliseconds between the form rendering and the visitor submitting. */
   elapsedMs: z.number().int().min(0).max(7 * 24 * 3600 * 1000).optional(),
-  /** Cloudflare Turnstile token, when the form requires a challenge. */
   turnstileToken: z.string().max(4096).optional(),
   locale: z.string().max(20).optional(),
-  /** The A/B versions the visitor was shown on this page (#125): a conversion
-   *  for each experiment whose goal is "form". Not stored on the submission. */
   experiments: z.array(z.object({ id: z.number().int().positive(), arm: z.enum(EXPERIMENT_ARMS) })).max(10).optional(),
 });
 
@@ -76,23 +44,14 @@ const SubmitOk = z.object({
 const SubmitInvalid = z.object({
   ok: z.literal(false),
   error: z.literal("validation"),
-  /** One message per field, so a frontend can render it beside that input. */
   fields: z.record(z.string(), z.string()),
 });
 
-/** Shape of every non-success answer here. Declared so the typed reply accepts
- *  each status the handler can actually return. */
 const SubmitError = z.object({ error: z.string(), message: z.string() });
 
 const TurnstileResult = z.object({ success: z.unknown() });
 const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
-/**
- * Verify a Turnstile token with Cloudflare. Tokens are single-use and live ~300s;
- * a replay comes back as `timeout-or-duplicate`, which is a failure here.
- * Without a configured secret the challenge cannot be verified, and an
- * unverifiable challenge must FAIL rather than wave the submission through.
- */
 async function verifyTurnstile(
   secret: string | undefined,
   token: string | undefined,
@@ -115,8 +74,6 @@ async function verifyTurnstile(
   }
 }
 
-/** The frontend origins a site is allowed to submit from. Echoing the specific
- *  origin (never `*`) keeps the response honest about who may read it. */
 function allowedOrigins(site: { canonicalBaseUrl?: string | null; previewBaseUrl?: string | null } | null): string[] {
   const out: string[] = [];
   for (const raw of [site?.canonicalBaseUrl, site?.previewBaseUrl]) {
@@ -124,7 +81,7 @@ function allowedOrigins(site: { canonicalBaseUrl?: string | null; previewBaseUrl
     try {
       out.push(new URL(raw).origin);
     } catch {
-      /* a malformed configured URL simply grants nothing */
+      // Why: A malformed configured URL grants no origin.
     }
   }
   return out;
@@ -139,7 +96,6 @@ function presentedKey(req: FastifyRequest): string {
 
 const headerText = (value: string | string[] | undefined): string | undefined => (typeof value === "string" ? value : undefined);
 
-// Multi-select answers arrive as arrays, so their elements count too.
 function textLength(value: unknown): number {
   if (typeof value === "string") return value.length;
   return Array.isArray(value) ? value.reduce<number>((n, x) => n + textLength(x), 0) : 0;
@@ -159,20 +115,14 @@ async function afterSubmission(
     action: "form.submitted",
     documentId: formId,
     detail: { submissionId: result.submissionId, locale: form.locale },
-    // Only when the form opted in — same gate as form_submission.meta. An
-    // IP is personal data; a form with "store IP" off must leave none,
-    // including in the audit trail a data-subject erasure cannot reach.
+    // Why: An IP is personal data, and erasing a visitor's submissions does not reach the audit log.
     ip: form.settings.captureMetadata ? s.ip : undefined,
   });
-  // The notification email is already queued (in the submission's own
-  // transaction); try it now, and leave anything that fails to the ticker.
-  // Never awaited: a mail error must not fail or delay the visitor's 202.
   if (result.mailQueued && mail) {
     void sendDueMail(app.db, mail, { submissionId: result.submissionId }).catch((err: unknown) =>
       app.log.error({ err }, "form email attempt failed"),
     );
   }
-  // Integrations ride the signed webhook pipe, independently of the email.
   if (form.settings.notifyWebhooks) {
     void dispatchWebhooks(app.db, {
       event: "form.submitted",
@@ -183,10 +133,6 @@ async function afterSubmission(
       locale: form.locale,
       at: new Date().toISOString(),
       notifyEmail: form.settings.notifyEmail || undefined,
-      // The VALIDATED answers, not the raw body — a receiver should never
-      // see input the server rejected or normalised away. Sending them at
-      // all is the editor's explicit choice ("Send to integrations"),
-      // because this carries visitor personal data off the instance.
       values: result.values,
       fields: form.spec.fields
         .filter((f) => f.kind !== "static" && f.name)
@@ -202,15 +148,8 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
     "/forms/:documentId/submissions",
     {
       config: {
-        // @fastify/cors is configured for the ADMIN origin; this route grants
-        // the SITE's own origins itself (below), so the plugin must stay out.
         cors: false,
-        // Tighter than the global per-IP ceiling, with its own bucket so a
-        // scraped form endpoint can't exhaust the budget the rest of the API
-        // shares. Per IP only: the form id is attacker-chosen, so keying on it
-        // gave every random id a fresh bucket (and every honeypot drop still
-        // writes an audit row — unbounded growth from one IP). Read per request
-        // so the configured value is the one enforced.
+        // Why: The form id is chosen by the sender, so including it in the key would give every random id a fresh limit.
         rateLimit: {
           max: () => app.formConfig.submitRateMax,
           timeWindow: "1 minute",
@@ -230,18 +169,13 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
       },
     },
     async (req, reply) => {
-      // Deliberately NOT req.user / req.session: this path has no ambient
-      // authority. The only credential is the delivery key.
       const resolved = await verifyDeliveryKey(app.db, presentedKey(req));
       if (!resolved) return reply.code(401).send({ error: "unauthorized", message: "Invalid or missing API key" });
 
       const { documentId } = req.params;
       const body = req.body;
 
-      // Grant the site's own origins on EVERY answer from here on, not just a
-      // success: a browser that can't read the 422 shows the visitor "network
-      // error" instead of the per-field messages, and a spam drop must look
-      // exactly like a success on the wire.
+      // Why: Without CORS headers on errors the browser shows a network error instead of the field messages, and spam drops look different.
       const site = await getSiteById(app.db, resolved.siteId);
       const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
       if (origin && allowedOrigins(site).includes(origin)) {
@@ -249,13 +183,8 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
         reply.header("Vary", "Origin");
       }
 
-      // Cheapest checks first: a bot should not reach the database.
       const spam = checkSpamHeuristics({ honeypot: body.honeypot, elapsedMs: body.elapsedMs });
       if (!spam.ok) {
-        // Looks like a success from outside. The trail is in the audit log.
-        // No IP here: the form isn't loaded yet (heuristics run before any DB
-        // touch), so there is no captureMetadata opt-in to honour — and a
-        // dropped bot's address is not ours to store. The reason is enough.
         await audit(app.db, {
           siteId: resolved.siteId,
           action: "form.submission_rejected",
@@ -264,16 +193,12 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
         });
         return reply.code(202).send({
           ok: true,
-          // Shaped like a real id — a constant would be a bot-readable tell. The
-          // `confirmation` shape is a residual tell by design: the form is
-          // deliberately not loaded before the heuristics run.
+          // Why: A constant id would tell a bot that its submission was dropped.
           submissionId: `sub_${nanoid(18)}`,
           confirmation: { type: "message" as const },
         });
       }
 
-      // Total answer size, so a form without per-field limits can't be used as
-      // free storage. Field-level limits are enforced by the compiled schema.
       const totalLength = Object.values(body.values).reduce<number>((n, v) => n + textLength(v), 0);
       if (totalLength > MAX_ANSWER_LENGTH * 20) {
         return reply.code(413).send({ error: "payload_too_large", message: "The submission is too large." });
@@ -299,7 +224,6 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
         }
       }
 
-      // Resolved only if the form sends email (it reads and decrypts settings).
       const resolvedMail: { config: MailConfig | null } = { config: null };
       const result = await submitForm(app.db, {
         siteId: resolved.siteId,
@@ -347,15 +271,10 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
     },
   );
 
-  // Preflight for a JSON submission from a browser on the site's own origin. A
-  // preflight carries NO credential (browsers strip Authorization), so the site
-  // — and with it the grantable origins — comes from the form's own id.
   app.options("/forms/:documentId/submissions", { schema: { hide: true }, config: { cors: false } }, async (req, reply) => {
     const siteId = await formSiteId(app.db, FormParams.parse(req.params).documentId);
     const site = siteId ? await getSiteById(app.db, siteId) : null;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
-    // An unknown form grants nothing — the browser then blocks the real request,
-    // which is the correct outcome.
     if (origin && allowedOrigins(site).includes(origin)) {
       reply.header("Access-Control-Allow-Origin", origin);
       reply.header("Access-Control-Allow-Headers", "content-type, authorization, x-api-key, idempotency-key");

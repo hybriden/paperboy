@@ -21,7 +21,6 @@ describe("Version compare / diff (per-version payload endpoint)", () => {
     });
     const id = created.json().documentId as string;
 
-    // v1 → publish, then v2 draft with a different heading.
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed), payload: { slug: "compare-me", data: { heading: "Alpha" } } });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(ed) });
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed), payload: { slug: "compare-me", data: { heading: "Beta" } } });
@@ -30,11 +29,9 @@ describe("Version compare / diff (per-version payload endpoint)", () => {
     expect(list.statusCode).toBe(200);
     const versions = list.json<Array<{ id: number; publishAt: string | null; expireAt: string | null }>>();
     expect(versions.length).toBeGreaterThanOrEqual(2);
-    // The versions list carries the new schedule columns (null here).
     expect(versions[0]).toHaveProperty("publishAt");
     expect(versions[0]).toHaveProperty("expireAt");
 
-    // Fetch each version's full payload and confirm the heading differs.
     const headings = new Set<string>();
     for (const v of versions) {
       const got = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}/versions/${v.id}?locale=en`, headers: authHeaders(ed) });
@@ -51,7 +48,6 @@ describe("Version compare / diff (per-version payload endpoint)", () => {
 
   it("denies fetching a version outside the caller's scope", async () => {
     const author = await login(s.app, "author@paperboy.test", "Author!Passw0rd");
-    // homeId is a top-level page outside the Author's (authorZone) section.
     const res = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${s.ids.homeId}/versions/1?locale=en`, headers: authHeaders(author) });
     expect(res.statusCode).toBe(403);
   });

@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { loadEnv, parseTrustProxy } from "../src/env.js";
 
-// S2-H2: the production fail-fast guard must refuse ALL shipped placeholder
-// secrets — including the docker-compose `prod-*-please-override` defaults that
-// a plain `docker compose up` injects, not only the `.env.example` dev-* strings.
 const base = {
   DATABASE_URL: "postgresql://paperboy:paperboy@localhost:5433/paperboy",
   NODE_ENV: "production" as const,
@@ -27,7 +24,6 @@ describe("loadEnv production secret guard", () => {
   });
 
   it("still refuses the .env.example dev-* defaults (regression)", () => {
-    // No SESSION_SECRET/CSRF_SECRET override → schema applies the dev-* defaults.
     expect(() => loadEnv({ ...base })).toThrow(/SESSION_SECRET|CSRF_SECRET/);
   });
 
@@ -38,14 +34,6 @@ describe("loadEnv production secret guard", () => {
   });
 });
 
-// MFA_SECRET was outside the guard entirely (absent from EnvSchema), so a deploy
-// could paste a shipped placeholder into it and boot. It is the AES-256-GCM KEK
-// for users.totp_secret AND the stored AI/stock keys (packages/db/src/totp.ts
-// encKey), and TOTP login is PASSWORDLESS — so a public-constant MFA_SECRET means
-// anyone who reads one users row can mint valid codes and own the CMS.
-// Found live 2026-07-28: MFA_SECRET was byte-for-byte the compose
-// `prod-session-secret-please-override-32+chars` placeholder, which is committed
-// in a public repo. Nothing objected, because nothing looked.
 describe("loadEnv production guard on MFA_SECRET", () => {
   const strong = { SESSION_SECRET: STRONG_SESSION, CSRF_SECRET: STRONG_CSRF };
 
@@ -68,7 +56,6 @@ describe("loadEnv production guard on MFA_SECRET", () => {
   });
 
   it("treats an empty MFA_SECRET as unset — compose ships `MFA_SECRET: ${MFA_SECRET:-}`", () => {
-    // Empty must fall through to the SESSION_SECRET fallback, not trip min-length.
     expect(() => loadEnv({ ...base, ...strong, MFA_SECRET: "" })).not.toThrow();
   });
 
@@ -77,9 +64,6 @@ describe("loadEnv production guard on MFA_SECRET", () => {
   });
 });
 
-// PREVIEW_SECRET signs the preview tokens that grant draft access, so it gets the
-// same guard: a shipped placeholder means anyone can forge ?pbt= and read every
-// draft. env.ts guards it only WHEN SET — unset merely disables in-editor preview.
 describe("loadEnv production guard on PREVIEW_SECRET", () => {
   const strong = { SESSION_SECRET: STRONG_SESSION, CSRF_SECRET: STRONG_CSRF };
 
@@ -115,18 +99,10 @@ describe("parseTrustProxy (M9: configurable trusted-proxy boundary)", () => {
     expect(parseTrustProxy("true")).toBe(true);
     expect(parseTrustProxy("false")).toBe(false);
   });
-  // GHSA-3m5p-2c4r-xxw2: the hop-count form compiles to a predicate that
-  // structurally IGNORES the connecting address, so fastify's X-Forwarded-*
-  // guard degrades to `0 < n` — true for every n >= 1. Anyone who can reach this
-  // origin directly could still spoof req.ip, request.host and request.protocol.
-  // fastify 5.12.1 disabled the form at runtime and dropped it from the type, so
-  // accepting it here would leave an operator believing a boundary is enforced
-  // while it silently is not. It is REFUSED, not coerced (rule #1).
   it("REFUSES a hop count and teaches the replacement", () => {
     expect(() => parseTrustProxy("1")).toThrow(/hop count/i);
     expect(() => parseTrustProxy("2")).toThrow(/TRUST_PROXY/);
     expect(() => parseTrustProxy("1")).toThrow(/GHSA-3m5p-2c4r-xxw2/);
-    // A refusal that does not say what to write instead is a dead end.
     expect(() => parseTrustProxy("1")).toThrow(/uniquelocal|CIDR/);
   });
 
@@ -135,9 +111,6 @@ describe("parseTrustProxy (M9: configurable trusted-proxy boundary)", () => {
     expect(parseTrustProxy("10.0.0.0/8")).toEqual(["10.0.0.0/8"]);
   });
 
-  // The values docker-compose and .env.example ship must actually BOOT. Fastify
-  // validates trustProxy when the instance is created, so a bad default would be
-  // a crash on start — worse than the spoofing it replaced.
   it("the shipped defaults are values fastify accepts", () => {
     for (const shipped of ["uniquelocal", "false", "10.0.0.0/8, 172.16.0.0/12"]) {
       expect(() => Fastify({ logger: false, trustProxy: parseTrustProxy(shipped) }).close()).not.toThrow();

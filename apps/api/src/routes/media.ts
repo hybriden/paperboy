@@ -8,28 +8,9 @@ import sharp from "sharp";
 import { z } from "zod";
 import { uploadPath } from "../upload-path.js";
 
-// Decompression-bomb / resource-DoS hardening (M8): cap the decoded pixel count
-// (24 Mpix ≈ 6000×4000 — covers real photos, rejects bombs) and the libvips
-// thread pool so a burst of transform requests can't pin every core. An
-// over-limit source throws in sharp and falls back to serving the original below.
+// Why: The pixel cap stops decompression bombs, and the thread cap keeps a burst of transforms from taking every core.
 export const MAX_INPUT_PIXELS = 24_000_000;
 sharp.concurrency(2);
-
-/**
- * Media serving with on-the-fly image transforms:
- *
- *   GET /api/v1/media/<file>?w=800&format=webp&q=75
- *
- * Variants are generated once with sharp and cached on disk under
- * `<uploads>/_variants/`, then served like any static file. Width and quality
- * SNAP to fixed steps so the variant space is bounded (no disk-fill via
- * ?w=1..2000). Requests without transform params (and non-transformable types:
- * gif — animation — and pdf) stream the original.
- *
- * This `:file` param route wins over @fastify/static's wildcard for
- * single-segment paths, so it is the primary media server; the param regex
- * (no slashes, no dots beyond the extension) makes traversal impossible.
- */
 
 const MIME: Record<string, string> = {
   png: "image/png",
@@ -41,7 +22,7 @@ const MIME: Record<string, string> = {
   pdf: "application/pdf",
 };
 
-// Bounded variant space: widths/qualities snap UP to the nearest step.
+// Why: Free widths and qualities would let anyone fill the disk with cached variants.
 const WIDTHS = [64, 128, 256, 320, 480, 640, 768, 1024, 1280, 1600, 2000];
 const QUALITIES = [50, 60, 75, 85, 90];
 type ImageFormat = "webp" | "avif" | "jpeg" | "png";
@@ -73,10 +54,9 @@ async function renderVariant(originalPath: string, { width, quality, format }: V
 
 async function storeVariant(variantPath: string, buf: Buffer): Promise<void> {
   await mkdir(dirname(variantPath), { recursive: true });
-  // Write-then-rename: concurrent requests never see a half-written variant.
   const tmp = `${variantPath}.${nanoid(6)}.tmp`;
   await writeFile(tmp, buf);
-  await rename(tmp, variantPath).catch(() => undefined); // lost race = another request already wrote it
+  await rename(tmp, variantPath).catch(() => undefined);
 }
 
 function serveFile(reply: FastifyReply, path: string, mime: string, size: number): FastifyReply {
@@ -84,8 +64,7 @@ function serveFile(reply: FastifyReply, path: string, mime: string, size: number
   reply.header("Content-Length", String(size));
   reply.header("X-Content-Type-Options", "nosniff");
   reply.header("Cache-Control", "public, max-age=31536000, immutable");
-  // Active-content formats (PDF can carry JS) must download, never render inline
-  // on a trusted same-origin — nosniff doesn't stop a genuine application/pdf.
+  // Why: A PDF can carry scripts and nosniff does not stop a real one, so it must never render inline on this origin.
   if (mime === "application/pdf") reply.header("Content-Disposition", "attachment");
   return reply.send(createReadStream(path));
 }
@@ -96,19 +75,15 @@ export async function registerMediaRoutes(appBase: FastifyInstance): Promise<voi
   app.get(
     "/api/v1/media/:file",
     {
-      // Transforms are CPU work — tighter than the static path, looser than writes.
       config: { rateLimit: { max: 300, timeWindow: "1 minute" } },
       schema: {
         tags: ["delivery"],
         params: z.object({
-          // Server-generated names only: nanoid + single extension. No dots/slashes elsewhere.
           file: z.string().regex(/^[A-Za-z0-9_-]+\.(png|jpe?g|gif|webp|avif|pdf)$/i),
         }),
         querystring: z.object({
-          /** Target width in px (snaps up to a fixed step; never enlarges). */
           w: z.coerce.number().int().min(1).max(4000).optional(),
           format: z.enum(["webp", "avif", "jpeg", "png"]).optional(),
-          /** Quality 1–100 (snaps to a fixed step). */
           q: z.coerce.number().int().min(1).max(100).optional(),
         }),
       },
@@ -136,7 +111,6 @@ export async function registerMediaRoutes(appBase: FastifyInstance): Promise<voi
       let rendered = await statFile(variantPath);
       if (!rendered) {
         const buf = await renderVariant(originalPath, variant);
-        // Undecodable source (e.g. a corrupt upload): fall back to the original bytes.
         if (!buf) return sendOriginal();
         await storeVariant(variantPath, buf);
         rendered = await statFile(variantPath);

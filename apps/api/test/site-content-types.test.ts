@@ -3,12 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AuthCtx, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 import { McpClient } from "./mcp-stdio-client.js";
 
-/**
- * Content types bound to one site (#159): `content_type.site_id` NULL = shared
- * by every site (every type written before migration 0034), otherwise that
- * site only. A site sees the shared types plus its own; another site's type is
- * not listed there and a write naming it is refused like an unknown type.
- */
 describe("site-bound content types", () => {
   let s: Suite;
   const raw = createDb(TEST_DB);
@@ -29,7 +23,6 @@ describe("site-bound content types", () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     bId = (await s.app.inject({ method: "POST", url: "/api/v1/manage/sites", headers: as(), payload: { slug: "movies", name: "Movies", defaultLocale: "en" } })).json().id as string;
-    // One site's page type and block, plus a shared page whose area takes any block.
     expect((await createType({ name: "MovieReview", kind: "page", fields: [text("title")], siteId: bId })).statusCode).toBe(200);
     expect((await createType({ name: "ReviewScore", kind: "block", fields: [text("score")], siteId: bId })).statusCode).toBe(200);
     expect((await createType({ name: "AreaPage", kind: "page", fields: [area("main")] })).statusCode).toBe(200);
@@ -56,7 +49,6 @@ describe("site-bound content types", () => {
     expect(own.json().siteId).toBe(bId);
     const other = await s.app.inject({ url: "/api/v1/manage/content-types/MovieReview", headers: as("site_default") });
     expect(other.statusCode).toBe(404);
-    // The scope lives in its column, not in the stored definition.
     const stored = (await raw.sql`SELECT definition ? 'siteId' AS has FROM content_type WHERE name = 'MovieReview'`) as Array<{ has: boolean }>;
     expect(stored[0].has).toBe(false);
   });
@@ -65,7 +57,7 @@ describe("site-bound content types", () => {
     const refused = await createPage("MovieReview", "site_default");
     expect(refused.statusCode).toBe(404);
     expect(refused.json().message).toMatch(/Content type 'MovieReview'/);
-    expect(refused.json().message).not.toMatch(/ReviewScore/); // the hint lists only what this site has
+    expect(refused.json().message).not.toMatch(/ReviewScore/);
     expect((await createPage("MovieReview", bId)).statusCode).toBe(200);
   });
 
@@ -85,7 +77,6 @@ describe("site-bound content types", () => {
     const refused = await createType({ name: "DefaultOnly", kind: "page", fields: [area("main", ["ReviewScore"])], siteId: "site_default" });
     expect(refused.statusCode).toBe(422);
     expect(refused.json().message).toMatch(/can't allow ReviewScore.*movies/);
-    // A shared type may name it: the palette offers it only where it exists.
     expect((await createType({ name: "SharedAllowing", kind: "page", fields: [area("main", ["ReviewScore"])] })).statusCode).toBe(200);
     expect((await createType({ name: "MoviesAllowing", kind: "page", fields: [area("main", ["ReviewScore"])], siteId: bId })).statusCode).toBe(200);
   });
@@ -100,7 +91,6 @@ describe("site-bound content types", () => {
     expect(refused.statusCode).toBe(409);
     expect(refused.json().message).toMatch(/site default still holds content/);
     expect((await bind("site_default")).json().siteId).toBe("site_default");
-    // Omitted = unchanged; null shares it again.
     const { siteId: _omit, ...unscoped } = def;
     const kept = await s.app.inject({ method: "PUT", url: "/api/v1/manage/content-types/Teaser", headers: as(), payload: unscoped });
     expect(kept.json().siteId).toBe("site_default");
@@ -149,8 +139,6 @@ describe("site-bound content types", () => {
   });
 
   it("type usage lists only the types the active site can see", async () => {
-    // Usage counts are instance-wide for shared types, but another site's own
-    // type names (and how much content they hold) stay in that site.
     expect((await createPage("MovieReview", bId)).statusCode).toBe(200);
     const usage = async (site: string) => (await s.app.inject({ url: "/api/v1/manage/content-types-usage", headers: as(site) })).json<Record<string, unknown>>();
     expect(Object.keys(await usage("site_default"))).not.toContain("MovieReview");

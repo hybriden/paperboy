@@ -1,25 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { type ContentTypeDef, type FieldDef, coerceData } from "@paperboy/shared";
 
-/** A coerced richtext value is a TipTap doc node, never a raw string. */
 const isRichTextDoc = (v: unknown): boolean =>
   !!v && typeof v === "object" && (v as { type?: unknown }).type === "doc" && Array.isArray((v as { content?: unknown }).content);
 
-/**
- * The coercion chokepoint stopped at the TOP LEVEL: `coerceData` iterated
- * `type.fields` and never descended into a contentArea's INLINE block data. So
- * every incident-derived guarantee held for a page field and silently vanished one
- * level down, inside a block — which is the CMS's headline feature.
- *
- * Concretely (agent-API rule #1, garbage-in-success-out): writing raw Markdown into
- * a block's `richtext` field returned 200 OK and PERSISTED the string. Delivery then
- * advertised `fieldTypes.body: "richtext"` with a string value, so renderRichText
- * returned "" and the block rendered BLANK, while TipTap opened an empty editor. The
- * identical write to a top-level richtext field was correctly parsed into a doc.
- *
- * Rule #3 says all tolerant coercion lives in ONE chokepoint — so the chokepoint has
- * to reach the whole document, not just its first level.
- */
 const f = (name: string, type: FieldDef["type"], extra: Partial<FieldDef> = {}): FieldDef => ({
   name,
   displayName: name,
@@ -49,7 +33,6 @@ const PAGE: ContentTypeDef = {
   fields: [f("heading", "text"), f("mainArea", "contentArea", { allowedBlocks: ["CardBlock"] })],
 };
 
-/** Nests itself, to prove the recursion terminates. */
 const SELF: ContentTypeDef = {
   name: "SelfBlock",
   displayName: "Self",
@@ -140,12 +123,7 @@ describe("coerceData recurses into content-area inline block data", () => {
   });
 
   it("coerces inline blocks up to the depth cap and leaves deeper ones raw", () => {
-    // Build a chain deeper than the cap. `not.toThrow()` alone was a test that
-    // could not fail — a finite input never recurses forever, so it passed even
-    // with the depth guard deleted. Assert the cap's ACTUAL effect instead:
-    // shallow blocks get their markdown coerced to a doc, blocks past the cap
-    // keep the raw string. Delete the guard → deep also coerces → this fails;
-    // set the cap to 0 → shallow stays raw → this fails. Either way it can fail.
+    // Why: A bare not.toThrow() passes even without the depth guard, so the test checks what the cap does.
     let node: Record<string, unknown> = block("SelfBlock", { body: "# deepest" });
     for (let i = 0; i < 30; i++) node = block("SelfBlock", { body: "# level", inner: [node] });
     const out = coerceData(
@@ -154,16 +132,15 @@ describe("coerceData recurses into content-area inline block data", () => {
       "en",
       resolve,
     );
-    // Follow inner[0] down, checking the shallow block coerced and the deepest didn't.
     let cur = (out.area as Array<{ inline: Record<string, unknown> }>)[0].inline;
-    expect(isRichTextDoc(cur.body)).toBe(true); // depth 0: coerced
+    expect(isRichTextDoc(cur.body)).toBe(true);
     let depth = 0;
     while (Array.isArray(cur.inner) && (cur.inner as unknown[]).length) {
       cur = (cur.inner as Array<{ inline: Record<string, unknown> }>)[0].inline;
       depth += 1;
     }
-    expect(depth).toBe(30); // walked the whole chain
-    expect(typeof cur.body).toBe("string"); // past the cap: left as raw markdown
+    expect(depth).toBe(30);
+    expect(typeof cur.body).toBe("string");
     expect(isRichTextDoc(cur.body)).toBe(false);
   });
 

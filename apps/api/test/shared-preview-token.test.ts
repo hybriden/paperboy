@@ -6,15 +6,6 @@ import {
   verifyPreviewToken,
 } from "@paperboy/shared/preview-token";
 
-/**
- * Preview tokens replace shipping the long-lived PREVIEW_SECRET to the browser.
- * Verified live before the fix: the rotated secret appeared verbatim in the
- * unauthenticated admin bundle (GET /assets/index-*.js → 200), so anyone who loaded
- * the admin's JS could read every draft via ?pb=<secret>, permanently.
- *
- * A token is only useful for minutes, and only the API (which holds the secret) can
- * mint one.
- */
 const SECRET = "a-real-rotated-preview-secret";
 
 describe("preview tokens", () => {

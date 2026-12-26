@@ -16,13 +16,6 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { accessCtxOf, requireAuth, requireCsrf, requirePermission, userOf } from "../security.js";
 
-/**
- * A/B experiments (#125) for the ACTIVE site. Reading needs content.read,
- * preparing a draft content.update (section-scoped, so an Author can), and
- * starting, pausing and ending content.publish. The rules live in
- * packages/db/src/experiments.ts; the counting is POST /delivery/traffic.
- */
-
 const Comparison = z.object({ lift: z.number().nullable(), diffLow: z.number(), diffHigh: z.number(), pValue: z.number() });
 const ExperimentOut = z.object({
   id: z.number(),

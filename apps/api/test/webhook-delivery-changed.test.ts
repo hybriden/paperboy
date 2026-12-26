@@ -2,15 +2,6 @@ import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A frontend that caches rendered pages purges on a webhook. Publish and
- * unpublish were the only events, so every other change to what delivery
- * serves ??? a page moved (new URL), a menu re-sorted, a page trashed or
- * restored, a new start page, an image's alt text, the canonical URL, a field
- * made public ??? stayed invisible in the cache until it expired. Each of these
- * now announces `delivery.changed` for the site, with the reason.
- */
-
 interface Hit {
   event: string;
   body: { event: string; siteId: string; reason: string; documentId?: string };
@@ -53,7 +44,6 @@ describe("delivery.changed: every change to what a site delivers reaches its web
     await call("POST", `/content/${id}/publish?locale=en`);
     return id;
   };
-  /** The delivery.changed event for `reason` that arrives after `from`. */
   const announced = async (from: number, reason: string) => {
     const deadline = Date.now() + 3000;
     for (;;) {
@@ -68,7 +58,6 @@ describe("delivery.changed: every change to what a site delivers reaches its web
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     stub = await startStub();
-    // A catch-all hook, as the admin creates by default.
     await call("POST", "/webhooks", { name: "cache", url: stub.url });
     parentId = await page("Hook parent");
     pageId = await page("Hook child");
@@ -93,8 +82,6 @@ describe("delivery.changed: every change to what a site delivers reaches its web
     expect(await announced(from, "sorted")).toBeDefined();
   });
 
-  // Restoring is not one: a restored page stays unpublished until it is
-  // published again, and that publish announces itself.
   it("trashing a page", async () => {
     const from = stub.hits.length;
     await call("DELETE", `/content/${pageId}`);

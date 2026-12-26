@@ -2,23 +2,10 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Generative + exhaustive NO-LEAK guarantee: a field marked delivery:"private"
- * must NEVER surface in ANY delivery output — across every shape (by-id,
- * by-path, list, search, globals), every populate depth, both perspectives,
- * AND every derived view (the seo block, breadcrumb, og:image, reference
- * expansion, inline content-area blocks). We plant unique SENTINELS in private
- * fields and assert no sentinel string ever appears in a delivered payload.
- *
- * Attack variants exhausted: a private plain field; a private field tagged with
- * a seoRole (title/description) — the SEO must not read it; a private field with
- * a CONVENTIONAL name (summary) — the convention fallback must not read it; a
- * private field on a shared BLOCK reached via reference + inline content-area.
- */
 function privateValue(fieldType: string, leakText: string): string | number {
   if (fieldType === "number") return 918273645123;
   if (fieldType === "datetime") return "2029-12-31T23:59:59.000Z";
-  if (fieldType === "select") return "x"; // constrained to its options; not a distinguishable secret
+  if (fieldType === "select") return "x";
   return leakText;
 }
 
@@ -47,7 +34,6 @@ describe("delivery no-leak (generative + exhaustive)", () => {
   const publish = (id: string, locale = "en") =>
     s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=${locale}`, headers: authHeaders(ed) });
 
-  /** Every delivery shape for a document, both perspectives, populate 0..3. */
   async function allDeliveries(documentId: string, slugPath: string | null, type: string, sentinelQuery: string) {
     const bodies: string[] = [];
     for (const headers of [pub, prev]) {
@@ -68,8 +54,6 @@ describe("delivery no-leak (generative + exhaustive)", () => {
   }
 
   it("EXHAUSTIVE: private fields (plain / seoRole-tagged / conventionally-named / on a referenced+inline block) never leak", async () => {
-    // A block with a public label + a PRIVATE secret — used both as a shared
-    // reference and as an inline content-area block.
     expect((await createType({
       name: "LeakBlk", displayName: "Leak Block", kind: "block",
       fields: [
@@ -78,7 +62,6 @@ describe("delivery no-leak (generative + exhaustive)", () => {
       ],
     })).statusCode, "block type").toBe(200);
 
-    // A page type exhausting the private-field attack variants.
     expect((await createType({
       name: "LeakProbePage", displayName: "Leak Probe", kind: "page",
       fields: [
@@ -92,7 +75,6 @@ describe("delivery no-leak (generative + exhaustive)", () => {
       ],
     })).statusCode, "page type").toBe(200);
 
-    // Shared block instance carrying a sentinel in its private field.
     const blk = (await createContent({ type: "LeakBlk", locale: "en", name: "Shared leak block" })).json().documentId as string;
     await put(blk, "en", { data: { label: "visible label", blockSecret: "SENTINEL_SHAREDBLOCK" } });
     await publish(blk);
@@ -115,17 +97,16 @@ describe("delivery no-leak (generative + exhaustive)", () => {
 
     const SENTINELS = ["SENTINEL_PLAIN", "SENTINEL_SEOROLE", "SENTINEL_CONVENTION", "SENTINEL_SHAREDBLOCK", "SENTINEL_INLINEBLOCK"];
     const bodies = await allDeliveries(page, "/probe-page", "LeakProbePage", "SENTINEL");
-    expect(bodies.length).toBeGreaterThan(5); // we actually exercised the surface
+    expect(bodies.length).toBeGreaterThan(5);
     for (const body of bodies) {
       for (const sentinel of SENTINELS) {
         expect(body, `a private sentinel leaked into a delivery payload: ${sentinel}`).not.toContain(sentinel);
       }
     }
 
-    // And specifically: the SEO block must NOT have used the private role/convention fields.
     const withSeo = (await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${page}?locale=en`, headers: pub })).json();
-    expect(withSeo.seo.title).toBe("Public Heading"); // role:title is the PUBLIC heading, not a secret
-    expect(withSeo.seo.description).toBeNull(); // private role:description + private summary are NOT read
+    expect(withSeo.seo.title).toBe("Public Heading");
+    expect(withSeo.seo.description).toBeNull();
   });
 
   it("GENERATIVE: random field configs with private sentinels never leak through delivery", async () => {
@@ -141,7 +122,7 @@ describe("delivery no-leak (generative + exhaustive)", () => {
             delivery: fc.constantFrom("public", "private"),
             localized: fc.boolean(),
             role: fc.option(fc.constantFrom("title", "description", "author", "keywords"), { nil: undefined }),
-            conventionalName: fc.boolean(), // sometimes name it like a convention field (summary/author/tags)
+            conventionalName: fc.boolean(),
           }),
           { minLength: 2, maxLength: 5 },
         ),
@@ -165,16 +146,12 @@ describe("delivery no-leak (generative + exhaustive)", () => {
               ...(role ? { seoRole: role } : {}),
             };
           });
-          // Always one required public title so publish succeeds + something delivers.
           fields.unshift({ name: "title", displayName: "Title", type: "text" as const, localized: true, delivery: "public", group: "Content", seoRole: "title" } as never);
 
           const ct = await createType({ name: typeName, displayName: typeName, kind: "page", fields });
-          if (ct.statusCode !== 200) return true; // invalid combo (e.g. dup role) — skip, not a leak
+          if (ct.statusCode !== 200) return true; // Why: The generator can make an invalid type (such as a duplicate role), which is not a leak.
           const id = (await createContent({ type: typeName, locale: "en", name: `${typeName} item` })).json().documentId as string;
           const data: Record<string, unknown> = { title: "Public Title" };
-          // Every private field gets a TYPE-APPROPRIATE, searchable sentinel — not
-          // just text: number and datetime were seeded with 0 / a plain date, so
-          // those two types were generated but never actually probed for a leak.
           const sentinels: string[] = [];
           for (const f of fields.slice(1)) {
             if (f.delivery === "private") {
@@ -186,28 +163,24 @@ describe("delivery no-leak (generative + exhaustive)", () => {
             }
           }
           const putRes = await put(id, "en", { data });
-          if (putRes.statusCode !== 200) return true; // a combo the coercer rejects — not a leak, but not a probe
+          if (putRes.statusCode !== 200) return true;
           const pubRes = await publish(id);
           if (pubRes.statusCode !== 200) return true;
           probedRuns += 1;
 
           const bodies = await allDeliveries(id, null, typeName, `LEAK_${typeName}`);
-          // A published item MUST come back through at least one endpoint, or the
-          // loop below is vacuous — the original bug: an empty `bodies` passed.
           expect(bodies.length, "a published item delivered through no endpoint — the probe was vacuous").toBeGreaterThan(0);
           probedBodies += bodies.length;
           for (const body of bodies) {
             for (const sentinel of sentinels) {
-              if (body.includes(sentinel)) return false; // a private sentinel leaked
+              if (body.includes(sentinel)) return false;
             }
           }
           return true;
         },
       ),
-      { numRuns: 12 }, // each run hits the DB + many endpoints; keep modest but real
+      { numRuns: 12 },
     );
-    // The property is only meaningful if it actually ran: assert we seeded and
-    // probed real runs, and saw multiple delivery surfaces per run.
     expect(probedRuns, "the generative property seeded/probed nothing — every run was skipped").toBeGreaterThan(0);
     expect(probedBodies).toBeGreaterThan(probedRuns);
   });
