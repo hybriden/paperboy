@@ -6,12 +6,6 @@ import { allowedBlockTypesFor } from "../../lib/area-add.js";
 import { TypeIcon } from "../../lib/typeIcons.js";
 import { SharedBlockPicker, type PickerBlock } from "../fields/SharedBlockPicker.js";
 
-/**
- * The "＋ Add block" palette the preview's area chip opens (paperboy:add-block),
- * anchored where the chip was clicked. Same offering as the sidebar ContentArea
- * palette — one allow-list home (lib/area-add) and the same reuse picker — so
- * the on-page path can never offer a block the write chokepoint rejects.
- */
 export function AddBlockCard({
   def,
   types,
@@ -29,7 +23,6 @@ export function AddBlockCard({
 }) {
   const allowed = allowedBlockTypesFor(def, types);
   const nestedOnlyTypes = useMemo(() => partTypeNames(types), [types]);
-  // Pages placeable as teasers — same source the sidebar picker uses.
   const pages = useQuery({ queryKey: ["pages"], queryFn: ({ signal }) => api.pages(signal) });
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const existingRef = useRef<HTMLButtonElement>(null);
@@ -39,10 +32,6 @@ export function AddBlockCard({
   };
   const isQuestionArea = allowed.length > 0 && allowed.every((t) => isFormFieldType(t.name));
   return (
-    // min-h-0 all the way down, or the list refuses to shrink below its content
-    // and the card grows past the pane the placement just sized it to. The list
-    // scrolls; the header stays put (shrink-0) so "Add block · to <area>" and
-    // the close button are always reachable.
     <div className="flex min-h-0 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-1.5">
         <span className="text-xs font-semibold text-fg">{isQuestionArea ? "Add question" : "Add block"}</span>

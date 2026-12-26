@@ -5,15 +5,10 @@ import { SMTPServer } from "smtp-server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PUBLIC_KEY, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Form notification email (issue #186, part A), against a real SMTP server on
- * loopback, so the assertions read what actually went over the wire.
- */
-
 interface Received { from: string; to: string[]; raw: string }
 const inbox: Received[] = [];
-let reject: string | null = null; // set → the server refuses every recipient
-let delayMs = 0; // set → the server takes this long to accept a message (a slow provider)
+let reject: string | null = null;
+let delayMs = 0;
 const server = new SMTPServer({
   authOptional: true,
   disabledCommands: ["STARTTLS", "AUTH"],
@@ -44,7 +39,6 @@ const waitFor = async (ok: () => boolean, ms = 5000): Promise<void> => {
     await new Promise((r) => setTimeout(r, 25));
   }
 };
-/** Let the route's fire-and-forget attempt finish. */
 const settle = (ms = 400) => new Promise((r) => setTimeout(r, ms));
 const rows = async (formId: string) =>
   (await raw.sql`SELECT * FROM mail_delivery WHERE form_id = ${formId} ORDER BY created_at, id`) as unknown as {
@@ -121,8 +115,7 @@ describe("sending", () => {
     expect(header(msg, "From")).toContain("noreply@cms.example.com");
     expect(header(msg, "Reply-To")).toBe("ada@example.org");
     expect(header(msg, "Subject")).toContain("New submission: Contact us");
-    expect(msg.raw).toContain("Ada &lt;b&gt;Lovelace&lt;/b&gt;"); // HTML part escaped
-    // Links to this form's submissions ("=" is "=3D" in quoted-printable).
+    expect(msg.raw).toContain("Ada &lt;b&gt;Lovelace&lt;/b&gt;");
     expect(msg.raw.replace(/=\r\n/g, "")).toMatch(new RegExp(`/submissions\\?form=(3D)?${id}`));
     await settle();
     const [row] = await rows(id);
@@ -132,7 +125,6 @@ describe("sending", () => {
 
   it("a form without the switch (an existing form), or without recipients, queues nothing", async () => {
     const { id: legacy } = await createForm("Legacy", { notifyEmail: "staff@example.com" });
-    // A form from before migration 0039 holds no value at all.
     await raw.sql`UPDATE content_version SET data = data - 'notifyByEmail' WHERE document_id = ${legacy}`;
     const { id: noOne } = await createForm("No recipients", {});
     expect((await submit(legacy, { fullName: "A", email: "a@example.org" })).statusCode).toBe(202);
@@ -202,12 +194,12 @@ describe("delivery guarantees", () => {
     await settle();
     reject = null;
     await makeDue(id);
-    delayMs = 600; // each send outlasts the 500 ms lease below
+    delayMs = 600; // Why: Each send must outlast the 500 ms lease below, so the lease runs out while the first sender is still busy.
     const a = sendDueMail(s.app.db, cfg, { leaseMs: 500 });
-    await new Promise((r) => setTimeout(r, 550)); // A is still sending its first row
+    await new Promise((r) => setTimeout(r, 550));
     const b = sendDueMail(s.app.db, cfg, { leaseMs: 500 });
     await Promise.all([a, b]);
-    expect(inbox).toHaveLength(2); // one email per submission, not three
+    expect(inbox).toHaveLength(2);
     expect((await rows(id)).map((r) => r.status)).toEqual(["sent", "sent"]);
   });
 
@@ -239,7 +231,7 @@ describe("delivery guarantees", () => {
     expect(all.filter((r) => r.kind === "submission" && r.status === "suppressed")).toHaveLength(2);
     const digest = all.filter((r) => r.kind === "digest");
     expect(digest).toHaveLength(1);
-    expect(digest[0].status).toBe("pending"); // due at the end of the hour
+    expect(digest[0].status).toBe("pending");
     await makeDue(id);
     await sendDueMail(s.app.db, cfg);
     await waitFor(() => inbox.length === 4);
@@ -254,8 +246,6 @@ describe("header safety", () => {
     await submit(id, { fullName: "A", email: "a@example.org" });
     await settle();
     reject = null;
-    // Validation keeps CR/LF out of a submitted email; prove the chokepoint holds
-    // even for a stored value that got past it.
     await raw.sql`UPDATE form_submission SET values = jsonb_set(values, '{email}', ${JSON.stringify("v@example.org\r\nBcc: evil@example.net")}::jsonb) WHERE form_id = ${id}`;
     await makeDue(id);
     await sendDueMail(s.app.db, cfg);
@@ -277,7 +267,6 @@ describe("header safety", () => {
     expect(parseMailbox("noreply@x.no")).toEqual({ address: "noreply@x.no" });
     expect(parseMailbox("Name <a@x.no> trailing")).toBeNull();
     expect(parseMailbox("Name <a@x.no>>")).toBeNull();
-    // The shape CodeQL flagged: a long run of spaces must answer at once.
     const t0 = Date.now();
     expect(parseMailbox(`;${" ".repeat(50_000)}x`)).toBeNull();
     expect(submissionsUrl(`https://cms.example.com${"/".repeat(50_000)}`)).toBe("https://cms.example.com/submissions");
@@ -310,7 +299,6 @@ describe("configuration and dialects", () => {
     const msg = { from: { name: "CMS", address: "a@b.no" }, replyTo: { address: "v@x.no" }, to: [{ address: "s@x.no" }], subject: "S", text: "T", html: "<p>T</p>" };
     expect(await sendMail({ kind: "resend", apiKey: "re_key" }, msg, 30_000, "mail_row1")).toEqual({ id: "re_123" });
     const [url, init] = spy.mock.calls[0];
-    // A retry of the same row is deduplicated by Resend.
     expect((init!.headers as Record<string, string>)["idempotency-key"]).toBe("mail_row1");
     expect(url).toBe("https://api.resend.com/emails");
     expect((init!.headers as Record<string, string>).authorization).toBe("Bearer re_key");
@@ -323,7 +311,6 @@ describe("configuration and dialects", () => {
   it("migration 0039 adds the switch to an existing Form type, once, and leaves its forms off", async () => {
     const def = async () =>
       ((await raw.sql`SELECT definition FROM content_type WHERE name = 'Form'`) as unknown as { definition: { fields: { name: string; helpText?: string; defaultValue?: boolean }[] } }[])[0].definition.fields;
-    // An instance that installed Form before 0039: no switch, the old help text.
     await raw.sql`UPDATE content_type SET definition = jsonb_set(definition, '{fields}',
       (SELECT jsonb_agg(CASE WHEN f->>'name' = 'notifyEmail' THEN f || '{"helpText":"old"}' ELSE f END) FROM jsonb_array_elements(definition->'fields') f WHERE f->>'name' <> 'notifyByEmail'))
       WHERE name = 'Form'`;
@@ -350,14 +337,13 @@ describe("Settings → Email (part B)", () => {
     s.app.inject({ method, url: `/api/v1/manage/site/mail${url}`, headers: authHeaders(who), ...(payload ? { payload } : {}) });
   const resolved = async () => resolveMailRuntimeConfig(s.app.db, s.app.mailEnv);
   afterEach(async () => {
-    await mail("POST", "", { provider: null, allowedDomains: [] }); // back to the env config
+    await mail("POST", "", { provider: null, allowedDomains: [] });
   });
 
   it("with env-only mail, saving just the allowed domains succeeds; a refused save writes nothing (review #187)", async () => {
     const ok = await mail("POST", "", { allowedDomains: ["example.com"] });
     expect(ok.statusCode, ok.body).toBe(200);
     expect(ok.json()).toMatchObject({ source: "env", provider: null, allowedDomains: ["example.com"] });
-    // A provider without From is refused, and the domains sent with it are not half-saved.
     const bad = await mail("POST", "", { provider: "smtp", smtpHost: "smtp.example.com", allowedDomains: ["other.org"] });
     expect(bad.statusCode).toBe(400);
     expect((await mail("GET", "")).json().allowedDomains).toEqual(["example.com"]);
@@ -387,12 +373,11 @@ describe("Settings → Email (part B)", () => {
     await mail("POST", "", { provider: "smtp", from: "cms@example.com", smtpHost: "smtp.example.com", smtpUser: "u", secret: "pw-A" });
     expect((await resolved()).config!.transport).toEqual({ kind: "smtp", url: "smtp://u:pw-A@smtp.example.com:587" });
 
-    // Move the host without re-entering the password: it must not travel along.
     const moved = (await mail("POST", "", { smtpHost: "attacker.example.net" })).json();
     expect(moved).toMatchObject({ secretSet: false, source: "env" });
     expect(moved.problem).toContain("No SMTP password");
     const r = await resolved();
-    expect(r.source).toBe("env"); // the env unit as a whole, never env credentials on the new host
+    expect(r.source).toBe("env");
     expect(JSON.stringify(r.config)).not.toContain("attacker.example.net");
 
     await mail("POST", "", { smtpHost: "smtp.example.com", secret: "pw-B" });

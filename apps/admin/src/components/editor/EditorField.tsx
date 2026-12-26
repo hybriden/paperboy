@@ -23,10 +23,8 @@ export function EditorField({
   types: ContentTypeDef[];
   sharedBlocks: BlockSummary[];
   error?: string;
-  /** Which block row is open, and how to change it — see useBlockPath. */
   openPath?: BlockPath;
   onOpenPath?: (next: BlockPath) => void;
-  /** A content area's header action: the A/B experiment entry or its badge. */
   areaAction?: React.ReactNode;
 }) {
   const id = `f-${field.name}`;
@@ -44,9 +42,6 @@ export function EditorField({
           onChange={onChange}
           types={types}
           sharedBlocks={sharedBlocks}
-          // Every other field branch threads this; contentArea didn't, so a
-          // read-only user got a live palette and inputs whose every keystroke
-          // autosaved into a 403.
           disabled={disabled}
           openPath={openPath}
           onOpenPath={onOpenPath}

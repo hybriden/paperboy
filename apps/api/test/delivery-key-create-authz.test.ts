@@ -2,12 +2,6 @@ import { AppError, createDeliveryKey, getAccessContext, listDeliveryKeys } from 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, login, setupApi } from "./helpers.js";
 
-/**
- * Every other delivery-key write (list/rename/revoke) takes the AccessContext and
- * checks `deliverykey.manage` itself. createDeliveryKey took a raw `siteId` and
- * trusted its callers to gate — the one write in the query layer whose safety
- * depended on the route above it (the MCP tool carried its own `need(...)`).
- */
 describe("createDeliveryKey enforces deliverykey.manage in the query layer", () => {
   let s: Suite;
   const userId = async (email: string): Promise<string> => {

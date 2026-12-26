@@ -1,15 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, setupApi } from "./helpers.js";
 
-/**
- * A frontend calls the CMS from its own server, so every visitor arrives from
- * one address. Per-IP limits then counted the whole site: 10 form posts a
- * minute shared by every visitor (one bot blocked every real enquiry), and
- * 600 page reads a minute per route.
- */
 describe("rate limits behind a server-side frontend", () => {
   let s: Suite;
-  // The frontend sits on the private network, and TRUST_PROXY trusts it.
   const FRONTEND = "10.0.0.5";
 
   beforeAll(async () => {
@@ -25,7 +18,7 @@ describe("rate limits behind a server-side frontend", () => {
       url: `/api/v1/delivery/forms/form-${i}/submissions`,
       headers: { authorization: `Bearer ${PUBLIC_KEY}`, "x-forwarded-for": forwardedFor },
       remoteAddress,
-      payload: { values: {}, honeypot: "bot" }, // dropped as spam: 202, no form needed
+      payload: { values: {}, honeypot: "bot" },
     });
 
   it("counts each visitor the trusted frontend forwards on its own", async () => {
@@ -40,7 +33,6 @@ describe("rate limits behind a server-side frontend", () => {
       for (let i = 0; i < 6; i++) oneVisitor.push((await post(FRONTEND, "203.0.113.99", i)).statusCode);
       expect(oneVisitor).toContain(429);
 
-      // An untrusted caller can't pick its own address per request.
       const spoofer: number[] = [];
       for (let i = 0; i < 6; i++) spoofer.push((await post("198.51.100.9", `203.0.113.${40 + i}`, i)).statusCode);
       expect(spoofer).toContain(429);

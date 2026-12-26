@@ -4,7 +4,6 @@ import type { ContentTypeDef } from "@paperboy/shared";
 import { api } from "../../lib/api.js";
 import { diffFields, wordDiff } from "../../lib/version-diff.js";
 
-/** Field-by-field diff of two versions. Text-like fields get an inline word-diff. */
 export function CompareView({
   documentId,
   locale,
@@ -63,7 +62,6 @@ export function CompareView({
   );
 }
 
-/** Inline word diff, or plain before/after when the field is too long to diff in the tab. */
 function ChangedText({ aText, bText }: { aText: string; bText: string }) {
   const diff = wordDiff(aText, bText);
   if (!diff) {

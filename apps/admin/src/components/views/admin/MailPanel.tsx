@@ -7,8 +7,6 @@ import { Callout } from "../../ui/callout.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* ------------------------------- Form email ------------------------------- */
-/** null = untouched (shows the saved value). */
 interface MailDraft {
   provider: MailProviderName | null;
   from: string | null;
@@ -24,11 +22,9 @@ const UNTOUCHED: MailDraft = { provider: null, from: null, host: null, port: nul
 
 const providerOf = (draft: MailDraft, status: MailStatus | undefined): MailProviderName => draft.provider ?? status?.provider ?? "smtp";
 
-/** The provider to save, or undefined to leave it as it is. */
 function providerInput(draft: MailDraft, status: MailStatus | undefined): MailProviderName | undefined {
   if (draft.provider) return draft.provider;
-  // Only a change to the sending setup itself names a provider: saving just the
-  // allowed domains on an env-configured instance must not create a CMS config.
+  // Why: Naming a provider when only the allowed domains changed would create a config that replaces the environment's.
   const { from, host, port, security, user, secret } = draft;
   const setupTouched = [from, host, port, security, user].some((v) => v !== null) || secret.trim() !== "";
   return setupTouched && !status?.provider ? providerOf(draft, status) : undefined;
@@ -45,7 +41,7 @@ function mailConfigInput(draft: MailDraft, status: MailStatus | undefined): Para
     provider: providerInput(draft, status),
     from: draft.from ?? undefined,
     ...(providerOf(draft, status) === "smtp" ? smtp : {}),
-    secret: draft.secret.trim() || undefined, // blank = keep
+    secret: draft.secret.trim() || undefined,
     allowedDomains: draft.domains?.split(/[\s,;]+/).filter(Boolean),
   };
 }
@@ -152,11 +148,6 @@ function SecretAndDomainFields({ status, draft, onChange }: MailFieldsProps) {
   );
 }
 
-/**
- * Settings → Email: where form notification email goes out (#186). The saved
- * settings replace the environment's as a whole; the password / API key is
- * write-only and bound to the host and user it was entered for.
- */
 export function MailPanel() {
   const toast = useToast();
   const qc = useQueryClient();

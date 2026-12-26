@@ -1,4 +1,3 @@
-/** "2h ago" / "in 3 days" — coarse on purpose; for glanceable timestamps. */
 export function relativeTime(iso: string): string {
   const diff = new Date(iso).getTime() - Date.now();
   const abs = Math.abs(diff);

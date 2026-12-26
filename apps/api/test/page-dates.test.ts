@@ -3,23 +3,12 @@ import { createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A page has three dates, and "newest first" has to say which one (pageDates in
- * @paperboy/shared): created in the CMS, published (first went live, or the
- * type's datePublished field) and modified (last went live with a change).
- *
- * Reported: a list of articles only came out right when sorted by their
- * publishDate field; "Newest first (created)" didn't, and worse, the admin tree
- * and the delivered list ordered it by different dates (the document's creation
- * vs the live version's draft start), so republishing an old page moved it to
- * the top of the site but not of the tree. Publishing recorded no time at all.
- */
 describe("created, published and modified: one definition for the tree, delivery and JSON-LD", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
   let admin: Awaited<ReturnType<typeof login>>;
   const raw = createDb(TEST_DB, { max: 1 });
-  const tick = () => new Promise((r) => setTimeout(r, 15)); // distinct timestamps
+  const tick = () => new Promise((r) => setTimeout(r, 15)); // Why: Dates decide the order here, so each step needs its own timestamp.
   const pub = { authorization: `Bearer ${PUBLIC_KEY}` };
 
   beforeAll(async () => {
@@ -68,7 +57,6 @@ describe("created, published and modified: one definition for the tree, delivery
     expect(res.statusCode, res.body).toBe(200);
     return (res.json().items as Array<{ name: string }>).map((i) => i.name);
   };
-  /** The tree and the public list, which must always agree. */
   const both = async (parentId: string) => {
     const [t, d] = await Promise.all([tree(parentId), delivered(parentId)]);
     expect(d, "delivery must order like the tree").toEqual(t);
@@ -81,15 +69,15 @@ describe("created, published and modified: one definition for the tree, delivery
   it("created, published and modified each give their own order, in the tree and on the site", async () => {
     parent = await create("Dates", null, "PlainPost");
     await publish(parent);
-    for (const n of ["A", "B", "C"]) ids[n] = await create(n, parent, "PlainPost"); // created A, B, C
-    for (const n of ["C", "A", "B"]) await publish(ids[n]); // first published C, A, B
+    for (const n of ["A", "B", "C"]) ids[n] = await create(n, parent, "PlainPost");
+    for (const n of ["C", "A", "B"]) await publish(ids[n]);
     await edit(ids.A, { body: "fixed a typo" });
-    await publish(ids.A); // A changes last
+    await publish(ids.A);
 
     await setRule(parent, "-createdAt");
     expect(await both(parent)).toEqual(["C", "B", "A"]);
     await setRule(parent, "-publishedAt");
-    expect(await both(parent)).toEqual(["B", "A", "C"]); // republishing A didn't move it
+    expect(await both(parent)).toEqual(["B", "A", "C"]);
     await setRule(parent, "-modifiedAt");
     expect(await both(parent)).toEqual(["A", "B", "C"]);
     await setRule(parent, "publishedAt");
@@ -110,7 +98,6 @@ describe("created, published and modified: one definition for the tree, delivery
     const undated = await create("Undated", list, "DatedPost");
     for (const id of [newer, old, undated]) await publish(id);
     await setRule(list, "-publishedAt");
-    // Undated falls back to when it went live: today, newest of all.
     expect(await both(list)).toEqual(["Undated", "Newer", "Old"]);
   });
 
@@ -133,7 +120,6 @@ describe("created, published and modified: one definition for the tree, delivery
   it("migration 0037's backfill: the audit trail's publish times where they exist, else the version's date", async () => {
     const sqlFile = readFileSync(new URL("../../../packages/db/migrations/0037_version_published_at.sql", import.meta.url), "utf8");
     const backfill = sqlFile.slice(sqlFile.indexOf("UPDATE"));
-    // A page as an older install left it: live, no recorded times, two manual publishes in the audit log.
     const doc = ids.B;
     await raw.sql`UPDATE content_version SET published_at = NULL, first_published_at = NULL WHERE document_id = ${doc}`;
     const [live] = (await raw.sql`SELECT created_at FROM content_version WHERE document_id = ${doc} AND is_current_published`) as Array<{ created_at: string }>;
@@ -147,7 +133,6 @@ describe("created, published and modified: one definition for the tree, delivery
     expect(new Date(after.first_published_at).toISOString()).toBe(first.toISOString());
     expect(new Date(after.published_at).toISOString()).toBe(last.toISOString());
 
-    // No audit trail (seeded, imported, scheduled): the version's own date.
     const lone = ids.C;
     await raw.sql`UPDATE content_version SET published_at = NULL, first_published_at = NULL WHERE document_id = ${lone}`;
     await raw.sql`DELETE FROM audit_log WHERE document_id = ${lone}`;

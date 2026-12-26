@@ -3,11 +3,6 @@ import { assignArm as sharedAssign } from "@paperboy/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A/B assignment exists twice: @paperboy/shared (the CMS) and the published,
- * dependency-free @paperboycms/client (what frontends run). If they drift, the
- * admin's numbers stop describing what visitors got. Same inputs, same answers.
- */
 describe("assignArm: client and shared agree", () => {
   const splits = [
     [{ key: "a", weight: 50 }, { key: "b", weight: 50 }],
@@ -39,7 +34,7 @@ describe("applyExperiments", () => {
     expect(titleOf(out.item)).toBe("B");
     expect(out.item.data.heading).toBe("Hi");
     expect(out.exposures).toEqual([{ experimentId: 5, arm: "b" }]);
-    expect(titleOf(item)).toBe("A"); // the input is not mutated
+    expect(titleOf(item)).toBe("A");
   });
 
   it("keyless traffic sees A and isn't counted; a forced preview isn't counted either", () => {

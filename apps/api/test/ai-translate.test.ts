@@ -13,10 +13,6 @@ describe("AI batch translate (one request per page, not per field)", () => {
   });
 
   it("REFUSES with ai_unavailable when no key is configured (never echoes the source as a result)", async () => {
-    // The old behaviour returned the untranslated source with provider:"fallback"
-    // and a 200 — the exact garbage-in-success-out the module header says was
-    // removed for aiAssist. translate is a model-requiring task, so with no key it
-    // must refuse like every other one, not hand back the input dressed as output.
     const res = await s.app.inject({
       method: "POST",
       url: "/api/v1/ai/translate",
@@ -28,7 +24,7 @@ describe("AI batch translate (one request per page, not per field)", () => {
   });
 
   it("rejects a batch over the total-character cap (S3-L2: bounds model spend)", async () => {
-    const texts = Array.from({ length: 30 }, () => "a".repeat(10_000)); // 300,000 chars (under the body limit, over the model-input cap)
+    const texts = Array.from({ length: 30 }, () => "a".repeat(10_000));
     const res = await s.app.inject({
       method: "POST",
       url: "/api/v1/ai/translate",

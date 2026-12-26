@@ -40,7 +40,6 @@ import type {
 
 import { isOneOf, isRecord, isString, parseJson } from "./narrow.js";
 
-/** Response shapes from the API's own schemas (@paperboy/shared manage-api.ts), so they can't drift. */
 export type ManagedUser = ManagedUserRow;
 export type { DeliveryKeyRow, WebhookRow };
 export interface AuditRow {
@@ -63,7 +62,6 @@ export interface TrashRow {
 }
 export type FormRow = FormListRow;
 export type { SubmissionRow };
-/** Full payload of one version — for the compare/diff view. */
 export interface VersionDetail {
   id: number;
   versionNumber: number;
@@ -80,7 +78,6 @@ export type AiProviderName = AiProvider;
 export type AiReasoningEffortName = AiReasoningEffort;
 export type MailProviderName = MailProvider;
 export type { AiConfigStatus, MailStatus, StockConfigStatus };
-/** A content search hit (⌘K). */
 export interface SearchResult {
   documentId: string;
   type: string;
@@ -90,8 +87,6 @@ export interface SearchResult {
   urlPath: string | null;
 }
 
-/** What the consent screen needs: who is asking, and which sites may be picked.
- *  `errorRedirect` means the request is bad in a way the CLIENT should hear about. */
 export type OAuthConsentRequest =
   | { errorRedirect: string }
   | {
@@ -119,11 +114,8 @@ export function setCsrf(token: string | null) {
   csrfToken = token;
 }
 
-/** localStorage key for the persisted active site. */
 export const ACTIVE_SITE_KEY = "paperboy.activeSite";
 
-/** The active site (multisite). Sent as x-paperboy-site on every request so the
- *  whole management surface is scoped to it. null = the server's Default site. */
 let activeSiteId: string | null = null;
 export function setActiveSite(id: string | null) {
   activeSiteId = id;
@@ -133,7 +125,6 @@ export function getActiveSite(): string | null {
 }
 
 let onUnauthorized: (() => void) | null = null;
-/** Registered by App so any mid-session 401 resets to the login screen. */
 export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
 }
@@ -143,7 +134,6 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
-    // Content fields the (validation) error refers to, for inline display.
     public fields?: string[],
   ) {
     super(message);
@@ -155,8 +145,6 @@ async function request<T>(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
-  // Override the active site for THIS call only (lets Settings → Sites read/write
-  // any site's config without switching the whole admin's working context).
   siteOverride?: string,
   retried = false,
 ): Promise<T> {
@@ -176,11 +164,7 @@ async function request<T>(
   if (res.status === 401 && path !== "/auth/login" && path !== "/auth/me") {
     onUnauthorized?.();
   }
-  // The CSRF token is bound to the session it was issued with. Signing in again
-  // in another tab replaces the shared session cookie, so this tab's token goes
-  // stale while its GETs keep working — every save then failed until a reload
-  // that threw the unsaved edits away. Re-read the token for the CURRENT
-  // session and retry the mutation once.
+  // Why: Signing in again in another tab makes this tab's CSRF token stale, and every save then failed until a reload lost the edits.
   if (res.status === 403 && isMutation && !retried && (await isCsrfFailure(res.clone()))) {
     const me = await fetch(`${BASE}/auth/me`, { credentials: "include", signal });
     if (me.ok) {
@@ -201,8 +185,6 @@ async function isCsrfFailure(res: Response): Promise<boolean> {
   }
 }
 
-/** The API validates every response against the shared schemas before sending it,
- *  so a body that arrived as JSON is taken as the endpoint's declared shape. */
 function isResponseBody<T>(body: unknown): body is T {
   return body !== undefined;
 }
@@ -218,20 +200,16 @@ function errorFrom(res: Response, body: unknown): ApiError {
       ? "File is too large (max 5 MB)."
       : res.statusText || `Request failed (${res.status})`;
   const fields: unknown[] | undefined = Array.isArray(problem.fields) ? problem.fields : undefined;
-  // `error_description` is the OAuth endpoints' wording (RFC 6749) for `message`.
   return new ApiError(res.status, text("error") ?? "error", text("message") ?? text("error_description") ?? fallback, fields?.filter(isString));
 }
 
-/** Parse a JSON response, but degrade gracefully if a proxy returns HTML/text
- *  (e.g. a reverse proxy's 413/502 page) so the user sees a real message, not a
- *  "Unexpected token <" JSON SyntaxError. */
 async function parseResponse<T = unknown>(res: Response): Promise<T> {
   const text = await res.text();
   let data: unknown;
   try {
     data = text ? parseJson(text) : undefined;
   } catch {
-    data = undefined; // non-JSON body (proxy error page, etc.)
+    data = undefined;
   }
   if (!res.ok) throw errorFrom(res, data);
   if (!isResponseBody<T>(data)) throw new ApiError(res.status, "unreadable_response", "The server sent an answer that could not be read.");
@@ -239,7 +217,6 @@ async function parseResponse<T = unknown>(res: Response): Promise<T> {
 }
 
 export const api = {
-  // auth
   login: (email: string, password?: string) =>
     request<{ user: SessionUser; csrfToken: string } | { mfaRequired: true; mfaToken: string } | { passwordRequired: true }>(
       "POST",
@@ -251,13 +228,11 @@ export const api = {
   me: () => request<{ user: SessionUser; csrfToken: string }>("GET", "/auth/me"),
   logout: () => request<{ ok: boolean }>("POST", "/auth/logout"),
 
-  // two-factor
   mfaStatus: (signal?: AbortSignal) => request<{ enabled: boolean; backupCodesRemaining: number }>("GET", "/auth/2fa/status", undefined, signal),
   mfaSetup: () => request<{ secret: string; uri: string }>("POST", "/auth/2fa/setup"),
   mfaEnable: (code: string, password: string) => request<{ backupCodes: string[] }>("POST", "/auth/2fa/enable", { code, password }),
   mfaDisable: (password: string) => request<{ ok: boolean }>("POST", "/auth/2fa/disable", { password }),
 
-  // schema
   contentTypes: (signal?: AbortSignal) => request<ContentTypeDef[]>("GET", "/manage/content-types", undefined, signal),
   contentTypeUsage: (signal?: AbortSignal) =>
     request<Record<string, { items: number; inlineIn: number }>>("GET", "/manage/content-types-usage", undefined, signal),
@@ -295,7 +270,6 @@ export const api = {
     request<{ ok: boolean }>("PATCH", `/manage/locales/${encodeURIComponent(code)}`, body),
   deleteLocale: (code: string) => request<{ ok: boolean }>("DELETE", `/manage/locales/${encodeURIComponent(code)}`),
 
-  // content
   tree: (parentId?: string, signal?: AbortSignal) =>
     request<TreeNode[]>("GET", `/manage/content/tree${parentId ? `?parentId=${parentId}` : ""}`, undefined, signal),
   blocks: (signal?: AbortSignal) => request<BlockSummary[]>("GET", "/manage/blocks", undefined, signal),
@@ -305,9 +279,7 @@ export const api = {
   pages: (signal?: AbortSignal, siteOverride?: string) =>
     request<PageSummary[]>("GET", "/manage/pages", undefined, signal, siteOverride),
 
-  // site config (start page)
   site: (signal?: AbortSignal) => request<{ startPageId: string | null; previewBaseUrl: string }>("GET", "/manage/site", undefined, signal),
-  /** Short-lived token for the preview iframe. */
   previewToken: (signal?: AbortSignal) => request<{ token: string; expiresAt: number; site?: string }>("GET", "/manage/preview-token", undefined, signal),
   setStartPage: (documentId: string | null, siteOverride?: string) =>
     request<{ ok: boolean }>("POST", "/manage/site/start-page", { documentId }, undefined, siteOverride),
@@ -336,7 +308,6 @@ export const api = {
   aiModels: () =>
     request<{ ok: boolean; provider: AiProviderName; models: string[]; message: string | null }>("GET", "/manage/site/ai/models"),
 
-  // stock images
   stockConfig: (signal?: AbortSignal) =>
     request<StockConfigStatus>("GET", "/manage/stock/config", undefined, signal),
   setStockConfig: (body: { provider?: string; apiKey?: string | null }) =>
@@ -346,14 +317,12 @@ export const api = {
   stockImport: (body: { providerId: string; alt?: string }) =>
     request<Asset>("POST", "/manage/stock/import", body),
 
-  // media
   assets: (signal?: AbortSignal) => request<Asset[]>("GET", "/manage/assets", undefined, signal),
   updateAssetAlt: (documentId: string, alt: string) => request<Asset>("PUT", `/manage/assets/${documentId}`, { alt }),
   deleteAsset: (documentId: string) => request<{ ok: boolean }>("DELETE", `/manage/assets/${documentId}`),
   setAssetFolder: (documentId: string, folderId: string | null) =>
     request<{ ok: boolean }>("PUT", `/manage/assets/${documentId}/folder`, { folderId }),
 
-  // asset-pane folders (two trees: "media" + "block")
   folders: (kind: FolderKind, signal?: AbortSignal) =>
     request<Folder[]>("GET", `/manage/folders?kind=${kind}`, undefined, signal),
   createFolder: (body: { kind: FolderKind; parentId?: string | null; name: string }) =>
@@ -367,7 +336,7 @@ export const api = {
     const fd = new FormData();
     fd.append("file", file);
     const uploadHeaders: Record<string, string> = {};
-    if (csrfToken) uploadHeaders["x-csrf-token"] = csrfToken; // browser sets the multipart content-type/boundary
+    if (csrfToken) uploadHeaders["x-csrf-token"] = csrfToken; // Why: The browser must set the multipart content type itself, because only it knows the boundary.
     if (activeSiteId) uploadHeaders["x-paperboy-site"] = activeSiteId;
     const res = await fetch(`${BASE}/manage/assets`, {
       method: "POST",
@@ -384,7 +353,6 @@ export const api = {
     request<
       Array<{ id: number; versionNumber: number; status: string; isCurrentPublished: boolean; name: string; createdAt: string; createdBy: string | null; createdVia: "mcp" | "agent" | "web" | null; needsReview: boolean; publishAt: string | null; expireAt: string | null }>
     >("GET", `/manage/content/${documentId}/versions?locale=${locale}`, undefined, signal),
-  // "Used on": documents that reference this one (reference field / shared block).
   references: (documentId: string, signal?: AbortSignal) =>
     request<Array<{ documentId: string; name: string; type: string; kind: string; fields: string[] }>>(
       "GET",
@@ -392,7 +360,6 @@ export const api = {
       undefined,
       signal,
     ),
-  // Agent review: approve an agent-written draft / toggle the publish gate.
   approveReview: (documentId: string, locale: string) =>
     request<ContentDetail>("POST", `/manage/content/${documentId}/review?locale=${locale}`),
   agentReview: (signal?: AbortSignal) => request<{ required: boolean }>("GET", "/manage/site/agent-review", undefined, signal),
@@ -409,9 +376,6 @@ export const api = {
       slug?: string | null;
       displayInNav?: boolean;
       data: Record<string, unknown>;
-      /** Optimistic-concurrency token from the ContentDetail this edit is based
-       *  on. The server refuses (409) rather than overwriting a concurrent
-       *  editor; omit only where a clobber is genuinely preferable. */
       revision?: number;
     },
   ) => request<ContentDetail>("PUT", `/manage/content/${documentId}?locale=${locale}`, body),
@@ -440,11 +404,9 @@ export const api = {
   restoreVersion: (documentId: string, locale: string, versionId: number) =>
     request<ContentDetail>("POST", `/manage/content/${documentId}/versions/${versionId}/restore?locale=${locale}`),
 
-  // self-service password
   changePassword: (oldPassword: string, newPassword: string) =>
     request<{ ok: boolean }>("POST", "/auth/change-password", { oldPassword, newPassword }),
 
-  // platform admin
   users: (signal?: AbortSignal) => request<ManagedUser[]>("GET", "/manage/users", undefined, signal),
   createUser: (body: { email: string; name: string; password?: string; roles: RoleName[]; siteRoles?: ManagedUser["siteRoles"]; sections?: string[] }) =>
     request<{ id: string }>("POST", "/manage/users", body),
@@ -459,17 +421,12 @@ export const api = {
   renameDeliveryKey: (id: number, name: string) => request<{ ok: boolean }>("PUT", `/manage/delivery-keys/${id}`, { name }),
   revokeDeliveryKey: (id: number) => request<{ ok: boolean }>("POST", `/manage/delivery-keys/${id}/revoke`),
 
-  // MCP tokens
   mcpTokens: (signal?: AbortSignal) =>
     request<McpTokenRow[]>("GET", "/manage/mcp-tokens", undefined, signal),
-  // No `userId`: the token acts as the signed-in user. (The route accepts one to
-  // provision a token for a service account; the panel doesn't offer it.)
-  // Scoped to the ACTIVE site unless allSites — same rule as delivery keys.
   createMcpToken: (name: string, allSites = false) =>
     request<{ token: string }>("POST", "/manage/mcp-tokens", { name, allSites }),
   revokeMcpToken: (id: number) => request<{ ok: boolean }>("POST", `/manage/mcp-tokens/${id}/revoke`),
 
-  // MCP OAuth: the consent screen, and the connections it creates.
   oauthRequest: (query: string, signal?: AbortSignal) =>
     request<OAuthConsentRequest>("GET", `/oauth/authorize/request?${query}`, undefined, signal),
   oauthDecide: (params: Record<string, string>, approve: boolean, siteId: string | null) =>
@@ -482,8 +439,6 @@ export const api = {
     request<{ id: number; secret: string }>("POST", "/manage/webhooks", body),
   deleteWebhook: (id: number) => request<{ ok: boolean }>("DELETE", `/manage/webhooks/${id}`),
 
-  // form submissions — visitor personal data, so their own permissions:
-  // submission.read to look, submission.manage to delete or erase.
   forms: (signal?: AbortSignal) => request<FormRow[]>("GET", "/manage/forms", undefined, signal),
   submissions: (opts: { formId?: string; limit?: number; offset?: number } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
@@ -492,8 +447,6 @@ export const api = {
   },
   submission: (submissionId: string, signal?: AbortSignal) =>
     request<SubmissionRow>("GET", `/manage/forms/submissions/${encodeURIComponent(submissionId)}`, undefined, signal),
-  /** The CSV export, as raw text — `request` parses JSON and this response is
-   *  text/csv. The caller turns it into a download. */
   redirects: (signal?: AbortSignal) => request<RedirectRule[]>("GET", "/manage/redirects", undefined, signal),
   createRedirect: (body: RedirectInput) => request<RedirectWriteResult>("POST", "/manage/redirects", body),
   updateRedirect: (id: number, body: Partial<RedirectInput>) => request<RedirectWriteResult>("PATCH", `/manage/redirects/${id}`, body),
@@ -519,7 +472,7 @@ export const api = {
       headers,
     });
     if (res.status === 401) onUnauthorized?.();
-    if (!res.ok) return parseResponse<string>(res); // throws the server's error message
+    if (!res.ok) return parseResponse<string>(res);
     return res.text();
   },
   deleteSubmission: (submissionId: string) =>
@@ -535,17 +488,14 @@ export const api = {
     return request<AuditRow[]>("GET", `/manage/audit?${qs}`, undefined, signal);
   },
 
-  // AI editorial assistant
   aiStatus: (signal?: AbortSignal) => request<{ enabled: boolean; tasks: string[] }>("GET", "/ai/status", undefined, signal),
   aiAssist: (task: AiTask, input: string, opts?: { targetLocale?: string; instruction?: string; context?: string }) =>
     request<AiResult>("POST", "/ai/assist", { task, input, ...opts }),
-  // Vision: the server sends the actual image to the model (never the filename).
   aiAltText: (documentId: string) =>
     request<AiResult>("POST", "/ai/alt-text", { documentId }),
   aiTranslate: (texts: string[], targetLocale: string) =>
     request<{ results: string[]; provider: AiResult["provider"] }>("POST", "/ai/translate", { texts, targetLocale }),
 
-  /** The content agent ("Build from brief") — streams progress events (SSE). */
   aiAgent: async (
     body: { brief: string; parentId: string | null; locale: string },
     onEvent: (ev: AgentEvent) => void,
@@ -563,7 +513,7 @@ export const api = {
     });
     if (!res.ok || !res.body) {
       if (res.status === 401) onUnauthorized?.();
-      await parseResponse(res); // throws the server's error message
+      await parseResponse(res);
       return;
     }
     const reader = res.body.getReader();
@@ -583,20 +533,18 @@ export const api = {
           const event = parseJson(line.slice(6));
           if (isAgentEvent(event)) onEvent(event);
         } catch {
-          /* skip malformed event */
+          // Why: One malformed event must not end the stream, since the run goes on and later events still matter.
         }
       }
     }
   },
 
-  // multisite
   sites: () => request<{ sites: SiteRow[]; activeSiteId: string }>("GET", "/manage/sites"),
   createSite: (body: { slug: string; name: string; defaultLocale: string }) => request<SiteRow>("POST", "/manage/sites", body),
   renameSite: (id: string, body: { name?: string; slug?: string }) => request<SiteRow>("PATCH", `/manage/sites/${id}`, body),
   deleteSite: (id: string, confirmSlug: string) =>
     request<{ ok: boolean; contentItems: number; assets: number; deliveryKeys: number }>("DELETE", `/manage/sites/${id}?confirm=${encodeURIComponent(confirmSlug)}`),
 
-  // A/B experiments (#125), for the active site.
   experiments: (opts: { status?: ExperimentStatus; documentId?: string } = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(opts)) if (v) qs.set(k, v);
@@ -612,11 +560,9 @@ export const api = {
   experimentSettings: (signal?: AbortSignal) => request<ExperimentSettings>("GET", "/manage/experiments/settings", undefined, signal),
   setExperimentSettings: (body: { mode?: ExperimentMode; warnDays?: number }) => request<ExperimentSettings>("PUT", "/manage/experiments/settings", body),
 
-  // dashboard
   dashboard: (signal?: AbortSignal) => request<DashboardData>("GET", "/manage/dashboard", undefined, signal),
 };
 
-/** An A/B experiment (#125): versions A–D ("arms" in code); A is the page's published area. */
 export interface ExperimentView {
   id: number;
   documentId: string;
@@ -626,7 +572,6 @@ export interface ExperimentView {
   name: string;
   hypothesis: string | null;
   status: ExperimentStatus;
-  /** "form" or "event:<name>". */
   goal: string;
   baselineRate: number | null;
   mde: number | null;
@@ -642,7 +587,6 @@ export interface ExperimentView {
   arms: { key: string; label: string | null; weight: number; blocks: BlockInstance[] | null }[];
   results: ArmResult[];
   verdict: ExperimentVerdict;
-  /** Traffic since the start and, with a plan, days until enough visitors. */
   estimate: { perDay: number | null; daysLeft: number | null };
 }
 export interface ExperimentDetail extends ExperimentView {
@@ -661,7 +605,6 @@ export type WinnerApply = "draft" | "publish" | "none";
 export interface ExperimentSettings {
   mode: ExperimentMode;
   warnDays: number;
-  /** Running experiments past warnDays. */
   overdue: number[];
 }
 
@@ -716,8 +659,6 @@ export interface AgentEvent {
   name?: string;
   ok?: boolean;
   created?: Array<{ documentId: string; name: string; type: string }>;
-  /** Existing documents the run edited (a translation brief, or content-borne
-   *  steering) — shown beside `created` so the reviewer sees every write. */
   touched?: Array<{ documentId: string; name: string; locale: string }>;
 }
 

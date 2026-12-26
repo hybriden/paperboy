@@ -3,16 +3,6 @@ import { MIN_FILL_MS } from "@paperboy/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * The visitor's IP must reach audit_log ONLY when the form opted in.
- *
- * submit.ts wrote `ip: req.ip` on both the accepted and the spam-drop audit,
- * unconditionally, while `form_submission.meta` was gated on the form's
- * captureMetadata setting. So a form with "store IP" OFF — the default — still
- * left `{ip, ts, documentId}` in audit_log forever, and after a data-subject
- * erasure (which clears form_submission only) the IP plus "submitted at T"
- * remained. CLAUDE.md: "IP/user-agent are stored only when the form opts in."
- */
 describe("submission audit records IP only on opt-in (P2)", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -70,7 +60,6 @@ describe("submission audit records IP only on opt-in (P2)", () => {
 
   it("a spam drop never records an IP (no opt-in signal, and no DB touch to find one)", async () => {
     const id = await makeForm(false);
-    // Too fast → dropped as spam, 202 like a success.
     const res = await submit(id, { values: { msg: "x" }, elapsedMs: 50 });
     expect(res.statusCode).toBe(202);
     const rows = (await raw.sql`SELECT ip FROM audit_log WHERE document_id=${id} AND action='form.submission_rejected'`) as Array<{ ip: string | null }>;

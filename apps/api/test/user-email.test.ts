@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/** Admins can change a user's email (the login identity). Unique-checked. */
 describe("user admin: email change", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;

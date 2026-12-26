@@ -11,16 +11,11 @@ function instantiateLabel(working: boolean, overwrite: boolean): string {
   return overwrite ? "Overwrite type" : "Instantiate";
 }
 
-/** Instantiate a template into a live content type. Self-contained: owns the
- *  mutation (used from both the templates panel and the new-type gallery),
- *  the explicit-overwrite confirm, and the "also create its blocks" option. */
 export function InstantiateDialog({ template, allTypes, onClose }: { template: ContentTypeDef; allTypes: ContentTypeDef[]; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [asName, setAsName] = useState(template.name);
   const [overwrite, setOverwrite] = useState(false);
-  // Block types this template's content areas reference but that don't exist
-  // yet — the withBlocks option exists exactly for these.
   const missingBlocks = useMemo(() => {
     const referenced = new Set<string>();
     for (const f of template.fields) {

@@ -5,11 +5,6 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, setupApi } from "./helpers.js";
 
-/**
- * The admin's nginx gzipped API JSON on the fly (gzip_types application/json).
- * With the api answering browsers directly, it compresses its own responses —
- * a platform such as App Service or Container Apps does not do it for us.
- */
 const BUNDLE = `console.log("admin bundle");`.repeat(200);
 
 let suite: Suite;

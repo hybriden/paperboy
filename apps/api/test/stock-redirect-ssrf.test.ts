@@ -2,21 +2,14 @@ import { type Server, createServer } from "node:http";
 import { downloadBytes } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-/**
- * S3-M8: the stock-image download followed redirects (undici default), so an
- * allowlisted provider host could 30x-redirect the server to an internal target —
- * the pre-fetch host allowlist then guarded nothing. downloadBytes now follows
- * redirects manually and re-checks each hop's host against the allowlist.
- */
 describe("stock download re-validates redirect hosts (SSRF)", () => {
   let server: Server;
   let port = 0;
-  const allowed = (h: string) => h === "127.0.0.1"; // the only trusted host in this test
+  const allowed = (h: string) => h === "127.0.0.1";
 
   beforeAll(async () => {
     server = createServer((req, res) => {
       if (req.url === "/start") {
-        // Redirect off the allowlist to an internal target (cloud metadata IP).
         res.writeHead(302, { location: "http://169.254.169.254/evil" });
         res.end();
         return;
@@ -27,8 +20,6 @@ describe("stock download re-validates redirect hosts (SSRF)", () => {
         return;
       }
       if (req.url === "/big") {
-        // Stream > 5 MB in 1 MB chunks with NO Content-Length (chunked) — the cap
-        // must be enforced as bytes arrive, not after buffering the whole body.
         res.writeHead(200, { "content-type": "image/png" });
         const chunk = Buffer.alloc(1024 * 1024, 0);
         for (let i = 0; i < 6; i++) res.write(chunk);

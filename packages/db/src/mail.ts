@@ -16,27 +16,13 @@ import type { Database, Queryable } from "./client.js";
 import { isRecord, must } from "./narrow.js";
 import { formSubmission, mailDelivery, site } from "./schema.js";
 
-/**
- * Form notification email (issue #186, part A): the transports, the queue and
- * the sender. One small seam with two dialects, like the AI provider seam:
- * `smtp` is the generic one (practically every provider offers SMTP
- * submission), `resend` is an HTTP API for hosts where outbound SMTP is blocked.
- *
- * Delivery is at-least-once: a row is queued in the submission's transaction,
- * claimed before it is sent, and retried with backoff. A crash after the
- * provider accepted a message but before the row is marked sent can repeat it.
- */
-
 export type MailTransport = { kind: "smtp"; url: string } | { kind: "resend"; apiKey: string };
 
 export interface MailConfig {
   transport: MailTransport;
   from: MailAddress;
-  /** Where the submissions are in admin, linked from every email. */
   adminUrl: string;
-  /** Submission emails per form per clock hour; the rest are summarised. */
   maxPerFormPerHour: number;
-  /** Recipient domains form email may go to (Settings → Email); unset = any. */
   allowedDomains?: string[];
 }
 
@@ -48,11 +34,6 @@ export interface MailEnv {
   MAIL_MAX_PER_FORM_PER_HOUR?: number;
 }
 
-/**
- * The instance's mail configuration from env, or null when none is set (forms
- * then behave as before: nothing is queued). A half-configured provider
- * REFUSES to boot rather than silently never sending.
- */
 export function resolveMailConfig(env: MailEnv, adminUrl: string): MailConfig | null {
   const provider = env.MAIL_PROVIDER;
   if (!provider) {
@@ -81,16 +62,14 @@ export function resolveMailConfig(env: MailEnv, adminUrl: string): MailConfig | 
   throw new Error(`Refusing to start: MAIL_PROVIDER must be smtp or resend (got "${provider}").`);
 }
 
-/** One send may take this long; well under the claim lease, so a slow server can't outlive it. */
+// Why: Must stay well under the claim lease, or a slow server outlives it and another sender takes the same row.
 export const MAIL_SEND_TIMEOUT_MS = 30_000;
 const LEASE_MS = 120_000;
-/** Wait before attempt 2, 3, … after a failure; after the last, the row is failed. */
 export const MAIL_BACKOFF_MS = [60_000, 300_000, 1_800_000, 7_200_000, 21_600_000];
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
 
 const isLoopback = (host: string): boolean => host === "localhost" || host === "::1" || host === "[::1]" || host.startsWith("127.");
 
-/** Hand one message to the provider. Throws with the provider's own words on failure. */
 export async function sendMail(transport: MailTransport, msg: MailMessage, timeoutMs = MAIL_SEND_TIMEOUT_MS, idempotencyKey?: string): Promise<{ id?: string }> {
   if (transport.kind === "resend") {
     const res = await fetch(RESEND_ENDPOINT, {
@@ -119,8 +98,7 @@ export async function sendMail(transport: MailTransport, msg: MailMessage, timeo
     host: url.hostname,
     port: url.port ? Number(url.port) : defaultPort,
     secure,
-    // Credentials never cross the network in clear: without implicit TLS the
-    // server must offer STARTTLS (a local relay on loopback is exempt).
+    // Why: Credentials must never cross the network in clear; only a relay on loopback is exempt.
     requireTLS: !secure && !isLoopback(url.hostname),
     auth: url.username ? { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } : undefined,
     connectionTimeout: 10_000,
@@ -141,11 +119,6 @@ export async function sendMail(transport: MailTransport, msg: MailMessage, timeo
   }
 }
 
-/**
- * Queue the notification for a just-stored submission, inside the submission's
- * own transaction. Past the form's hourly cap the row is `suppressed` and the
- * hour's summary row is queued instead (one per form per hour).
- */
 export async function queueFormMail(
   tx: Queryable,
   row: { submissionId: string; siteId: string; formId: string; formName: string; recipients: string },
@@ -171,16 +144,7 @@ export async function queueFormMail(
 type Claimed = typeof mailDelivery.$inferSelect;
 type ClaimedRow = Pick<Claimed, "id" | "kind" | "submissionId" | "siteId" | "formId" | "formName" | "recipients" | "attempts" | "digestHour">;
 
-/**
- * Send what is due: pending rows whose time has come, and sends whose lease ran
- * out (the process died mid-send). Rows are CLAIMED one at a time, right before
- * each is sent, so a lease only ever covers one send (30 s at most, well under
- * the lease) and two senders (the submit route's immediate attempt, the ticker,
- * a second API process) never send the same row. The claim also bumps
- * `attempts`, which fences the result: a sender whose lease ran out and was
- * reclaimed can no longer write over the newer attempt. `submissionId` narrows
- * it to one submission's row.
- */
+// Why: Claimed one at a time so the lease covers one send; `attempts` stops a sender that lost its lease from writing the result.
 export async function sendDueMail(
   db: Database,
   cfg: MailConfig,
@@ -210,7 +174,6 @@ export async function sendDueMail(
   return out;
 }
 
-/** Send one claimed row and record the outcome, if this attempt still owns it. */
 async function sendClaimed(
   db: Database,
   cfg: MailConfig,
@@ -223,17 +186,15 @@ async function sendClaimed(
       .where(and(eq(mailDelivery.id, row.id), eq(mailDelivery.status, "sending"), eq(mailDelivery.attempts, row.attempts)));
   const { valid, invalid } = recipientsFor(row.recipients, cfg.allowedDomains);
   if (valid.length === 0) {
-    // Retrying cannot fix the address list; say exactly what was wrong.
     await done({ status: "failed", lastError: `No valid recipient in notifyEmail: "${invalid.join(", ") || row.recipients}"` });
     return "failed";
   }
   try {
     const msg = await composeMessage(db, cfg, row);
     if (!msg) {
-      await done({ status: "suppressed", lastError: null }); // a digest with nothing left to report
+      await done({ status: "suppressed", lastError: null });
       return "sent";
     }
-    // The row id makes a provider-side retry after a timeout a no-op where the API supports it (Resend).
     const { id } = await sendMail(cfg.transport, { ...msg, to: valid.map((address) => ({ address })) }, MAIL_SEND_TIMEOUT_MS, row.id);
     const partial = invalid.length ? `Skipped invalid recipients: ${invalid.join(", ")}` : null;
     await done({ status: "sent", sentAt: new Date(), providerId: id ?? null, lastError: partial });
@@ -251,10 +212,6 @@ async function sendClaimed(
   }
 }
 
-/**
- * The addresses a row may go to: valid ones, inside the allowlist when one is
- * set (an agent that points notifyEmail outside it gets nothing delivered).
- */
 function recipientsFor(list: string, allowedDomains: string[] | undefined): { valid: string[]; invalid: string[] } {
   const { valid, invalid } = parseRecipients(list);
   if (!allowedDomains?.length) return { valid, invalid };
@@ -262,7 +219,6 @@ function recipientsFor(list: string, allowedDomains: string[] | undefined): { va
   return { valid: valid.filter(allowed), invalid: [...invalid, ...valid.filter((a) => !allowed(a)).map((a) => `${a} (domain not allowed)`)] };
 }
 
-/** "Send test email": one message straight through the transport, to the admin who asked. */
 export async function sendTestMail(cfg: MailConfig, to: string): Promise<{ id?: string }> {
   return sendMail(cfg.transport, {
     from: cfg.from,
@@ -273,10 +229,8 @@ export async function sendTestMail(cfg: MailConfig, to: string): Promise<{ id?: 
   });
 }
 
-/** The form's submissions in admin (the Forms view opens it from ?form=). */
 const formLink = (cfg: MailConfig, formId: string): string => `${cfg.adminUrl}?form=${encodeURIComponent(formId)}`;
 
-/** The message for a claimed row, rendered from what is stored now; null = nothing to send. */
 async function composeMessage(
   db: Database,
   cfg: MailConfig,
@@ -284,21 +238,20 @@ async function composeMessage(
 ): Promise<Omit<MailMessage, "to"> | null> {
   const siteName = (await db.select({ name: site.name }).from(site).where(eq(site.id, row.siteId)).limit(1))[0]?.name ?? row.siteId;
   if (row.kind === "digest") {
-    const hourStart = new Date(must(row.digestHour, "a digest's hour")); // a raw RETURNING gives the timestamp as text
+    const hourStart = new Date(must(row.digestHour, "a digest's hour"));
     const counted = await db.execute<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM mail_delivery
       WHERE form_id = ${row.formId} AND kind = 'submission' AND status = 'suppressed'
         AND created_at >= ${hourStart.toISOString()}::timestamptz AND created_at < ${hourStart.toISOString()}::timestamptz + interval '1 hour'
     `);
     const count = counted[0]?.n ?? 0;
-    if (count === 0) return null; // all erased since
+    if (count === 0) return null;
     return { from: cfg.from, ...renderDigestMail({ formName: row.formName, siteName, count, hourStart, adminUrl: formLink(cfg, row.formId) }) };
   }
   const sub = (await db.select().from(formSubmission).where(eq(formSubmission.submissionId, must(row.submissionId, "a submission mail's submission id"))).limit(1))[0];
-  if (!sub) throw new Error("The submission is gone."); // unreachable: the row cascades with it
+  if (!sub) throw new Error("The submission is gone.");
   const fields = sub.fieldSnapshot ?? [];
   const values = sub.values ?? {};
-  // Reply-To is visitor input: only exactly one valid address, else none.
   const emailField = fields.find((f) => f.kind === "email");
   const replyTo = emailField ? mailAddress(values[emailField.name]) : null;
   return {
@@ -308,7 +261,6 @@ async function composeMessage(
   };
 }
 
-/** Prune finished delivery rows (submission rows also go with their submission). */
 export async function runMailDeliveryRetention(db: Database, days = 90): Promise<{ deleted: number }> {
   const rows = await db
     .delete(mailDelivery)

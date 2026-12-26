@@ -50,7 +50,6 @@ const page: DeliveryContent = {
   seo: null,
   experiments: [{ id: 42, area: "mainArea", goal: "form", arms }],
 };
-/** The first key that assignArm puts in `arm`. */
 const keyFor = (arm: string): string => {
   for (let i = 0; ; i++) if (assignArm(42, `k${i}`, arms) === arm) return `k${i}`;
 };

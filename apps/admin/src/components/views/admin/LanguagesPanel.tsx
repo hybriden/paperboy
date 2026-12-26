@@ -7,13 +7,11 @@ import { Badge } from "../../ui/badge.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* ------------------------------- Languages -------------------------------- */
 export function LanguagesPanel() {
   const { user } = useUser();
   const canManage = user.permissions.includes("contenttype.manage");
   const qc = useQueryClient();
   const toast = useToast();
-  // Managers see every locale (incl. disabled) so they can re-enable/remove them; others get the live set.
   const locales = useQuery({
     queryKey: ["locales", canManage ? "all" : "enabled"],
     queryFn: ({ signal }) => (canManage ? api.localesAll(signal) : api.locales(signal)),

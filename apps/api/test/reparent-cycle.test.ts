@@ -2,12 +2,6 @@ import { type AccessContext, createContent, getAccessContext, loadAuthorized, mo
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, login, setupApi } from "./helpers.js";
 
-/**
- * S2-M10: the reparent acyclicity walk ran OUTSIDE the mutating transaction with no
- * lock, so two opposing concurrent reparents ("move X under Y" + "move Y under X")
- * could both pass the check and commit a parent cycle. The check now runs inside the
- * tx under a per-site advisory lock, so exactly one wins and no cycle forms.
- */
 describe("moveContent — concurrent opposing reparents cannot form a cycle", () => {
   let s: Suite;
   let ctx: AccessContext;
@@ -34,7 +28,7 @@ describe("moveContent — concurrent opposing reparents cannot form a cycle", ()
     const px = (await loadAuthorized(s.app.db, ctx, x)).parentId;
     const py = (await loadAuthorized(s.app.db, ctx, y)).parentId;
 
-    expect(px === y && py === x).toBe(false); // no 2-node cycle
-    expect(results.filter((r) => r.status === "fulfilled").length).toBe(1); // one move rejected
+    expect(px === y && py === x).toBe(false);
+    expect(results.filter((r) => r.status === "fulfilled").length).toBe(1);
   });
 });

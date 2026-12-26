@@ -11,27 +11,12 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * Adding the read-only Viewer role on top of a section-scoped Author must NOT
- * turn scoped write access into site-wide write access.
- *
- * `siteWide` used to be `roles.some(Admin | Editor | Viewer)`, and permissions
- * are the union over roles, so `[Author, Viewer]` yielded content.create/update
- * AND siteWide — and every scope gate is `siteWide || sections.includes(...)`,
- * with no read/write distinction. An Admin toggling "Viewer" on top of "Author"
- * (a natural "author in their section, may review the whole site" choice)
- * silently handed that account write over every document in the site.
- *
- * The fix splits the flag: write scoping uses `siteWide` (Admin | Editor);
- * read scoping uses `readSiteWide` (Admin | Editor | Viewer). Viewer keeps its
- * legitimate site-wide READ; it no longer confers site-wide WRITE.
- */
 describe("a read-only role does not grant site-wide write (P1)", () => {
   let s: Suite;
   const raw = createDb(TEST_DB);
   let admin: AccessContext;
-  let outsiderPage: string; // a page in NO section this user is scoped to
-  let comboCtx: AccessContext; // [Author, Viewer], scoped to one section
+  let outsiderPage: string;
+  let comboCtx: AccessContext;
 
   beforeAll(async () => {
     s = await setupApi();
@@ -68,9 +53,6 @@ describe("a read-only role does not grant site-wide write (P1)", () => {
   });
 
   it("KEEPS its legitimate site-wide READ (that is what Viewer is for)", async () => {
-    // The whole point of the combination is site-wide review, so reads must not
-    // regress: getContent on the out-of-section page succeeds, and listPages
-    // returns pages beyond this user's own section.
     const read = await getContent(s.app.db, comboCtx, outsiderPage, "en");
     expect(read.documentId).toBe(outsiderPage);
 

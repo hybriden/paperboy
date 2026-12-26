@@ -37,7 +37,6 @@ function initialRoles(editing: ManagedUser | null, everySite: boolean, siteId: s
 
 const isSectionScoped = (held: RoleName[]): boolean => held.includes("Author") && held.every((r) => r === "Author");
 
-/** Only a site Admin may leave it empty: the person may already have an account. */
 const isPasswordOk = (password: string, everySite: boolean): boolean => password.length >= 10 || (!everySite && password.length === 0);
 
 function dialogWords(editing: ManagedUser | null, everySite: boolean, siteName: string) {
@@ -66,7 +65,6 @@ interface Account {
 
 const accountOf = (editing: ManagedUser | null): Account => ({ email: editing?.email ?? "", name: editing?.name ?? "", password: "" });
 
-/** `passwordLabel` null = an existing user, whose password isn't set here. */
 function AccountFields({ account, onChange, locked, passwordLabel }: { account: Account; onChange: (p: Partial<Account>) => void; locked: boolean; passwordLabel: string | null }) {
   return (
     <div className="grid grid-cols-2 gap-3">
@@ -116,11 +114,6 @@ function SectionPicker({ pages, value, onChange }: { pages: PageOption[]; value:
   );
 }
 
-/**
- * `sites` is set for an every-site Admin, who picks roles for every site and per
- * site. A site Admin (`sites` null) picks roles in the active site only, and
- * can't change the account itself (name, email, password).
- */
 export function UserDialog({
   dialog,
   pages,
@@ -143,12 +136,10 @@ export function UserDialog({
   const everySite = sites !== null;
   const [account, setAccount] = useState(() => accountOf(editing));
   const { email, name, password } = account;
-  // For a site Admin, `roles` are the roles in THIS site.
   const [roles, setRoles] = useState(() => initialRoles(editing, everySite, siteId));
   const [siteRoles, setSiteRoles] = useState<ManagedUser["siteRoles"]>(everySite ? (editing?.siteRoles ?? []) : []);
   const [sections, setSections] = useState<string[]>(editing?.sections ?? []);
 
-  // Author is the only role that is section-scoped; site-wide roles ignore sections.
   const scoped = isSectionScoped([...roles, ...rolesIn(siteRoles, siteId)]);
   const words = dialogWords(editing, everySite, siteName);
   const lockedAccount = Boolean(editing) && !everySite;

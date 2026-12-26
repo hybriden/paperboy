@@ -2,11 +2,6 @@ import { audit, createDb, getAccessContext, sitesForConsent } from "@paperboy/db
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AuthCtx, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Per-site roles (#130): a role held in ONE site (user_role.site_id) grants that
- * role's site verbs there and nothing anywhere else; a role with no site (every
- * role written before migration 0032) works exactly as before.
- */
 describe("per-site roles", () => {
   let s: Suite;
   const raw = createDb(TEST_DB);
@@ -54,7 +49,6 @@ describe("per-site roles", () => {
     const res = (await s.app.inject({ method: "GET", url: "/api/v1/manage/sites", headers: as(siteAdmin) })).json<{ sites: Array<{ id: string }>; activeSiteId: string }>();
     expect(res.sites.map((x) => x.id)).toEqual([bId]);
     expect(res.activeSiteId).toBe(bId);
-    // Asking for another site falls back to their own, never opens it.
     const asked = (await s.app.inject({ method: "GET", url: "/api/v1/manage/sites", headers: as(siteAdmin, "site_default") })).json<{ activeSiteId: string }>();
     expect(asked.activeSiteId).toBe(bId);
     const me = (await s.app.inject({ method: "GET", url: "/api/v1/auth/me", headers: as(siteAdmin) })).json<{ user: { roles: string[]; permissions: string[] } }>();
@@ -93,7 +87,6 @@ describe("per-site roles", () => {
     const rows = (await raw.sql`SELECT role, site_id FROM user_role WHERE user_id=${fresh.json().id as string}`) as Array<{ role: string; site_id: string | null }>;
     expect(rows).toEqual([{ role: "Editor", site_id: bId }]);
 
-    // An existing account is ADDED to this site (no password), its account untouched.
     const viewerId = await userId("viewer@paperboy.test");
     const added = await s.app.inject({ method: "POST", url: "/api/v1/manage/users", headers: h, payload: { email: "viewer@paperboy.test", name: "ignored", roles: ["Author"] } });
     expect(added.statusCode, added.body).toBe(200);
@@ -101,7 +94,6 @@ describe("per-site roles", () => {
     const withPw = await s.app.inject({ method: "POST", url: "/api/v1/manage/users", headers: h, payload: { email: "viewer@paperboy.test", name: "x", password: "NewPassw0rd!!", roles: ["Author"] } });
     expect(withPw.statusCode).toBe(409);
 
-    // Their list is this site's members, showing only what they hold here.
     const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: h })).json<Array<{ email: string; siteRoles: Array<{ siteId: string }> }>>();
     expect(list.map((u) => u.email).sort()).toEqual(["b-admin@paperboy.test", "b-editor@paperboy.test", "viewer@paperboy.test"]);
     expect(list.every((u) => u.siteRoles.every((g) => g.siteId === bId))).toBe(true);
@@ -114,16 +106,13 @@ describe("per-site roles", () => {
     const h = as(siteAdmin);
     const viewerId = await userId("viewer@paperboy.test");
     const { name } = ((await raw.sql`SELECT name FROM users WHERE id=${viewerId}`) as Array<{ name: string }>)[0];
-    // The edit form sends the unchanged name and email back: not an account change.
     const ok = await s.app.inject({ method: "PUT", url: `/api/v1/manage/users/${viewerId}`, headers: h, payload: { name, email: "viewer@paperboy.test", roles: ["Editor"] } });
     expect(ok.statusCode, ok.body).toBe(200);
     const rows = (await raw.sql`SELECT role, site_id FROM user_role WHERE user_id=${viewerId} ORDER BY site_id NULLS FIRST`) as Array<{ role: string; site_id: string | null }>;
-    expect(rows).toEqual([{ role: "Viewer", site_id: null }, { role: "Editor", site_id: bId }]); // the every-site Viewer is untouched
+    expect(rows).toEqual([{ role: "Viewer", site_id: null }, { role: "Editor", site_id: bId }]);
 
-    // Email is the login identity of an account that reaches other sites.
     const takeover = await s.app.inject({ method: "PUT", url: `/api/v1/manage/users/${viewerId}`, headers: h, payload: { email: "attacker@paperboy.test" } });
     expect(takeover.statusCode).toBe(403);
-    // A user with no role in this site reads as not found.
     const outsider = await s.app.inject({ method: "PUT", url: `/api/v1/manage/users/${await userId("editor@paperboy.test")}`, headers: h, payload: { roles: ["Viewer"] } });
     expect(outsider.statusCode).toBe(404);
   });
@@ -138,9 +127,9 @@ describe("per-site roles", () => {
 
   it("reads their own site's audit log; instance actions and other sites stay hidden", async () => {
     await audit(s.app.db, { siteId: "site_default", action: "deliverykey.create", detail: { marker: "default-site" } });
-    await audit(s.app.db, { siteId: bId, action: "site.create", detail: { marker: "instance" } }); // an instance action is filed under no site
+    await audit(s.app.db, { siteId: bId, action: "site.create", detail: { marker: "instance" } });
     const rows = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=500", headers: as(siteAdmin) })).json<Array<{ action: string; detail: { marker?: string } | null }>>();
-    expect(rows.length).toBeGreaterThan(0); // their own preview-url change, user changes
+    expect(rows.length).toBeGreaterThan(0);
     expect(rows.some((r) => r.action === "site.preview_url")).toBe(true);
     expect(rows.some((r) => r.detail?.marker)).toBe(false);
     const all = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=500", headers: as(admin) })).json<Array<{ detail: { marker?: string } | null }>>();

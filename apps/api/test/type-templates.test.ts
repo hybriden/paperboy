@@ -38,8 +38,6 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const get = await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/CaseStudy", headers: { cookie: admin.cookie } });
     expect(get.statusCode).toBe(200);
     const got = get.json<ContentTypeDef>();
-    // kind "page" → the reserved SEO group is injected on read; assert the
-    // declared fields, not the total length.
     const names = got.fields.map((f) => f.name);
     expect(names).toEqual(expect.arrayContaining(["client", "outcome"]));
 
@@ -72,7 +70,6 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     });
     expect(dupFields.statusCode).toBe(422);
 
-    // duplicate name is a conflict, not a 500
     const dup = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates", headers: authHeaders(admin), payload: caseStudy });
     expect(dup.statusCode).toBe(409);
   });
@@ -88,7 +85,6 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const unknown = await s.app.inject({ method: "PUT", url: "/api/v1/manage/type-templates/DoesNotExist", headers: authHeaders(admin), payload: { ...caseStudy, name: "DoesNotExist" } });
     expect(unknown.statusCode).toBe(404);
 
-    // a real update: change the display name + add a field (round-trip the stored shape, SEO group included)
     const current = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/CaseStudy", headers: { cookie: admin.cookie } })).json<ContentTypeDef>();
     const updated = await s.app.inject({
       method: "PUT",
@@ -114,16 +110,13 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const types = await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: { cookie: admin.cookie } });
     expect(types.json<Array<{ name: string }>>().map((t) => t.name)).toContain("CaseStudy");
 
-    // the instantiated type is usable: create and publish content of it
     const made = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(admin), payload: { type: "CaseStudy", locale: "en", name: "First case study" } });
     expect(made.statusCode).toBe(200);
 
-    // implicit overwrite is refused, and the error says exactly how to do it
     const dup = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/CaseStudy/instantiate", headers: authHeaders(admin), payload: {} });
     expect(dup.statusCode).toBe(409);
     expect(dup.json().message).toContain("updateExisting: true");
 
-    // explicit overwrite runs through the normal update chokepoint
     const current = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/CaseStudy", headers: { cookie: admin.cookie } })).json<ContentTypeDef>();
     await s.app.inject({
       method: "PUT",
@@ -137,25 +130,21 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const type = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types/CaseStudy", headers: { cookie: admin.cookie } })).json<ContentTypeDef>();
     expect(type.fields.map((f) => f.name)).toContain("award");
 
-    // asName: one recipe, many variants
     const variant = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/CaseStudy/instantiate", headers: authHeaders(admin), payload: { asName: "PartnerCaseStudy" } });
     expect(variant.statusCode).toBe(200);
     expect(variant.json().name).toBe("PartnerCaseStudy");
     expect(variant.json().action).toBe("created");
 
-    // invalid asName: rejected with the naming rule spelled out
     const badAsName = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/CaseStudy/instantiate", headers: authHeaders(admin), payload: { asName: "partner-case" } });
     expect(badAsName.statusCode).toBe(400);
     expect(badAsName.json().message).toContain("^[A-Z][a-zA-Z0-9]*$");
 
-    // asName onto an existing name needs the same explicit consent
     const variantDup = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/CaseStudy/instantiate", headers: authHeaders(admin), payload: { asName: "PartnerCaseStudy" } });
     expect(variantDup.statusCode).toBe(409);
     const variantOver = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/CaseStudy/instantiate", headers: authHeaders(admin), payload: { asName: "PartnerCaseStudy", updateExisting: true } });
     expect(variantOver.statusCode).toBe(200);
     expect(variantOver.json().action).toBe("updated");
 
-    // unknown template: self-teaching 404 with the real names
     const missing = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/Ghost/instantiate", headers: authHeaders(admin), payload: {} });
     expect(missing.statusCode).toBe(404);
     expect(missing.json().message).toContain("CaseStudy");
@@ -163,11 +152,9 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
 
   it("instantiate: a kind mismatch on overwrite 409s via the content-type chokepoint", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // a page TYPE named ConflictType exists first…
     const asPage: ContentTypeDef = { name: "ConflictType", displayName: "Conflict", kind: "page", fields: [{ name: "body", displayName: "Body", type: "text", delivery: "public" }] };
     const asType = await s.app.inject({ method: "POST", url: "/api/v1/manage/content-types", headers: authHeaders(admin), payload: asPage });
     expect(asType.statusCode).toBe(200);
-    // …and a BLOCK template with the same name.
     const asBlock: ContentTypeDef = { name: "ConflictType", displayName: "Conflict block", kind: "block", fields: [{ name: "label", displayName: "Label", type: "text", delivery: "public" }] };
     const asTpl = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates", headers: authHeaders(admin), payload: asBlock });
     expect(asTpl.statusCode).toBe(200);
@@ -197,13 +184,11 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const names = list.json<Array<{ name: string }>>().map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["ArticlePage", "FaqPage", "HeroBlock", "TextBlock", "StartPage"]));
 
-    // Read shape matches stored templates: page kinds get the reserved SEO group.
     const faq = await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/FaqPage", headers: { cookie: admin.cookie } });
     expect(faq.statusCode).toBe(200);
     const faqDef = faq.json<ContentTypeDef>();
     expect(faqDef.fields.map((f) => f.name)).toEqual(expect.arrayContaining(["heading", "topics", "metaTitle"]));
 
-    // Built-in names are reserved: create/update/delete all refuse with the fix spelled out.
     const create = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates", headers: authHeaders(admin), payload: { ...caseStudy, name: "FaqPage" } });
     expect(create.statusCode).toBe(409);
     expect(create.json().message).toContain("built-in");
@@ -222,7 +207,6 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
 
   it("instantiate withBlocks: pulls in the template's block set recursively", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // FaqPage → topics allows FaqTopicBlock → questions allows QuestionBlock.
     const inst = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/FaqPage/instantiate", headers: authHeaders(admin), payload: { withBlocks: true } });
     expect(inst.statusCode).toBe(200);
     const res = inst.json<{ action: string; blocks: { created: string[]; existing: string[]; missing: string[] } }>();
@@ -233,8 +217,6 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const types = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: { cookie: admin.cookie } })).json<Array<{ name: string }>>();
     expect(types.map((t) => t.name)).toEqual(expect.arrayContaining(["FaqPage", "FaqTopicBlock", "QuestionBlock"]));
 
-    // Second run: everything already exists — reported as existing (deep:
-    // recursion follows EXISTING types too, so QuestionBlock is seen).
     const again = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/FaqPage/instantiate", headers: authHeaders(admin), payload: { withBlocks: true, updateExisting: true } });
     expect(again.statusCode).toBe(200);
     const r2 = again.json<{ action: string; blocks: { created: string[]; existing: string[] } }>();
@@ -242,7 +224,6 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     expect(r2.blocks.created).toEqual([]);
     expect(r2.blocks.existing).toEqual(expect.arrayContaining(["FaqTopicBlock", "QuestionBlock"]));
 
-    // Without withBlocks nothing extra is created and no blocks report is sent.
     const plain = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/QuoteBlock/instantiate", headers: authHeaders(admin), payload: {} });
     expect(plain.statusCode).toBe(200);
     expect(plain.json().blocks).toBeUndefined();
@@ -282,13 +263,11 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     expect(r1.skipped[0]).toMatchObject({ name: "FaqPage" });
     expect(r1.skipped[0].reason).toContain("built-in");
 
-    // Same import again: existing stored template is skipped, reason teaches overwrite.
     const second = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [importA] } });
     const r2 = second.json<{ created: string[]; skipped: Array<{ name: string; reason: string }> }>();
     expect(r2.created).toEqual([]);
     expect(r2.skipped[0].reason).toContain("overwrite: true");
 
-    // overwrite: true updates through the same chokepoint (kind stays immutable).
     const renamed = { ...importA, displayName: "Import A v2" };
     const third = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [renamed], overwrite: true } });
     expect(third.json<{ updated: string[] }>().updated).toEqual(["ImportA"]);
@@ -305,7 +284,6 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const doc = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/export?names=ImportA", headers: { cookie: admin.cookie } })).json<Record<string, unknown>>();
     await s.app.inject({ method: "DELETE", url: "/api/v1/manage/type-templates/ImportA", headers: authHeaders(admin) });
 
-    // The export document IS a valid import body — no editing required.
     const back = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: doc });
     expect(back.statusCode).toBe(200);
     expect(back.json<{ created: string[] }>().created).toEqual(["ImportA"]);
@@ -317,7 +295,6 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const invalid = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [{ name: "not pascal", displayName: "X", kind: "block", fields: [] }] } });
     expect(invalid.statusCode).toBe(422);
 
-    // Non-admins can't import (same permission as every template write).
     const editor = await login(s.app, "editor@paperboy.test", "Editor!Passw0rd");
     const denied = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(editor), payload: doc });
     expect(denied.statusCode).toBe(403);

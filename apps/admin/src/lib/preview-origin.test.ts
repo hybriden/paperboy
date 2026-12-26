@@ -1,15 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { PREVIEW_TOKEN_SKEW_MS, isFromPreviewFrame, isPreviewActivity, isPreviewOrigin, originOf, previewOrigin, previewTokenUsable } from "./preview-origin.js";
 
-// Window handles are compared by identity only, so any distinct object stands in.
 const frame = {} as Window;
 const stranger = {} as Window;
 
-/**
- * The admin's postMessage handler turns `paperboy:drop` into a block append that
- * then autosaves, so accepting a message from the wrong sender is a content-write
- * primitive running under the editor's own session. These pin the trust boundary.
- */
 describe("originOf", () => {
   it("extracts the origin of an absolute URL", () => {
     expect(originOf("https://web.example.com/en/about?x=1")).toBe("https://web.example.com");
@@ -24,7 +18,7 @@ describe("originOf", () => {
     expect(originOf("")).toBeNull();
     expect(originOf(null)).toBeNull();
     expect(originOf(undefined)).toBeNull();
-    expect(originOf("/en/about")).toBeNull(); // relative — no origin to trust
+    expect(originOf("/en/about")).toBeNull();
     expect(originOf("not a url")).toBeNull();
   });
 });
@@ -54,14 +48,11 @@ describe("isPreviewOrigin", () => {
     expect(isPreviewOrigin(null, preview)).toBe(false);
     expect(isPreviewOrigin(undefined, preview)).toBe(false);
     expect(isPreviewOrigin("", preview)).toBe(false);
-    // A sandboxed frame reports the literal string "null" — never trust it, even
-    // though an unparseable preview URL would also produce no origin.
     expect(isPreviewOrigin("null", preview)).toBe(false);
     expect(isPreviewOrigin("null", "null")).toBe(false);
   });
 
   it("fails closed when the preview URL isn't known yet", () => {
-    // e.g. the site query hasn't resolved — accept nothing rather than everything.
     expect(isPreviewOrigin("https://web.example.com", undefined)).toBe(false);
     expect(isPreviewOrigin("https://web.example.com", "")).toBe(false);
   });
@@ -73,10 +64,6 @@ describe("previewOrigin", () => {
   });
 
   it("is null while the site is unknown — never a guessed host", () => {
-    // The site query hasn't resolved. This origin is trusted for inbound writes
-    // AND receives the preview token in the iframe src, so guessing it (the
-    // admin host on :4321) sent a live token to an unconfigured host and
-    // trusted whatever answered there. Fail closed until the site is known.
     expect(previewOrigin(undefined)).toBeNull();
   });
 
@@ -94,9 +81,6 @@ describe("isFromPreviewFrame", () => {
   });
 
   it("rejects the right origin from the WRONG window", () => {
-    // The preview origin is the customer's public site: an XSS on any public
-    // page can window.open() the admin and post from that very origin. Only the
-    // iframe's own window handle proves the sender is the preview.
     expect(isFromPreviewFrame({ origin: "https://web.example.com", source: stranger }, preview, frame)).toBe(false);
     expect(isFromPreviewFrame({ origin: "https://web.example.com", source: null }, preview, frame)).toBe(false);
   });
@@ -115,12 +99,6 @@ describe("isPreviewActivity", () => {
   const preview = "https://web.example.com/en/blog";
   const fromFrame = { origin: "https://web.example.com", source: frame };
 
-  // Reported 2026-08-04: the "Preview looks empty? … refusing to be framed"
-  // hint showed while the preview was rendering fine — the pane only counted
-  // paperboy:preview-ready as proof of life, so a page whose bridge speaks any
-  // OTHER message (or an older bridge without ready) still looked "silent".
-  // ANY valid paperboy:* message from the preview origin proves the frame is
-  // alive and rendering; the hint must only appear when nothing arrives.
   it("counts any paperboy:* message from the preview origin as proof of life", () => {
     expect(isPreviewActivity(fromFrame, preview, frame, { type: "paperboy:preview-ready", version: 1 })).toBe(true);
     expect(isPreviewActivity(fromFrame, preview, frame, { type: "paperboy:rect", field: "body" })).toBe(true);
@@ -149,8 +127,6 @@ describe("previewTokenUsable", () => {
   });
 
   it("rejects an EXPIRED token — framing one drops preview mode silently", () => {
-    // The frontend renders published content with no bridge, which the admin
-    // then reports as "no response from the preview bridge" (2026-08-22).
     expect(previewTokenUsable(now - 1, now)).toBe(false);
     expect(previewTokenUsable(now - 20 * 60_000, now)).toBe(false);
   });

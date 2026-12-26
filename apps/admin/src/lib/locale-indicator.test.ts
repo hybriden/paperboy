@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { localeIndicator } from "./locale-indicator.js";
 
-/** A node.locales map fixture: the codes the node has a version in. */
 const L = (...codes: string[]) =>
   Object.fromEntries(codes.map((c) => [c, { status: "draft", hasUnpublishedChanges: false }]));
 
@@ -13,7 +12,6 @@ describe("localeIndicator", () => {
   });
 
   it("surfaces the default locale's code when the active locale is missing", () => {
-    // 'en' is default (first in order); node exists in en+de, viewing nb.
     const r = localeIndicator(L("en", "de"), "nb", ["en", "de"]);
     expect(r.translated).toBe(false);
     expect(r.fallbackCode).toBe("en");

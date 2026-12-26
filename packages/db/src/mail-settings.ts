@@ -9,15 +9,6 @@ import { type AccessContext, requirePermission } from "./scope.js";
 import { getSetting, putSetting } from "./site.js";
 import { decryptSecret, encryptSecret } from "./totp.js";
 
-/**
- * Form email settings stored in the CMS (Settings → Email, issue #186 part B),
- * resolved together with the env config the way the AI provider is: as a UNIT,
- * DB over env, never mixed. A stored secret is bound to the endpoint it was
- * entered for (provider + host + port + security + user); moving any of them
- * without re-entering it clears it, so a password can never be sent to a host
- * an admin typed in afterwards, and an admin-set host never gets env credentials.
- */
-
 const CONFIG_KEY = "mailConfig";
 const SECRET_KEY = "mailSecret";
 const DOMAINS_KEY = "mailAllowedDomains";
@@ -33,7 +24,6 @@ interface StoredConfig {
   smtpUser?: string;
 }
 
-/** What `secret` belongs to; a secret saved for another endpoint is unusable. */
 const endpointOf = (c: StoredConfig): string =>
   c.provider === "resend" ? "resend" : `smtp:${c.smtpHost ?? ""}:${c.smtpPort ?? ""}:${c.smtpSecurity ?? ""}:${c.smtpUser ?? ""}`;
 
@@ -58,7 +48,6 @@ function parseStoredConfig(v: unknown): StoredConfig | null {
 export interface StoredMailSettings {
   config: StoredConfig | null;
   secret: string | null;
-  /** A secret IS stored but the current MFA_SECRET/SESSION_SECRET cannot open it. */
   undecryptable: boolean;
   allowedDomains: string[];
 }
@@ -82,16 +71,13 @@ export async function getStoredMailSettings(db: Database): Promise<StoredMailSet
 }
 
 export interface MailSettingsInput {
-  /** null = remove the CMS config (back to the env one). */
   provider?: MailProvider | null;
   from?: string;
   smtpHost?: string;
   smtpPort?: number;
   smtpSecurity?: SmtpSecurity;
   smtpUser?: string;
-  /** The SMTP password or the Resend API key. undefined = keep; null/"" = clear. */
   secret?: string | null;
-  /** Recipient domains form email may go to; [] = any. */
   allowedDomains?: string[];
 }
 
@@ -128,18 +114,12 @@ function nextConfig(input: MailSettingsInput, prev: StoredConfig | null): Stored
   return { provider, from: from.trim(), ...(provider === "smtp" ? smtpFields(input, prev) : {}) };
 }
 
-/**
- * Set the CMS mail settings (every-site admins). Each field: undefined =
- * unchanged. Everything is validated BEFORE the first write, so a refused save
- * leaves nothing half-saved.
- */
 export async function setMailSettings(db: Database, ctx: AccessContext, input: MailSettingsInput): Promise<void> {
   requirePermission(ctx, "user.manage");
   const domains = input.allowedDomains === undefined ? undefined : parseDomains(input.allowedDomains);
   const prev = (await getStoredMailSettings(db)).config;
   const next = nextConfig(input, prev);
 
-  // Valid: write.
   if (domains !== undefined) {
     if (domains.length) await putSetting(db, DOMAINS_KEY, { domains });
     else await deleteSetting(db, DOMAINS_KEY);
@@ -151,8 +131,6 @@ export async function setMailSettings(db: Database, ctx: AccessContext, input: M
   }
   if (!next) return;
   await putSetting(db, CONFIG_KEY, next);
-  // The secret follows its endpoint: a new one is saved bound to it; an old one
-  // bound elsewhere is dropped instead of being carried to a new host.
   const secret = input.secret?.trim();
   if (secret) await putSetting(db, SECRET_KEY, { cipher: encryptSecret(secret, "mail.secret"), endpoint: endpointOf(next) });
   else if (input.secret !== undefined || !prev || endpointOf(prev) !== endpointOf(next)) await deleteSetting(db, SECRET_KEY);
@@ -160,10 +138,8 @@ export async function setMailSettings(db: Database, ctx: AccessContext, input: M
 
 const deleteSetting = (db: Database, key: string) => db.delete(siteSetting).where(eq(siteSetting.key, key));
 
-/** The env side, resolved and validated at boot (resolveMailConfig), plus the instance-wide knobs. */
 export interface MailEnvConfig {
   env: MailConfig | null;
-  /** Base of the admin; emails link to {adminUrl}/submissions. */
   adminUrl: string;
   maxPerFormPerHour: number;
 }
@@ -171,16 +147,10 @@ export interface MailEnvConfig {
 export interface ResolvedMailConfig {
   config: MailConfig | null;
   source: "db" | "env" | "none";
-  /** Why the CMS config isn't used, when one is stored (the status UI shows it). */
   problem: string | null;
 }
 
-/**
- * The ONE place the CMS settings and the env config combine. A complete CMS
- * config wins as a whole; otherwise the env config applies as a whole. They
- * never mix, so an env password can't reach a CMS-set host. The recipient
- * allowlist is a CMS setting and applies to either.
- */
+// Why: The two sources never mix, or a password from the environment could be sent to a host set in the CMS.
 export async function resolveMailRuntimeConfig(db: Database, base: MailEnvConfig): Promise<ResolvedMailConfig> {
   const stored = await getStoredMailSettings(db);
   const allowedDomains = stored.allowedDomains.length ? stored.allowedDomains : undefined;

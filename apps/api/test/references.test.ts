@@ -13,7 +13,6 @@ describe('"Used on" — reverse references', () => {
   });
 
   it("lists the documents that embed a shared block, and how", async () => {
-    // A page whose contentArea pulls in the seeded shared Card block.
     const created = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -46,17 +45,10 @@ describe('"Used on" — reverse references', () => {
     expect(hit!.fields).toContain("mainArea");
   });
 
-  /**
-   * Links and references INSIDE inline blocks are references too — the front
-   * page's hero CTA is an inline block. Extraction walks the same MAX_INLINE_DEPTH
-   * as coercion, schema validation and the placement guard; it used to stop at
-   * 4 while claiming to match them, so a link nested five deep was untracked.
-   */
   describe("nested inside inline blocks", () => {
     let admin: Awaited<ReturnType<typeof login>>;
     let targetId: string;
 
-    /** A block that can nest in itself and carries an internal link. */
     const chain = (depth: number, cta: unknown): Record<string, unknown> => {
       let inner: Record<string, unknown> = { cta };
       for (let i = 0; i < depth; i++) {

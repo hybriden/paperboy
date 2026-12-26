@@ -9,10 +9,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerMailSettingsRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ------------------------------ form email ----------------------------- */
-  // Settings → Email (#186 part B). Write-only like the AI key: the password /
-  // API key is never returned, only whether one is saved. The env side is shown
-  // without its secret (SMTP_URL carries the password, so only the host).
   async function mailStatus(): Promise<z.infer<typeof MailStatus>> {
     const [resolved, stored] = await Promise.all([resolveMailRuntimeConfig(app.db, app.mailEnv), getStoredMailSettings(app.db)]);
     const c = stored.config;
@@ -67,7 +63,6 @@ export function registerMailSettingsRoutes(appBase: FastifyInstance): void {
         actorUserId: userOf(req).id,
         action: "site.mail_config",
         ip: req.ip,
-        // Never the secret: only whether it was set or cleared.
         detail: {
           provider: req.body.provider,
           from: req.body.from,
@@ -83,9 +78,6 @@ export function registerMailSettingsRoutes(appBase: FastifyInstance): void {
       return mailStatus();
     },
   );
-  // A REAL round trip through the resolved config, to the signed-in admin: the
-  // only way to catch a wrong password, an unverified From domain or a blocked
-  // port. The provider's own words come back on failure.
   app.post(
     "/site/mail/test",
     {

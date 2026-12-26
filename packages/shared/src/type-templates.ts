@@ -1,40 +1,9 @@
 import { z } from "zod";
 import { ContentTypeDef } from "./content-types.js";
 
-/**
- * The BUILT-IN type-template library, and the export/import envelope for
- * moving templates between instances.
- *
- * The library models the essential page and block types of a classic
- * editorial site the way mature CMS solutions structure them for flexibility,
- * adapted to Paperboy's field model:
- *
- *  - A meta/robots tab is NOT modelled per type — Paperboy's reserved SEO
- *    group covers it on every page, and the seoRole tags below reproduce the
- *    conventional fallback chains (heading → title, intro → description,
- *    main image → og image).
- *  - The teaser/promote pattern (what a page shows when listed elsewhere) is
- *    a "Teaser" field group on the page types that get listed, each field
- *    falling back to the page's own content.
- *  - Alt text lives on the media asset in Paperboy, so image fields are plain
- *    asset references with a caption field where editorially meaningful.
- *  - Repeatable structures (FAQ topics/questions, link collections) are
- *    content areas of small inline blocks — Paperboy's idiom for nested,
- *    repeatable objects.
- *
- * Built-ins are code-shipped and READ-ONLY: they ship with every instance and
- * improve with upgrades. Users duplicate one under a new name to customise the
- * recipe itself, or instantiate it (optionally tweaked in the editor first).
- */
-
-/* ------------------------------ export format ----------------------------- */
-
 export const TYPE_TEMPLATE_EXPORT_FORMAT = "paperboy-type-templates" as const;
 export const TYPE_TEMPLATE_EXPORT_VERSION = 1 as const;
 
-/** The document `GET /manage/type-templates/export` produces and the import
- *  endpoint accepts — versioned so a future shape change can be detected
- *  instead of silently mis-imported. */
 export const TypeTemplateExport = z.object({
   format: z.literal(TYPE_TEMPLATE_EXPORT_FORMAT),
   version: z.literal(TYPE_TEMPLATE_EXPORT_VERSION),
@@ -43,19 +12,10 @@ export const TypeTemplateExport = z.object({
 });
 export type TypeTemplateExport = z.infer<typeof TypeTemplateExport>;
 
-/* ------------------------------ the library ------------------------------- */
-
-/* ---------------------------- form field pieces ---------------------------
- * Shared across every form field block so the contract is identical: one key,
- * one localized label, optional help, and a required flag. Kept as arrays that
- * spread into a template's `fields` — the same field, defined once.
- */
-
-/** A submission key: an identifier, because it becomes a JSON property name. */
 export const FIELD_KEY_PATTERN = "^[a-zA-Z][a-zA-Z0-9_]*$";
 const FIELD_KEY_HELP =
   'The key this answer is stored under, e.g. "email" or "companyName". Letters, digits and underscores; must start with a letter. Not shown to visitors and not translated.';
-/** Also written into existing Form types by migration 0039; keep the two in step. */
+// Why: Migration 0039 writes the same text into existing Form types, so keep the two in step.
 const FORM_NOTIFY_EMAIL_HELP =
   "Comma-separated addresses. With \"Send email from Paperboy\" on, Paperboy emails them on every new submission; the form.submitted webhook also carries them.";
 
@@ -70,8 +30,6 @@ const PLACEHOLDER = [
   { name: "placeholder", displayName: "Placeholder", type: "text", localized: true, delivery: "public", helpText: "Faint example text inside the field. Never use it instead of a label." },
 ] as const;
 
-/** Editor-authored error copy. WCAG 3.3.3 wants a suggestion, not just a
- *  rejection — "Enter a valid email address", not "Invalid input". */
 const RULE_MESSAGE = [
   { name: "errorMessage", displayName: "Error message", type: "text", localized: true, delivery: "public", helpText: 'Shown when the answer is rejected. Say how to fix it, e.g. "Enter a phone number with country code".' },
 ] as const;
@@ -84,8 +42,6 @@ const TEXT_RULES = [
   ...RULE_MESSAGE,
 ] as const;
 
-/** Options for dropdowns and radio groups. One per line, `value|Label` to
- *  separate the stored value from the shown label. */
 const CHOICES = [
   {
     name: "choices", displayName: "Options", type: "markdown", localized: true, required: true, delivery: "public",
@@ -93,8 +49,6 @@ const CHOICES = [
   },
 ] as const;
 
-/** The teaser/promote group: what a page shows when listed elsewhere.
- *  Every field falls back to the page's own content. */
 const TEASER_GROUP = [
   {
     name: "teaserTitle", displayName: "Teaser title", type: "text", localized: true, delivery: "public",
@@ -114,7 +68,6 @@ const TEASER_GROUP = [
 const EMAIL_PATTERN = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
 const PHONE_PATTERN = "^\\+?[0-9][0-9 ()\\-]{3,19}$";
 
-/** Person contact fields, shared by PersonPage and PersonBlock. */
 const PERSON_FIELDS = [
   { name: "image", displayName: "Portrait", type: "image", delivery: "public", helpText: "A portrait of the person." },
   { name: "firstName", displayName: "First name", type: "text", required: true, delivery: "public", helpText: "The person's first name." },
@@ -126,7 +79,6 @@ const PERSON_FIELDS = [
 ] as const;
 
 const RAW_TEMPLATES = [
-  /* -------------------------------- pages -------------------------------- */
   {
     name: "StartPage",
     displayName: "Start page",
@@ -253,7 +205,6 @@ const RAW_TEMPLATES = [
     ],
   },
 
-  /* -------------------------------- blocks ------------------------------- */
   {
     name: "HeroBlock",
     displayName: "Hero",
@@ -437,9 +388,6 @@ const RAW_TEMPLATES = [
         validation: { maxLength: 300 }, helpText: "Optional summary introduction of the teaser list.",
       },
       {
-        // Pages dropped into a content area are the platform's native teaser
-        // mechanism: each renders as a compact card from the page's Teaser
-        // fields (falling back to heading/intro/main image) linking to it.
         name: "teasers", displayName: "Teasers", type: "contentArea", localized: true, delivery: "public",
         helpText: "Select or drag pages here (from the content tree) — each is shown as a teaser linking to that page.",
       },
@@ -463,7 +411,6 @@ const RAW_TEMPLATES = [
     ],
   },
 
-  /* ------------------------------- globals ------------------------------- */
   {
     name: "HeaderSettings",
     displayName: "Header settings",
@@ -493,18 +440,6 @@ const RAW_TEMPLATES = [
       { name: "footerText", displayName: "Footer text", type: "richtext", localized: true, delivery: "public", helpText: "Rich text area for additional information in the footer." },
     ],
   },
-  /* --------------------------------- forms ---------------------------------
-   * A form is CONTENT: the Form block owns the copy and behaviour, and its
-   * `fields` area holds one block per question. That buys versioning,
-   * draft/publish, localized labels, RBAC, preview + on-page editing, MCP and
-   * drag-drop ordering with no new machinery — the model Optimizely Forms uses
-   * and Storyblok documents, rather than a parallel forms subsystem (Umbraco's
-   * approach, which re-implements permissions and versioning less well).
-   *
-   * Every field block shares the FIELD_BASE contract below. `name` is the key
-   * the submission is stored under, so it is validated like an identifier and
-   * is NOT localized — labels translate, keys don't.
-   */
   {
     name: "Form",
     displayName: "Form",
@@ -524,9 +459,6 @@ const RAW_TEMPLATES = [
         helpText: "One block per question, in the order visitors see them.",
       },
       { name: "submitLabel", displayName: "Submit button label", type: "text", localized: true, delivery: "public", helpText: 'What the button says, e.g. "Send message".' },
-      // Groups become editor tabs (native group→tab machinery): the form's
-      // CONTENT stays on the first tab, what-happens-next and the compliance
-      // dials get their own — eleven flat fields buried the questions area.
       {
         name: "confirmation", displayName: "After submitting", type: "select", delivery: "public", group: "After submitting",
         options: [{ value: "message", label: "Show a message" }, { value: "redirect", label: "Go to a page" }],
@@ -556,9 +488,7 @@ const RAW_TEMPLATES = [
         helpText: "Off by default. An IP address is personal data — only turn this on if you need it to investigate abuse.",
       },
       { name: "notifyEmail", displayName: "Notification recipients", type: "text", delivery: "private", group: "Protection & privacy", helpText: FORM_NOTIFY_EMAIL_HELP },
-      // On for new forms, so a new form is never silently unread. Forms that
-      // existed before it (migration 0039) have no value and stay off: they may
-      // already be emailed from the form.submitted webhook.
+      // Why: Older forms have no value here and stay off, because the form.submitted webhook may already email them.
       {
         name: "notifyByEmail", displayName: "Send email from Paperboy", type: "boolean", delivery: "private", group: "Protection & privacy", defaultValue: true,
         helpText: "Email the notification recipients on every new submission. Turn off if an integration already emails them from the webhook.",
@@ -670,9 +600,6 @@ const RAW_TEMPLATES = [
   },
 ] as const;
 
-/** The built-in library, schema-validated at module load (an invalid entry
- *  fails fast at boot, and shared-builtin-templates.test.ts pins the rest). */
 export const BUILTIN_TYPE_TEMPLATES: readonly ContentTypeDef[] = RAW_TEMPLATES.map((t) => ContentTypeDef.parse(t));
 
-/** Reserved names: built-ins are read-only, so no stored template may claim one. */
 export const BUILTIN_TYPE_TEMPLATE_NAMES: ReadonlySet<string> = new Set(BUILTIN_TYPE_TEMPLATES.map((t) => t.name));

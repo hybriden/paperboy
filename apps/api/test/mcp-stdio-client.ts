@@ -3,12 +3,6 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/**
- * Minimal newline-delimited JSON-RPC client for the stdio MCP transport.
- * Spawns the REAL apps/mcp server (tsx src/server.ts) against whatever env is
- * passed in. Shared by the parity suite and the agent-journey suite.
- */
-
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 export const MCP_DIR = join(REPO, "apps", "mcp");
 
@@ -37,7 +31,6 @@ export class McpClient {
     this.proc.stdout!.on("data", (chunk: Buffer) => {
       this.buf += chunk.toString();
       let nl: number;
-      // biome-ignore lint: intentional assignment in condition
       while ((nl = this.buf.indexOf("\n")) >= 0) {
         const line = this.buf.slice(0, nl).trim();
         this.buf = this.buf.slice(nl + 1);
@@ -51,7 +44,7 @@ export class McpClient {
             else p.resolve(msg.result);
           }
         } catch {
-          /* non-JSON stdout noise — ignore */
+          // Why: The server process may print lines on stdout that are not JSON-RPC, and they answer no pending call.
         }
       }
     });
@@ -91,7 +84,6 @@ export class McpClient {
     return (await this.listTools()).map((t) => t.name).sort();
   }
 
-  /** Call a tool; returns the parsed JSON payload (or raw text) + isError. */
   async call(name: string, args: Record<string, unknown> = {}): Promise<{ text: string; json: unknown; isError: boolean }> {
     const res = (await this.send("tools/call", { name, arguments: args })) as {
       content: { type: string; text?: string }[];
@@ -102,12 +94,11 @@ export class McpClient {
     try {
       json = JSON.parse(text);
     } catch {
-      /* error strings are not JSON */
+      // Why: Tool errors come back as plain text, so json stays null and the caller reads the text.
     }
     return { text, json, isError: Boolean(res.isError) };
   }
 
-  /** Resolves with the exit code (for boot-failure assertions). */
   exited(): Promise<number | null> {
     return new Promise((resolve) => this.proc.once("exit", (code) => resolve(code)));
   }

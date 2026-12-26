@@ -1,19 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * AI route honesty contract: with no provider key configured, model-requiring
- * tasks answer 409 with a self-teaching message (never the input dressed up as
- * a 200 "result"), while the deterministic truncation tasks still serve a
- * clearly-labeled fallback. /ai/alt-text is vision-only — no filename
- * heuristics — so it is 409 without a key too.
- */
 describe("AI routes — no provider key", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
 
   beforeAll(async () => {
-    // Make the no-key state deterministic even if the host shell has a key.
     delete process.env.ANTHROPIC_API_KEY;
     s = await setupApi();
     ed = await login(s.app, "editor@paperboy.test", "Editor!Passw0rd");
@@ -68,21 +60,15 @@ describe("AI routes — no provider key", () => {
       headers: authHeaders(ed),
       payload: { documentId: "does-not-exist" },
     });
-    // No key configured → the route refuses before touching the asset.
     expect(r.statusCode, r.body).toBe(409);
     expect(r.json().message).toContain("Settings → AI");
   });
 
-  // /ai/alt-text decodes the stored bytes with sharp. The media route caps the
-  // decoded pixel count (a 40000×40000 header on a tiny file is a decompression
-  // bomb); this route must use the same limit and answer with a self-teaching
-  // 413, not a 500 or an unbounded decode.
   it("/ai/alt-text refuses an image whose header exceeds the pixel limit (413, names the limit)", async () => {
     const realFetch = globalThis.fetch;
     const { default: sharp } = await import("sharp");
     const { crc32 } = await import("node:zlib");
     const png = await sharp({ create: { width: 1, height: 1, channels: 3, background: "#fff" } }).png().toBuffer();
-    // Patch IHDR (bytes 16..23 = width, height) and recompute its CRC (over "IHDR" + data).
     png.writeUInt32BE(40_000, 16);
     png.writeUInt32BE(40_000, 20);
     png.writeUInt32BE(crc32(png.subarray(12, 29)) >>> 0, 29);

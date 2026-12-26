@@ -3,7 +3,6 @@ import { api } from "../../../lib/api.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/** Agent-review gate: agent drafts must be human-approved before an AGENT may publish them. Instance-wide. */
 export function AgentReviewPanel() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -25,10 +24,7 @@ export function AgentReviewPanel() {
           aria-label="Require human review before agents publish"
           type="checkbox"
           className="mt-0.5"
-          // FAILS CLOSED. `?? false` rendered an UNCHECKED, ENABLED box whenever
-          // the query hadn't resolved or had failed — so a safety gate that was ON
-          // looked OFF, and toggling it then WROTE that false value. Unknown state
-          // must not be presented as "off", and must not be writable.
+          // Why: An unknown state must show as required, because a gate that looked off while loading was then saved as off.
           checked={review.data?.required ?? true}
           disabled={toggleReview.isPending || review.isLoading || review.isError || review.data === undefined}
           onChange={(e) => toggleReview.mutate(e.target.checked)}

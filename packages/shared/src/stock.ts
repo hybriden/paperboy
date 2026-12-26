@@ -1,35 +1,22 @@
 import { z } from "zod";
 
-/**
- * Stock image providers (Unsplash first; pluggable for Pexels/Pixabay later).
- * Pure HTTP client code — no fs/db. The db layer orchestrates import (RBAC,
- * SSRF guard, size cap, sniff) and the API/MCP callers own the file write.
- *
- * Picking a stock image IMPORTS it into the regular asset pipeline (download,
- * not hotlink) so image fields keep their documentId model. Per Unsplash API
- * terms we (a) trigger the download-tracking endpoint on import and (b) keep
- * photographer attribution on the asset (source_meta) and in the picker UI.
- */
-
 export const STOCK_PROVIDERS = ["unsplash"] as const;
 export type StockProviderName = (typeof STOCK_PROVIDERS)[number];
 
-/** Attribution kept on imported assets (asset.source_meta). */
 export const AssetSourceMeta = z.object({
   provider: z.string(),
   providerId: z.string(),
-  credit: z.string(), // photographer name
-  creditUrl: z.string(), // photographer profile (UTM-tagged)
-  sourceUrl: z.string(), // photo page (UTM-tagged)
-  providerName: z.string(), // display name, e.g. "Unsplash"
+  credit: z.string(),
+  creditUrl: z.string(),
+  sourceUrl: z.string(),
+  providerName: z.string(),
 });
 export type AssetSourceMeta = z.infer<typeof AssetSourceMeta>;
 
-/** One search hit, normalized across providers. */
 export const StockSearchResult = z.object({
   id: z.string(),
-  description: z.string(), // best-effort alt text from the provider
-  thumbUrl: z.string(), // small preview for the picker grid
+  description: z.string(),
+  thumbUrl: z.string(),
   width: z.number(),
   height: z.number(),
   credit: z.string(),
@@ -38,7 +25,6 @@ export const StockSearchResult = z.object({
 });
 export type StockSearchResult = z.infer<typeof StockSearchResult>;
 
-/** A photo resolved for import: where to download it + the metadata to keep. */
 export interface StockResolvedImage {
   downloadUrl: string;
   alt: string;
@@ -49,15 +35,12 @@ export interface StockProvider {
   name: StockProviderName;
   displayName: string;
   search(query: string, opts: { apiKey: string; page?: number; perPage?: number }): Promise<StockSearchResult[]>;
-  /** Resolve a photo for import. Also fires the provider's download-tracking (Unsplash requirement). */
   resolve(id: string, opts: { apiKey: string }): Promise<StockResolvedImage>;
-  /** SSRF defense-in-depth: only download from the provider's own CDN hosts. */
   isDownloadHostAllowed(hostname: string): boolean;
 }
 
 const TIMEOUT_MS = 15_000;
 
-/** fetch with an abort timeout, mirroring the AI client. */
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
@@ -68,9 +51,6 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<Respons
   }
 }
 
-/* -------------------------------- Unsplash -------------------------------- */
-
-// Unsplash attribution guideline: link photographer + photo page with UTM tags.
 const UTM = "utm_source=paperboy&utm_medium=referral";
 
 function unsplashError(action: string, status: number): Error {
@@ -148,11 +128,10 @@ const unsplash: StockProvider = {
     const res = await fetchWithTimeout(`https://api.unsplash.com/photos/${encodeURIComponent(id)}`, { headers: unsplashHeaders(apiKey) });
     if (!res.ok) throw unsplashError("photo lookup", res.status);
     const p = await readUnsplash(res, UnsplashPhoto, "photo lookup");
-    // Mandatory per Unsplash API terms: trigger download tracking on import.
-    // Best-effort — a tracking hiccup must not fail the import itself.
+    // Why: The Unsplash API terms require this call on import, but its failure must not fail the import.
     void fetchWithTimeout(p.links.download_location, { headers: unsplashHeaders(apiKey) }).catch(() => undefined);
     return {
-      downloadUrl: p.urls.regular, // ~1080px — well under the 5 MB asset cap
+      downloadUrl: p.urls.regular,
       alt: p.alt_description ?? p.description ?? "",
       sourceMeta: photoMeta(p),
     };
@@ -169,14 +148,7 @@ export function getStockProvider(name: string): StockProvider | null {
   return (providers as Record<string, StockProvider>)[name] ?? null;
 }
 
-/* ----------------------------- upload sniffing ----------------------------- */
-
-/**
- * Magic-byte sniff — trust the bytes, not the client-declared mimetype/extension
- * (nor a stock provider's content-type header). Returns the canonical extension
- * + mime, or null if the bytes are not an allowed type. Images (png/jpeg/gif/webp)
- * and PDF documents are supported.
- */
+// Why: The declared type and extension come from the sender, so only the bytes can be trusted.
 export function sniffUpload(buf: Buffer): { ext: string; mime: string } | null {
   if (buf.length < 12) return null;
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: "png", mime: "image/png" };

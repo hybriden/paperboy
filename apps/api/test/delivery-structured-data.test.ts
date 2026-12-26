@@ -1,24 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Structured data set up in the CMS, not hand-written in each frontend.
- *
- * Found building a real site's JSON-LD (2026-10-17): delivery only ever made
- * a node for a PAGE, and a schemaProp could only carry a scalar. So the
- * company behind the site — its legal name, org number, offices, profiles —
- * had nowhere to live in the CMS and was hardcoded in the frontend; the
- * built-in FAQ page delivered `"@type": "FAQPage"` with no questions in it;
- * and an article written by the company itself came out as a PERSON named
- * after the company.
- *
- * Now: a GLOBAL whose type declares a schemaType carries its own node (the
- * SiteSettings identity); a content area tagged with a schemaProp becomes the
- * list of nodes its blocks make (offices as `department`, questions as
- * `mainEntity`); blocks with a schemaType placed on a page come back as
- * `seo.jsonLdParts`; and an author who IS the site's organisation is that
- * organisation.
- */
 describe("structured data set up in the CMS", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -43,8 +25,6 @@ describe("structured data set up in the CMS", () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
 
-    // An office block and an organisation-typed SiteSettings, as an editor sets
-    // them up in Settings → Content types.
     await call("POST", "/content-types", {
       name: "OfficeBlock", displayName: "Office", kind: "block", schemaType: "AccountingService",
       fields: [
@@ -176,10 +156,6 @@ describe("structured data set up in the CMS", () => {
     expect(jsonLd.mainEntity.map((q: { name: string }) => q.name)).toEqual(["Who are you?", "Any fees?"]);
   });
 
-  // AI assistants and search engines weigh how fresh a page is, and dateModified
-  // only came from a field tagged with that role — which hardly any type has.
-  // The page's last publish is the honest answer, the same one sitemap.xml gives
-  // as lastmod; a field tagged dateModified still wins.
   it("a page carries when it was last published as dateModified, unless a field says otherwise", async () => {
     const id = (await call("POST", "/content", { type: "BlogPost", locale: "en", name: "Fresh", parentId: s.ids.blogId })).documentId as string;
     await call("PUT", `/content/${id}?locale=en`, { data: { title: "Fresh" } });

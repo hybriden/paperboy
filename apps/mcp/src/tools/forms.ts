@@ -11,17 +11,6 @@ import { ctx, db, mcpAudit } from "../session.js";
 import { tool } from "../registry.js";
 
 export function registerFormTools(): void {
-  /* ---------------------------- form submissions --------------------------
-   * Read-only from the agent's side, plus the two GDPR actions. There is no
-   * `submit_form` tool on purpose: submitting is what a VISITOR does through the
-   * public endpoint, and an agent that could post submissions would just be a
-   * spam tool with a CMS login.
-   *
-   * These call the same db functions the REST routes do, so the permission checks
-   * (`submission.read` / `submission.manage`) and the site scope are inherited
-   * rather than re-implemented — an Author still cannot read visitor messages
-   * here, exactly as over HTTP.
-   */
   tool("list_forms", "submission.read", "List every form (Form block) in this site, all at once and in no set order, with formId, name, submission count and time of the last submission. Trashed forms are included, since their submissions are still stored. Start here before list_form_submissions or export_form_submissions. A form is a shared Form block: edit its questions with get_content/update_content on its formId. Submissions are visitor personal data: requires the submission.read permission (Admin/Editor).", {},
     () => listForms(db, ctx()));
   tool(
@@ -62,8 +51,6 @@ export function registerFormTools(): void {
         throw new Error('Pass exactly one of submissionId or email. Example: {"email": "kari@example.com"} to erase everything one person sent, or {"submissionId": "sub_…"} for one entry.');
       }
       const res = await eraseSubmissionsByEmail(db, ctx(), email);
-      // The address is the subject of an erasure request — log that one happened
-      // and how much it removed, never the address itself.
       await mcpAudit("form.submissions_erased", null, null, { deleted: res.deleted });
       return res;
     },

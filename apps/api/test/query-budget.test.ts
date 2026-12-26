@@ -2,12 +2,6 @@ import { type AccessContext, createContent, createDb, getAccessContext, updateCo
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * Query budgets for the write path. Each case pins a cost that must not grow
- * with the data: sibling-slug allocation used to run one query PER SIBLING per
- * candidate (a 30-child parent cost ~60 round-trips per create), and one save
- * read the content_type table four times over.
- */
 describe("write-path query budgets", () => {
   let s: Suite;
   let ctx: AccessContext;
@@ -38,7 +32,6 @@ describe("write-path query budgets", () => {
     const big = await page("Budget Big", null);
     for (let i = 1; i <= 30; i++) await page(`Child ${i}`, big.documentId);
 
-    // Both collide with an existing "child-1" and settle on "child-1-2".
     const underOne = await countQueries(() => page("Child 1", small.documentId));
     const underThirty = await countQueries(() => page("Child 1", big.documentId));
     expect(underThirty.length, `1 sibling: ${underOne.length} queries, 30 siblings: ${underThirty.length}`).toBe(underOne.length);

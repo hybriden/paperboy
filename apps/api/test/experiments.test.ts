@@ -2,10 +2,6 @@ import { createExperiment, getAccessContext, recordFormConversions, runExperimen
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A/B experiments (#125): REST, delivery, counting, the ticker and the rules
- * from docs/plans/2026-10-22-ab-testing.md.
- */
 describe("A/B experiments", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -20,7 +16,6 @@ describe("A/B experiments", () => {
   const traffic = (payload: object, key = PUBLIC_KEY) => s.app.inject({ method: "POST", url: "/api/v1/delivery/traffic", headers: { authorization: `Bearer ${key}` }, payload });
   const card = (title: string, extra: Record<string, unknown> = {}) => ({ key: `k_${title.replace(/\W/g, "")}`, blockType: "CardBlock", display: "automatic", inline: { title, ...extra }, ref: null });
 
-  /** A published ArticlePage of our own, so experiments don't share an area. */
   const page = async (name: string) => {
     const id = (await manage(admin, "POST", "/content", { type: "ArticlePage", locale: "en", name })).json().documentId as string;
     await manage(admin, "PUT", `/content/${id}?locale=en`, { name, data: { heading: name, mainArea: [card("Control card")] } });
@@ -36,7 +31,6 @@ describe("A/B experiments", () => {
     editor = await login(s.app, "editor@paperboy.test", "Editor!Passw0rd");
     viewer = await login(s.app, "viewer@paperboy.test", "Viewer!Passw0rd");
     author = await login(s.app, "author@paperboy.test", "Author!Passw0rd");
-    // A private field on the card: it must never reach delivery through a version.
     const type = (await manage(admin, "GET", "/content-types/CardBlock")).json();
     type.fields.push({ name: "internalNote", displayName: "Internal note", type: "text", localized: true, required: false, delivery: "private", allowedBlocks: [], allowedTypes: [], group: "Content" });
     expect((await manage(admin, "PUT", "/content-types/CardBlock", type)).statusCode).toBe(200);
@@ -80,9 +74,9 @@ describe("A/B experiments", () => {
     expect((await manage(editor, "POST", `/experiments/${exp.id}/start`)).statusCode).toBe(200);
     const after = await deliver(id);
     expect(after.headers.etag).not.toBe(before.headers.etag);
-    expect((await deliver(id, PUBLIC_KEY, String(before.headers.etag))).statusCode).toBe(200); // the old ETag no longer 304s
+    expect((await deliver(id, PUBLIC_KEY, String(before.headers.etag))).statusCode).toBe(200);
     const shipped = after.json();
-    expect(shipped.data.mainArea[0].data.title).toBe("Control card"); // the area stays the control
+    expect(shipped.data.mainArea[0].data.title).toBe("Control card");
     expect(shipped.experiments).toEqual([
       {
         id: exp.id,
@@ -110,7 +104,7 @@ describe("A/B experiments", () => {
     expect(clash.statusCode).toBe(409);
     expect(clash.json().message).toMatch(/already has a live experiment/);
     await manage(editor, "POST", `/experiments/${exp.id}/pause`);
-    expect((await deliver(id)).json().experiments).toBeUndefined(); // paused → visitors see A
+    expect((await deliver(id)).json().experiments).toBeUndefined();
     expect((await manage(editor, "PATCH", `/experiments/${exp.id}`, { name: "Renamed" })).json().name).toBe("Renamed");
   });
 
@@ -132,12 +126,12 @@ describe("A/B experiments", () => {
         { experimentId: exp.id, arm: "a" },
         { experimentId: exp.id, arm: "a" },
         { experimentId: exp.id, arm: "b" },
-        { experimentId: exp.id, arm: "c" }, // no such version
-        { experimentId: 999_999, arm: "a" }, // no such experiment
+        { experimentId: exp.id, arm: "c" },
+        { experimentId: 999_999, arm: "a" },
       ],
       conversions: [
         { experimentId: exp.id, arm: "b", goal: "form" },
-        { experimentId: exp.id, arm: "b", goal: "event:other" }, // not this experiment's goal
+        { experimentId: exp.id, arm: "b", goal: "event:other" },
       ],
     });
     expect(res.statusCode).toBe(202);
@@ -152,13 +146,9 @@ describe("A/B experiments", () => {
     expect(got.verdict).toMatchObject({ complete: false, leader: null, needed: 1600 });
     expect(got.verdict.summary).toBe("Not conclusive yet: 1 of 1600 visitors per version.");
     expect(got.daily).toHaveLength(2);
-    // 3 visitors on the first day (counted as a whole day) → 1.5 per version a day → (1600 − 1) / 1.5.
     expect(got.estimate).toEqual({ perDay: 3, daysLeft: 1066 });
   });
 
-  // Nothing ties conversions to exposures (one visitor can send the form twice),
-  // and a rate above 1 made the interval NaN. The response schema rejects NaN,
-  // so the list and the detail answered 500 for the whole site.
   it("more conversions than visitors on a version keeps the results readable", async () => {
     const id = await page("Odd counts page");
     const exp = (await create(editor, id)).json();
@@ -186,7 +176,7 @@ describe("A/B experiments", () => {
     expect(ended.json()).toMatchObject({ applied: "draft", experiment: { status: "ended", winner: "b", endReason: "manual" } });
     const draft = (await manage(editor, "GET", `/content/${id}?locale=en`)).json();
     expect(draft.data.mainArea[0].inline.title).toBe("Version B card");
-    expect((await deliver(id)).json().data.mainArea[0].data.title).toBe("Control card"); // not published yet
+    expect((await deliver(id)).json().data.mainArea[0].data.title).toBe("Control card");
     expect((await manage(editor, "GET", `/experiments/${exp.id}`)).json().arms).toHaveLength(2);
     expect((await manage(editor, "POST", `/experiments/${exp.id}/end`, {})).statusCode).toBe(409);
 
@@ -223,7 +213,6 @@ describe("A/B experiments", () => {
       const exp = await createExperiment(s.app.db, agent, { documentId: id, locale: "en", area: "mainArea", name: "Agent test", arms: [{ blocks: [card("Agent B")] }] });
       expect(exp.needsReview).toBe(true);
       await expect(startExperiment(s.app.db, agent, exp.id)).rejects.toThrow(/waiting for approval/);
-      // A human starting it is the review.
       expect((await startExperiment(s.app.db, adminCtx, exp.id)).status).toBe("running");
     } finally {
       await setAgentReviewRequired(s.app.db, adminCtx, false);

@@ -15,9 +15,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerStockRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ----------------------------- stock images --------------------------- */
-  // Stock image provider (Unsplash first). Same write-only key handling as the
-  // AI config: the key is never returned, only configured/source/last4.
   function keySource(stored: Awaited<ReturnType<typeof getStoredStockConfig>>): z.infer<typeof StockConfigStatus>["source"] {
     if (stored?.apiKey) return "db";
     if (app.stockConfig.unsplashKey) return "env";
@@ -54,7 +51,6 @@ export function registerStockRoutes(appBase: FastifyInstance): void {
         actorUserId: userOf(req).id,
         action: "site.stock_config",
         ip: req.ip,
-        // Never log the key itself — only what changed.
         detail: {
           keySet: typeof req.body.apiKey === "string" && req.body.apiKey.trim().length > 0,
           keyCleared: req.body.apiKey === null || req.body.apiKey === "",
@@ -68,7 +64,6 @@ export function registerStockRoutes(appBase: FastifyInstance): void {
     "/stock/search",
     {
       preHandler: [requirePermission("content.read")],
-      // Protects the provider's request budget (Unsplash demo keys: 50/hour).
       config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
       schema: { tags: ["manage"], querystring: z.object({ q: z.string().min(1).max(200) }), response: { 200: z.array(StockSearchResult) } },
     },
@@ -78,7 +73,7 @@ export function registerStockRoutes(appBase: FastifyInstance): void {
     "/stock/import",
     {
       preHandler: [requireCsrf, requirePermission("content.create")],
-      config: { rateLimit: { max: 20, timeWindow: "1 minute" } }, // matches /assets upload
+      config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
       schema: {
         tags: ["manage"],
         body: z.object({ providerId: z.string().min(1).max(200), alt: z.string().max(300).optional() }),

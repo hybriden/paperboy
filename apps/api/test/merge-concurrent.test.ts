@@ -1,13 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Audit 2026-09-30: `merge: true` (MCP set_field / update_content's default)
- * read the merge base OUTSIDE the write transaction and wrote with no revision
- * predicate. Two overlapping merges both read the same base, both returned 200,
- * and the stored draft kept only one of the fields — the "send merge: true, it
- * merges over whatever is current" advice was false under concurrency.
- */
 describe("merge:true under concurrency", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;

@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { FormSpec } from "@paperboycms/client";
 import { Form } from "./Form";
 
-// The honeypot must be hidden from sight AND from assistive technology. Only
-// the input carried aria-hidden; its wrapper (with the "Leave this field empty"
-// label) was merely offscreen, so a screen reader in browse mode still read the
-// label — and a visitor who followed it would fail the spam check.
 const spec: FormSpec = {
   title: "Contact",
   fields: [{ kind: "text", name: "fullName", label: "Your name", required: true }],

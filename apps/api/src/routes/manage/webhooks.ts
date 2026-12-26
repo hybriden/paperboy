@@ -8,7 +8,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerWebhookRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ------------------------------ webhooks ------------------------------ */
   app.get(
     "/webhooks",
     { preHandler: [requirePermission("webhook.manage")], schema: { tags: ["manage"], response: { 200: z.array(WebhookRow) } } },

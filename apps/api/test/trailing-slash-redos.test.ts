@@ -2,12 +2,6 @@ import { matchRedirect as clientMatch } from "@paperboycms/client";
 import { type RedirectManifest, matchRedirect as sharedMatch, trimTrailingSlashes } from "@paperboy/shared";
 import { describe, expect, it } from "vitest";
 
-/**
- * CodeQL js/polynomial-redos: `s.replace(/\/+$/, "")` is quadratic in V8 on a
- * long run of slashes that is NOT at the end (each start position re-scans the
- * run, then fails at `$`). 100k slashes took seconds, so one stored redirect
- * target or AI base URL could stall the single-process API.
- */
 const slashes = "/".repeat(100_000);
 const fast = (fn: () => unknown) => {
   const t = performance.now();

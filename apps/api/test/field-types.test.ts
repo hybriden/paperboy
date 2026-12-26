@@ -1,11 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Proves the new property types (datetime, select, link) and per-field
- * validation (length / regex / option membership) — enforced at publish,
- * relaxed for drafts — and that the new types pass through delivery.
- */
 describe("Field types + per-field validation", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -44,8 +39,8 @@ describe("Field types + per-field validation", () => {
   it("accepts an invalid draft but blocks publish on minLength", async () => {
     const id = await mk();
     const draft = await save(id, { heading: "ab", category: "news" }, "vp1");
-    expect(draft.statusCode).toBe(200); // drafts relaxed
-    expect((await publish(id)).statusCode).toBe(422); // heading too short
+    expect(draft.statusCode).toBe(200);
+    expect((await publish(id)).statusCode).toBe(422);
   });
 
   it("blocks publish on an invalid select option", async () => {

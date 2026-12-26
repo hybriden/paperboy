@@ -23,7 +23,6 @@ import { registerSearchAndVersionRoutes } from "./manage/versions.js";
 import { registerWebhookRoutes } from "./manage/webhooks.js";
 
 export async function registerManageRoutes(app: FastifyInstance): Promise<void> {
-  // Everything under /manage requires authentication.
   app.addHook("preHandler", requireAuth);
 
   registerContentTypeRoutes(app);

@@ -28,44 +28,17 @@ import { type AccessContext, requirePermission } from "./scope.js";
 import { contentItem, contentVersion, locale, notFoundPath, redirect, site } from "./schema.js";
 import { announceDeliveryChange } from "./webhooks.js";
 
-/**
- * Redirects — per site, stored here, applied by the frontend.
- *
- * Rules (each one answers a failure the research turned up; docs/plans/2026-10-15-redirects.md):
- *  - **A rule fires only where no published page answers.** The frontend asks
- *    delivery for the page first and consults the manifest on a 404, so a stale
- *    rule can never hijack a live page. A rule whose source IS a live page is
- *    flagged "shadowed" instead of silently doing nothing.
- *  - **A target may be a PAGE, not a path.** It is resolved to the page's live
- *    URL when the manifest is built, so moving the page again never leaves a
- *    chain. A path typed into the target that names a live page is stored as
- *    that page for the same reason.
- *  - **One hop.** A path target that is itself redirected is collapsed to the
- *    final destination at write; a rule that would come back to its own source
- *    is refused. Rules already pointing at a new rule's source are re-pointed.
- *  - **Publishing or moving a page that changes its public URL creates a 301**
- *    from the old URL to the page, for its whole subtree (trackUrlChanges).
- *  - **No regex.** Exact paths and trailing "/*" prefixes cover real
- *    migrations; regex is where redirect managers get slow and over-match.
- */
-
 const MAX_HOPS = 10;
-/** Most 404 paths kept per site — the least recently seen go first. */
 export const NOT_FOUND_CAP = 2000;
-/** 404 paths not seen for this long are swept. */
 export const NOT_FOUND_RETENTION_DAYS = 90;
 export const MAX_IMPORT_ROWS = 5000;
 
 type RedirectRow = typeof redirect.$inferSelect;
 
-/* ------------------------------ the site's URL map ------------------------------ */
-
 interface SiteUrls {
   scheme: SiteUrlScheme;
   locales: string[];
-  /** `${documentId}|${locale}` → the path a visitor requests. */
   byDoc: Map<string, string>;
-  /** normalized path → the page answering it. */
   byPath: Map<string, { documentId: string; locale: string }>;
 }
 
@@ -80,7 +53,6 @@ async function siteScheme(db: Database, siteId: string): Promise<{ scheme: SiteU
   return { scheme: { defaultLocale: rows[0].defaultLocale, localePrefix: prefix.success ? prefix.data : "always" }, startPageId: rows[0].startPageId };
 }
 
-/** The live URL of every published page in the site (or of the given pages). */
 async function siteUrls(db: Database, siteId: string, documentIds?: string[]): Promise<SiteUrls> {
   const { scheme, startPageId } = await siteScheme(db, siteId);
   const locales = (await db.select({ code: locale.code }).from(locale).where(eq(locale.enabled, true))).map((l) => l.code);
@@ -88,7 +60,6 @@ async function siteUrls(db: Database, siteId: string, documentIds?: string[]): P
   const byPath = new Map<string, { documentId: string; locale: string }>();
   for (const p of await publishedPagePaths(db, siteId, documentIds)) {
     const own = sitePath(p.urlPath, p.locale, scheme);
-    // The start page is served at the site root, and its own path still answers too.
     const served = p.documentId === startPageId ? sitePath("/", p.locale, scheme) : own;
     byDoc.set(`${p.documentId}|${p.locale}`, served);
     byPath.set(normalizePath(own), { documentId: p.documentId, locale: p.locale });
@@ -97,30 +68,22 @@ async function siteUrls(db: Database, siteId: string, documentIds?: string[]): P
   return { scheme, locales, byDoc, byPath };
 }
 
-/* ------------------------------ manifest ------------------------------ */
-
 function manifestRule(r: RedirectRow, urls: SiteUrls): RedirectManifestRule | null {
   let to: string | null = null;
   if (r.targetDocumentId) {
     to = urls.byDoc.get(`${r.targetDocumentId}|${r.targetLocale ?? urls.scheme.defaultLocale}`) ?? null;
-    if (to === null) return null; // target not published: the rule is reported, not served
+    if (to === null) return null;
   } else if (r.targetPath) to = r.targetPath;
   else if (r.statusCode !== 410) return null;
   return { id: r.id, from: r.sourcePath, match: r.matchType === "prefix" ? "prefix" : "exact", to, status: r.statusCode, keepQuery: r.keepQuery };
 }
 
-/**
- * The site's rules as a frontend applies them (GET /delivery/redirects): page
- * targets resolved to their live URL, rules with an unpublished target left out.
- */
 export async function buildRedirectManifest(db: Database, siteId: string): Promise<RedirectManifest> {
   const rows = await db.select().from(redirect).where(eq(redirect.siteId, siteId)).orderBy(asc(redirect.id));
   if (rows.length === 0) return { version: 1, rules: [] };
   const urls = await siteUrls(db, siteId);
   return { version: 1, rules: rows.map((r) => manifestRule(r, urls)).filter((r): r is RedirectManifestRule => r !== null) };
 }
-
-/* ------------------------------ reading ------------------------------ */
 
 export type RedirectTargetView =
   | { kind: "page"; documentId: string; locale: string; name: string | null; url: string | null }
@@ -170,11 +133,7 @@ async function pageNames(db: Database, documentIds: string[]): Promise<Map<strin
   return out;
 }
 
-/**
- * A prefix rule carries the rest of the path over, so a target at or under its
- * own prefix never ends: /docs/* → /docs/latest sends /docs/x to
- * /docs/latest/x, then /docs/latest/latest/x. Absolute URLs leave the site.
- */
+// Why: A prefix rule carries the rest of the path over, so a target under its own prefix never ends.
 function loopsInsideOwnPrefix(sourcePath: string, target: string | null | undefined): boolean {
   if (!target || /^https?:\/\//i.test(target)) return false;
   const path = normalizePath(target);
@@ -247,7 +206,6 @@ function viewOf(r: RedirectRow, urls: SiteUrls, names: PageNames, manifest: Redi
   };
 }
 
-/** Every rule in the active site, each with its target's live URL and any problems. */
 export async function listRedirects(db: Database, ctx: AccessContext, opts: { targetDocumentId?: string } = {}): Promise<RedirectView[]> {
   requirePermission(ctx, "content.read");
   const conditions = [eq(redirect.siteId, ctx.siteId)];
@@ -261,16 +219,10 @@ export async function listRedirects(db: Database, ctx: AccessContext, opts: { ta
   return rows.map((r) => viewOf(r, urls, names, manifest));
 }
 
-/* ------------------------------ writing ------------------------------ */
-
 export interface RedirectInput {
-  /** "/old-page", "/blog/*" or a full URL on the old site. */
   source: string;
-  /** A path or absolute URL. A path that names a published page is stored as that page. */
   target?: string | null;
-  /** Target a page directly (follows it if it moves). */
   targetDocumentId?: string | null;
-  /** The page's locale to send visitors to (default: the site's default locale). */
   targetLocale?: string | null;
   status?: RedirectStatus;
   keepQuery?: boolean;
@@ -303,7 +255,6 @@ async function resolveTargetInput(db: Database, siteId: string, input: RuleInput
 }
 
 function collapseChain(sourcePath: string, source: string, first: ResolvedTarget, urls: SiteUrls, others: RedirectRow[]): { target: ResolvedTarget; collapsed: boolean } {
-  // Collapse a path target past rules it would chain through, and refuse loops.
   let target = first;
   let collapsed = false;
   const manifest: RedirectManifest = { version: 1, rules: others.map((r) => manifestRule(r, urls)).filter((r): r is RedirectManifestRule => r !== null) };
@@ -319,7 +270,7 @@ function collapseChain(sourcePath: string, source: string, first: ResolvedTarget
       );
     }
     seen.add(path);
-    if (urls.byPath.has(path)) break; // a live page answers: final
+    if (urls.byPath.has(path)) break;
     const next = matchRedirect(manifest, target.targetPath);
     if (!next) break;
     const via = must(others.find((o) => o.id === next.rule.id), `redirect rule ${next.rule.id}`);
@@ -337,11 +288,6 @@ function collapseChain(sourcePath: string, source: string, first: ResolvedTarget
   return { target, collapsed };
 }
 
-/**
- * Validate a rule and resolve its target to what gets stored: a page, a path
- * or a URL, collapsed past any rule it would chain through. Throws a
- * self-teaching 422 for anything it cannot store faithfully.
- */
 async function resolveRule(
   db: Database,
   siteId: string,
@@ -379,7 +325,6 @@ async function resolveRule(
   return { ...base, ...target, collapsed };
 }
 
-/** Rules pointing at `sourcePath` by path now point where it points, so a new rule never adds a hop. */
 async function repointChainsInto(db: Database, siteId: string, saved: RedirectRow): Promise<number> {
   if (saved.matchType !== "exact") return 0;
   const rows = await db.select().from(redirect).where(and(eq(redirect.siteId, siteId)));
@@ -387,7 +332,7 @@ async function repointChainsInto(db: Database, siteId: string, saved: RedirectRo
   for (const r of rows) {
     if (r.id === saved.id || !r.targetPath || /^https?:\/\//i.test(r.targetPath)) continue;
     if (normalizePath(r.targetPath) !== saved.sourcePath) continue;
-    if (saved.statusCode === 410) continue; // leave it: the editor sees the chain warning and decides
+    if (saved.statusCode === 410) continue;
     await db
       .update(redirect)
       .set({ targetDocumentId: saved.targetDocumentId, targetLocale: saved.targetLocale, targetPath: saved.targetPath, updatedAt: new Date() })
@@ -472,11 +417,8 @@ async function viewsFor(db: Database, siteId: string, ids: number[]): Promise<Re
   return rows.map((r) => viewOf(r, urls, names, manifest));
 }
 
-/* ------------------------------ testing a URL ------------------------------ */
-
 export interface RedirectTestStep {
   path: string;
-  /** What answered this path. */
   result: "page" | "redirect" | "gone" | "external" | "not-found" | "loop";
   ruleId?: number;
   status?: RedirectStatus;
@@ -484,11 +426,6 @@ export interface RedirectTestStep {
   page?: { documentId: string; locale: string };
 }
 
-/**
- * Follow a URL the way a visitor would: a published page answers first, then
- * the rules, hop by hop, until a page, an external URL, a 410, a 404 or a loop.
- * The admin's "Test a URL" box and MCP `test_redirect` both run this.
- */
 export async function testRedirect(db: Database, ctx: AccessContext, url: string): Promise<{ steps: RedirectTestStep[]; hops: number }> {
   requirePermission(ctx, "content.read");
   let current = url.trim();
@@ -532,8 +469,6 @@ export async function testRedirect(db: Database, ctx: AccessContext, url: string
   return { steps, hops: steps.filter((s) => s.result === "redirect" || s.result === "external").length };
 }
 
-/* ------------------------------ automatic redirects ------------------------------ */
-
 async function subtreeOf(db: Database, documentId: string): Promise<string[]> {
   const rows = await db.execute<{ document_id: string }>(sql`
     WITH RECURSIVE t AS (
@@ -544,14 +479,7 @@ async function subtreeOf(db: Database, documentId: string): Promise<string[]> {
   return [...rows].map((r) => r.document_id);
 }
 
-/**
- * Run a change that may move published URLs (publish, move, scheduled
- * publish, unpublish, trash) and give every page in the subtree whose public
- * URL changed a 301 from its old URL. Every URL that appeared, moved or went
- * away, plus the changed page's own, is queued for IndexNow (indexnow.ts).
- * Bookkeeping must never fail the change itself, so its errors are logged,
- * not thrown.
- */
+// Why: Redirect bookkeeping must never fail the publish or move itself, so its errors are logged and not thrown.
 export async function trackUrlChanges<T>(db: Database, siteId: string, documentId: string, change: () => Promise<T>): Promise<T> {
   let before: SiteUrls | null = null;
   let docs: string[] = [];
@@ -582,33 +510,23 @@ export async function trackUrlChanges<T>(db: Database, siteId: string, documentI
 }
 
 async function recordMovedUrl(db: Database, siteId: string, oldPath: string, newPath: string, documentId: string, loc: string): Promise<void> {
-  // Renamed back: the auto rule from the URL it now has again is dead weight.
   await db
     .delete(redirect)
     .where(and(eq(redirect.siteId, siteId), eq(redirect.sourcePath, newPath), eq(redirect.origin, "auto"), eq(redirect.targetDocumentId, documentId)));
   const existing = (await db.select().from(redirect).where(and(eq(redirect.siteId, siteId), eq(redirect.sourcePath, oldPath))).limit(1))[0];
   if (existing) {
-    // An editor's own rule for that path stays theirs; an automatic one follows the page.
     if (existing.origin === "auto") {
       await db.update(redirect).set({ targetDocumentId: documentId, targetLocale: loc, targetPath: null, statusCode: 301, updatedAt: new Date() }).where(eq(redirect.id, existing.id));
     }
     return;
   }
   await db.insert(redirect).values({ siteId, sourcePath: oldPath, matchType: "exact", targetDocumentId: documentId, targetLocale: loc, statusCode: 301, keepQuery: true, origin: "auto" });
-  // Rules that pointed at the old URL by path now point at the page.
   await db
     .update(redirect)
     .set({ targetDocumentId: documentId, targetLocale: loc, targetPath: null, updatedAt: new Date() })
     .where(and(eq(redirect.siteId, siteId), sql`lower(rtrim(${redirect.targetPath}, '/')) = ${oldPath}`));
 }
 
-/* ------------------------------ traffic (hits + 404s) ------------------------------ */
-
-/**
- * Record what the frontend saw: rules it applied, and paths that answered 404.
- * Called by the public traffic endpoint with a delivery key, which pins the
- * site. Paths only — no query string, no IP, no user agent.
- */
 export async function recordTraffic(db: Database, siteId: string, input: { redirectHits?: number[]; notFound?: string[] }): Promise<{ hits: number; notFound: number }> {
   let hits = 0;
   const counts = new Map<number, number>();
@@ -627,10 +545,7 @@ export async function recordTraffic(db: Database, siteId: string, input: { redir
     if (isNoise404(path)) continue;
     paths.set(path, (paths.get(path) ?? 0) + 1);
   }
-  // New paths only while the site is under its cap; known ones keep counting.
-  // The hourly sweep used to be the only cap, so a key holder could add 60 000
-  // rows a minute in between. shortcut: concurrent reports can overshoot by a
-  // batch each, which the sweep trims; count per insert if that ever matters.
+  // Why: Capped here as well: with only the hourly sweep, a key holder could add 60,000 rows a minute in between.
   const [stored] = paths.size ? await db.select({ n: count() }).from(notFoundPath).where(eq(notFoundPath.siteId, siteId)) : [{ n: 0 }];
   let room = NOT_FOUND_CAP - Number(stored?.n ?? 0);
   let recorded = 0;
@@ -657,7 +572,6 @@ export interface NotFoundView {
   hits: number;
   firstSeen: string;
   lastSeen: string;
-  /** A rule now answers this path (it 404'd before the rule existed). */
   coveredBy: number | null;
 }
 
@@ -684,15 +598,9 @@ export async function deleteNotFound(db: Database, ctx: AccessContext, paths: st
   return gone.length;
 }
 
-/**
- * Hourly: drop 404 paths unseen for NOT_FOUND_RETENTION_DAYS, paths the noise
- * filter now rejects (logged before it knew them), and keep each site under NOT_FOUND_CAP.
- */
 export async function runRedirectRetention(db: Database, now: Date = new Date()): Promise<{ notFoundSwept: number }> {
   const cutoff = new Date(now.getTime() - NOT_FOUND_RETENTION_DAYS * 24 * 3600 * 1000);
   const old = await db.delete(notFoundPath).where(lt(notFoundPath.lastSeen, cutoff)).returning({ path: notFoundPath.path });
-  // The cap FIRST, in SQL: the noise scan below reads every path into memory,
-  // which is bounded only once each site is back under its cap.
   const over = await db.execute<{ site_id: string; path: string }>(sql`
     DELETE FROM not_found_path n USING (
       SELECT site_id, path FROM (
@@ -703,8 +611,6 @@ export async function runRedirectRetention(db: Database, now: Date = new Date())
   const noise = noisy.length ? await db.delete(notFoundPath).where(inArray(notFoundPath.path, noisy)).returning({ path: notFoundPath.path }) : [];
   return { notFoundSwept: old.length + noise.length + [...over].length };
 }
-
-/* ------------------------------ CSV import / export ------------------------------ */
 
 function csvTarget(t: RedirectTargetView): string {
   if (t.kind === "path") return t.path;
@@ -787,13 +693,6 @@ async function saveImported(db: Database, ctx: AccessContext, existing: Redirect
   return must(row, "the imported redirect");
 }
 
-/**
- * Import rules from CSV (source,target[,status,keepQuery,note]; a header row is
- * optional). With `dryRun`, nothing is written and every row reports what it
- * WOULD do — the admin shows that preview before the editor commits. An
- * existing source is updated, never duplicated; bad rows are reported per line
- * and skipped, never fatal to the rest.
- */
 export async function importRedirects(db: Database, ctx: AccessContext, csv: string, opts: { dryRun: boolean }): Promise<{ rows: ImportRowResult[]; created: number; updated: number; errors: number }> {
   requirePermission(ctx, "content.publish");
   const table = parseCsv(csv);
@@ -820,7 +719,6 @@ export async function importRedirects(db: Database, ctx: AccessContext, csv: str
       const action = importAction(existing, values);
       results.push({ line, source, target: targetRaw, action });
       if (opts.dryRun || action === "unchanged") {
-        // Later rows in the same file see this one, as they would after a real import.
         if (!existing) rules.push({ ...values, id: -line, siteId: ctx.siteId, origin: "import", hits: 0, lastHitAt: null, createdBy: null, createdAt: new Date(), updatedAt: new Date() });
         continue;
       }

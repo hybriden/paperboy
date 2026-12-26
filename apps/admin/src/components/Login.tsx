@@ -4,7 +4,6 @@ import type { SessionUser } from "@paperboy/shared";
 
 type Step = "email" | "password" | "code";
 
-// Newspapers carry the date on the masthead. Computed once per mount.
 function todayDateline(): string {
   return new Date().toLocaleDateString(undefined, {
     weekday: "long",
@@ -20,12 +19,10 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // 2FA challenge.
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [dateline] = useState(todayDateline);
 
-  // Focus the active step's input on mount / step change (replaces autoFocus).
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
@@ -47,8 +44,6 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
     setError(null);
   }
 
-  // Step 1 — email only. 2FA accounts go straight to the code (passwordless);
-  // everyone else is asked for a password.
   async function submitEmail(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
@@ -65,7 +60,6 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
     }
   }
 
-  // Step 2a — password (non-2FA accounts).
   async function submitPassword(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
@@ -82,7 +76,6 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
     }
   }
 
-  // Step 2b — TOTP / backup code.
   async function submitMfa(e: React.SubmitEvent) {
     e.preventDefault();
     if (!mfaToken) return;
@@ -106,22 +99,18 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
 
   return (
     <div className="grid h-full grid-cols-1 bg-canvas md:grid-cols-[1.05fr_1fr]">
-      {/* ── Editorial masthead — the front page. Always dark; reads in both themes. ── */}
       <aside
         className="relative hidden overflow-hidden border-chrome-border bg-chrome px-12 py-10 text-chrome-fg md:flex md:flex-col md:justify-between md:border-r"
         style={{
-          // Faint newspaper column rules — ambient texture, not a divider.
           backgroundImage:
             "repeating-linear-gradient(90deg, rgb(var(--c-chrome-fg) / 0.035) 0 1px, transparent 1px 96px)",
         }}
       >
-        {/* Dateline — tracked mono caps, with the one press-red brand mark. */}
         <div className="flex items-center gap-2.5 text-[11px] uppercase tracking-[0.22em] text-chrome-fg/70">
           <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px] bg-brand" aria-hidden="true" />
           <span>{dateline}</span>
         </div>
 
-        {/* Masthead wordmark + motto. */}
         <div className="animate-slide-up">
           <div className="mb-4 border-t border-chrome-border pt-5 text-[11px] uppercase tracking-[0.3em] text-chrome-fg/65">
             The editor’s desk
@@ -134,16 +123,13 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
           </p>
         </div>
 
-        {/* Footer line. */}
         <div className="text-[11px] uppercase tracking-[0.22em] text-chrome-fg/65">
           Headless CMS · Newsroom edition
         </div>
       </aside>
 
-      {/* ── Sign-in form ── */}
       <main className="flex items-center justify-center px-6 py-10">
         <div className="w-full max-w-[380px] animate-fade-in">
-          {/* Compact wordmark for mobile, where the masthead panel is hidden. */}
           <div className="mb-8 flex items-center gap-2.5 md:hidden">
             <img src="/icons/logo.svg" alt="" className="h-9 w-9" />
             <span className="font-display text-2xl font-semibold tracking-[-0.01em]">Paperboy</span>

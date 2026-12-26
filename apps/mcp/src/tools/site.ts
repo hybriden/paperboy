@@ -4,7 +4,6 @@ import { ctx, db, mcpAudit, reachableSites, tokenSite } from "../session.js";
 import { tool } from "../registry.js";
 
 export function registerSiteTools(): void {
-  /* --------------------------------- site -------------------------------- */
   tool(
     "list_sites", "content.read",
     "Report where this server acts and in which languages. Returns: sites (every site you can reach: id, slug, name), activeSiteId, tokenScopedTo (the one site your token is limited to, or null), activeSite (startPageId — the page served at /, or null — and previewBaseUrl, where the admin previews a page as {previewBaseUrl}/{locale}{urlPath}), and locales (enabled language branches in order: code, displayName, isDefault, fallback). " +

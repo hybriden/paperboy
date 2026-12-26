@@ -1,26 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, setupApi } from "./helpers.js";
 
-/**
- * CONTRACT FREEZE — golden-shape snapshots of the Delivery API.
- *
- * The seed regenerates random 24-char nanoid documentIds + ISO timestamps + cv
- * numbers on every run, so a raw snapshot would be unstable. `normalize()` walks
- * the response JSON and rewrites every run-dependent value to a stable placeholder
- * (<id-N> in first-encounter order, <ts>, <cv>) so the snapshot pins ONLY the
- * delivered field exposure + shape. Any future change to what delivery exposes —
- * a new field, a renamed field, a private field leaking — becomes a snapshot diff.
- */
-
 const pub = { authorization: `Bearer ${PUBLIC_KEY}` };
 const prev = { authorization: `Bearer ${PREVIEW_KEY}` };
 
-// 24-char nanoid alphabet ids (A-Za-z0-9_-). Seed ids are exactly 24 chars.
 const ID_RE = /^[A-Za-z0-9_-]{24}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
-// Field names that hold an id (documentId-shaped string) — also normalize ids
-// that appear as bare values anywhere in `data` (e.g. a reference field value).
 const ID_KEYS = new Set(["documentId", "ref", "parentId", "id"]);
 
 interface NormCtx {
@@ -46,14 +32,8 @@ function normalizeValue(ctx: NormCtx, key: string | null, value: unknown): unkno
     return out;
   }
   if (typeof value === "string") {
-    // Explicit id-bearing fields → stable id placeholder.
     if (key && ID_KEYS.has(key) && ID_RE.test(value)) return idPlaceholder(ctx, value);
-    // Timestamps anywhere.
     if (ISO_RE.test(value)) return "<ts>";
-    // Bare nanoid-shaped values that appear inside data (e.g. reference values,
-    // image documentIds). Only collapse if it already maps OR looks exactly like
-    // a 24-char id to avoid eating ordinary 24-char content strings — content in
-    // the seed never matches the strict id alphabet+length by accident.
     if (ID_RE.test(value)) return idPlaceholder(ctx, value);
     return value;
   }
@@ -66,7 +46,6 @@ function normalize(body: unknown): unknown {
   return normalizeValue(ctx, null, body);
 }
 
-/** Recursively collect every string key + string value for leak assertions. */
 function walkStrings(value: unknown, out: string[]): void {
   if (Array.isArray(value)) {
     for (const v of value) walkStrings(v, out);
@@ -160,10 +139,6 @@ describe("Delivery API — golden-shape contract freeze", () => {
   });
 
   it("NO delivery:'private' field name (from the seeded types) ever appears in any public response", async () => {
-    // The seed marks these field names delivery:"private":
-    //   ArticlePage.seoNotes, SiteSettings.internalNote
-    // (and their values). Walk every public response and assert neither the key
-    // nor its known seeded value is present anywhere.
     const PRIVATE_KEYS = ["seoNotes", "internalNote"];
     const PRIVATE_VALUES = ["INTERNAL: ops contact — not exposed publicly."];
 

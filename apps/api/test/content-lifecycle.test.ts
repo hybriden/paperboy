@@ -63,7 +63,6 @@ describe("Pages, blocks, content areas + draft/publish lifecycle", () => {
     });
     expect(publish.statusCode).toBe(200);
 
-    // Now visible publicly, with both blocks resolved.
     const delivery = await s.app.inject({
       method: "GET",
       url: `/api/v1/delivery/content/${id}?locale=en&populate=2`,
@@ -86,7 +85,6 @@ describe("Pages, blocks, content areas + draft/publish lifecycle", () => {
       payload: { type: "ArticlePage", locale: "en", name: "Invalid Page" },
     });
     const id = created.json().documentId;
-    // Save a draft WITHOUT the required `heading` (allowed for drafts).
     const draftSave = await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${id}?locale=en`,
@@ -94,15 +92,12 @@ describe("Pages, blocks, content areas + draft/publish lifecycle", () => {
       payload: { data: { intro: { type: "doc", content: [] } } },
     });
     expect(draftSave.statusCode).toBe(200);
-    // Publishing must fail validation because `heading` is required.
     const publish = await s.app.inject({
       method: "POST",
       url: `/api/v1/manage/content/${id}/publish?locale=en`,
       headers: authHeaders(ed),
     });
     expect(publish.statusCode).toBe(422);
-    // The error names the offending field(s) structurally so the admin can show
-    // the message inline on the field (not just in a toast).
     expect(publish.json().fields).toContain("heading");
   });
 
@@ -120,9 +115,6 @@ describe("Pages, blocks, content areas + draft/publish lifecycle", () => {
   });
 
   it("unpublish → publish round-trips (no draft needed to republish)", async () => {
-    // Regression: unpublish only demotes the live row and leaves no draft, so
-    // publish used to 409 with "Nothing to publish" — the page was stuck
-    // unpublished until an edit created a draft.
     const republish = await s.app.inject({
       method: "POST",
       url: `/api/v1/manage/content/${s.ids.homeId}/publish?locale=en`,

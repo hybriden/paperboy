@@ -1,12 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-/**
- * Audit 2026-11-10: the rich-text editor read its value once, at mount. When
- * the form was re-seeded from the server ("Reload their version", Discard,
- * Restore version, Translate) every plain field showed the new text but the
- * rich-text body kept the old one, and the next keystroke saved that old body
- * over the version the editor had just chosen.
- */
 const doc = (text: string) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
 
 test("Reload their version shows their rich text too, and typing keeps it", async ({ page, browser, baseURL }) => {
@@ -25,7 +18,6 @@ test("Reload their version shows their rich text too, and typing keeps it", asyn
   await expect(heading).toHaveValue("start", { timeout: 15_000 });
   await expect(intro).toHaveText("my old intro");
 
-  // A colleague rewrites the intro, then our next save is refused.
   const theirs = await browser.newContext({ baseURL });
   const other = await theirs.request.post("/api/v1/auth/login", { data: { email: "admin@paperboy.test", password: "Admin!Passw0rd" } });
   const saved = await theirs.request.put(`/api/v1/manage/content/${documentId}?locale=en`, {

@@ -1,29 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * What a reference or a content-area `ref` POINTS AT is validated at write.
- *
- * Before this, `reference.allowedTypes` was checked only against the `type`
- * string the client chose to send (omit it, or lie, and anything passed), and a
- * content-area `ref` was never resolved at all: `{blockType:"HeroBlock", ref}`
- * saved and published pointing at a Form, a trashed block, a document in
- * another site, or nothing. Delivery hid all of those (they resolve to null),
- * which is exactly the success-then-blank outcome agent-API rule #1 forbids.
- * This is also what closes the documented "cross-site references aren't
- * blocked at write" gap.
- */
 describe("reference targets are validated at write", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
   const TYPE = "RefTargetProbePage";
-  let articleId: string; // allowed reference target
-  let landingId: string; // disallowed reference target
-  let cardId: string; // a valid shared block
-  let formId: string; // a shared block of the WRONG type
-  let trashedId: string; // a shared block in the trash
-  let otherSiteId: string; // a shared block in another site
-  let settingsId: string; // a global
+  let articleId: string;
+  let landingId: string;
+  let cardId: string;
+  let formId: string;
+  let trashedId: string;
+  let otherSiteId: string;
+  let settingsId: string;
 
   const create = async (type: string, name: string, headers = authHeaders(admin)): Promise<string> => {
     const r = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers, payload: { type, parentId: null, locale: "en", name } });

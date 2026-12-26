@@ -24,10 +24,6 @@ interface TranslateOfferInput {
 
 export function useTranslateOffer({ documentId, locale, locales, type, serverCopy, doc, aiEnabled }: TranslateOfferInput) {
   const toast = useToast();
-  // A variant is "empty" when it has no saved version (scaffold, versionNumber
-  // 0) OR a version with no field values yet (e.g. a page just created in the
-  // default locale carries name+slug but data {}). Offer to seed THIS locale
-  // from any OTHER locale that has real content, preferring the default.
   const defaultLocale = useMemo(() => locales.find((l) => l.isDefault)?.code ?? "en", [locales]);
   const untranslated = !!serverCopy && isEmptyVariant(serverCopy);
   const otherLocales = useMemo(() => locales.filter((l) => l.code !== locale).map((l) => l.code), [locales, locale]);
@@ -38,8 +34,6 @@ export function useTranslateOffer({ documentId, locale, locales, type, serverCop
       enabled: untranslated,
     })),
   });
-  // A locale "has content" only when its variant is NOT empty (an empty draft
-  // is nothing to translate from).
   const localesWithContent = otherLocales.filter((_, i) => !isEmptyVariant(probes[i]?.data));
   const sourceLocale = untranslated
     ? pickTranslateSource({ currentLocale: locale, defaultLocale, localesWithContent })
@@ -47,9 +41,6 @@ export function useTranslateOffer({ documentId, locale, locales, type, serverCop
   const sourceData = sourceLocale ? probes[otherLocales.indexOf(sourceLocale)]?.data : undefined;
   const canTranslate = !!sourceLocale && !!sourceData;
 
-  // Seed this locale from the default-locale version, AI-translating the text
-  // fields (text/markdown) + name; other fields (richtext, blocks, references…)
-  // are copied as a starting point. With no AI provider it only copies.
   const translate = useMutation({
     mutationFn: async () => {
       const src = sourceData;

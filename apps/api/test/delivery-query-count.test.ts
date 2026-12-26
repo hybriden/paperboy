@@ -3,20 +3,10 @@ import { nanoid } from "nanoid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * Delivery's round trips must not grow with the content. A page used to look
- * up every image, every shared block and every content type one query at a
- * time (68 queries for one real page, ~60 of them repeats); on a managed
- * database each is a network round trip, which is what made on-page editing
- * slow there. The lookups are now batched per level of the graph, so a page
- * with 25 images and 25 shared blocks costs the SAME number of queries as one
- * with 5 of each.
- */
 describe("delivery query count does not grow with the number of images and shared blocks", () => {
   let s: Suite;
   let queries = 0;
-  // Content type reads are left out: the per-process type cache re-reads a
-  // definition when another test file (running in parallel) writes one.
+  // Why: Parallel test files write content types, which makes the type cache re-read them and would skew the count.
   const counting = createDb(TEST_DB, { logger: { logQuery: (q) => { if (!/from "content_type"/.test(q)) queries++; } } });
 
   const page = async (n: number): Promise<string> => {
@@ -65,7 +55,6 @@ describe("delivery query count does not grow with the number of images and share
     const qSmall = await count(() => deliver(small));
     const qLarge = await count(() => deliver(large));
     expect(qLarge).toBe(qSmall);
-    // Headroom, not an exact pin: a handful of batched queries plus the path lookup.
     expect(qLarge).toBeLessThanOrEqual(20);
   });
 

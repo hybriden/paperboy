@@ -8,11 +8,6 @@ import { MarkdownEditor } from "./MarkdownEditor.js";
 import { ReferenceField } from "./ReferenceField.js";
 import { RichText } from "./RichText.js";
 
-/**
- * The editor for one field, whether it sits on a page or inside a block: ONE
- * switch over the field types, so a block's select honours `multiple` exactly
- * the way a page's does. Content areas stay with the callers — they recurse.
- */
 export function FieldControl({
   field,
   id,
@@ -27,11 +22,8 @@ export function FieldControl({
   id: string;
   value: unknown;
   onChange: (v: unknown) => void;
-  /** Fired when the editor leaves a text field, for edits that should land
-   *  once rather than per keystroke (deriving a form field's key from it). */
   onCommit?: (v: string) => void;
   disabled: boolean;
-  /** Installed types, for a select that lists page types (`optionsFromContentTypes`). */
   types: ContentTypeDef[];
   error?: string;
 }) {
@@ -89,10 +81,6 @@ function TextField({ id, field, text, invalid, disabled, onChange, onCommit }: {
 }
 
 function SelectField({ id, field, types, value, disabled, onChange }: { id: string; field: FieldDef; types: ContentTypeDef[]; value: unknown; disabled: boolean; onChange: (v: unknown) => void }) {
-  // optionsFromContentTypes: the dropdown reflects the INSTALLED page content
-  // types, not a hardcoded option list. The current value is always shown —
-  // even if its type is missing — so a misconfigured page is visible rather
-  // than silently blank.
   const options = field.optionsFromContentTypes
     ? (() => {
         const installed = types.filter((t) => t.kind === "page").map((t) => ({ value: t.name, label: t.displayName || t.name }));

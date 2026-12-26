@@ -1,10 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Pages get a URL segment automatically (CMS-12 style): derived from the name
- * at creation, uniquified among siblings, never overwriting an existing slug.
- */
 describe("auto-slug from page name", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -62,7 +58,6 @@ describe("auto-slug from page name", () => {
       payload: { slug: "my-own-segment", data: {} },
     });
     expect(explicit.json().slug).toBe("my-own-segment");
-    // Clear it explicitly, then save WITHOUT addressing the slug → backfilled.
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${page.documentId}?locale=en`,

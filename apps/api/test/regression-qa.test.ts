@@ -1,15 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Regression tests for bugs surfaced by the adversarial QA pass (2026-05-31):
- *  - HIGH: unpublish → data-only edit → republish wiped name/slug; unpublished
- *    content was not preview-visible.
- *  - MED: conditional 304 only worked on by-id (not by-slug / by-path).
- *  - LOW: revoking a non-existent delivery key returned 200 (false success).
- *  - LOW: populate>4 returned 422 instead of clamping.
- *  - GAP: SiteSettings global not seeded; no asset-delete route.
- */
 describe("QA regressions", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -33,7 +24,6 @@ describe("QA regressions", () => {
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(ed) });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/unpublish?locale=en`, headers: authHeaders(ed) });
 
-    // Data-only edit (no name/slug in the payload) must NOT reset them to Untitled/null.
     const edited = await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed), payload: { data: { heading: "Second" } } });
     expect(edited.statusCode).toBe(200);
     expect(edited.json().name).toBe("Keepme");
@@ -58,7 +48,6 @@ describe("QA regressions", () => {
   });
 
   it("conditional 304 works on by-id, by-slug AND by-path", async () => {
-    // Seeded Home is published with slug 'home' at path /home.
     const byId = await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${s.ids.homeId}?locale=en`, headers: pub });
     const etag = byId.headers.etag as string;
     expect(etag).toMatch(/^W\/"cv-/);
@@ -87,7 +76,7 @@ describe("QA regressions", () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/delivery/globals/SiteSettings?locale=en", headers: pub });
     expect(res.statusCode).toBe(200);
     expect(res.json().data.siteName).toBe("Paperboy");
-    expect(res.json().data.internalNote).toBeUndefined(); // private — never exposed
+    expect(res.json().data.internalNote).toBeUndefined();
   });
 
   it("an asset can be deleted (and deleting a missing one is 404)", async () => {
@@ -102,7 +91,6 @@ describe("QA regressions", () => {
     expect(up.statusCode).toBe(200);
     const id = up.json().documentId;
     expect((await s.app.inject({ method: "DELETE", url: `/api/v1/manage/assets/${id}`, headers: authHeaders(admin) })).statusCode).toBe(200);
-    // Gone from the list, and a second delete is a 404.
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/assets", headers: authHeaders(admin) });
     expect(list.json<Array<{ documentId: string }>>().some((a) => a.documentId === id)).toBe(false);
     expect((await s.app.inject({ method: "DELETE", url: `/api/v1/manage/assets/${id}`, headers: authHeaders(admin) })).statusCode).toBe(404);

@@ -5,26 +5,14 @@ import { contentVersion, locale, site } from "./schema.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { announceDeliveryChange } from "./webhooks.js";
 
-/** The enabled locale codes — what the coercion chokepoint may unwrap a {locale: value} map against. */
 export async function localeCodes(db: Database): Promise<string[]> {
   return (await listLocales(db)).map((l) => l.code);
 }
-
-/* -------------------------------- locales --------------------------------- */
 
 export async function listLocales(db: Database) {
   return db.select().from(locale).where(eq(locale.enabled, true)).orderBy(asc(locale.sortIndex));
 }
 
-/**
- * The locale a request means when it doesn't say — for `siteId` if given.
- *
- * Never a hardcoded "en" pivot: on a Norwegian instance that would scaffold blank
- * `en` drafts and make delivery without `?locale=` return nothing.
- *
- * Order: the site's own `defaultLocale` → the globally default locale → "en" as an
- * absolute last resort (a brand-new database before any locale row exists).
- */
 export async function resolveDefaultLocale(db: Database, siteId?: string): Promise<string> {
   if (siteId) {
     const rows = await db.select({ defaultLocale: site.defaultLocale }).from(site).where(eq(site.id, siteId)).limit(1);
@@ -35,13 +23,11 @@ export async function resolveDefaultLocale(db: Database, siteId?: string): Promi
   return rows[0]?.code ?? "en";
 }
 
-/** All locales incl. disabled — powers the Languages management view. */
 export async function listAllLocales(db: Database, ctx: AccessContext) {
   requirePermission(ctx, "contenttype.manage");
   return db.select().from(locale).orderBy(asc(locale.sortIndex));
 }
 
-// BCP-47-ish: a primary subtag plus optional region/script/variant subtags (e.g. "en", "nb", "en-US").
 const LOCALE_CODE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 
 async function assertFallback(db: Database, code: string, fallback: string | null): Promise<void> {
@@ -87,7 +73,6 @@ export async function updateLocale(
   if (!row) throw Errors.notFound("Language");
   if (patch.isDefault) {
     if (!row.enabled || patch.enabled === false) throw Errors.conflict("Enable this language before making it the default");
-    // Exactly one default: clear the old one and set the new one together.
     await db.transaction(async (tx) => {
       await tx.update(locale).set({ isDefault: false }).where(eq(locale.isDefault, true));
       await tx.update(locale).set({ isDefault: true }).where(eq(locale.code, code));
@@ -112,7 +97,6 @@ export async function updateLocale(
   if (patch.isDefault || Object.keys(updates).length) announceDeliveryChange(db, null, "locale");
 }
 
-/** Permanently remove a locale. Blocked for the default and for locales that hold content. */
 export async function deleteLocale(db: Database, ctx: AccessContext, code: string): Promise<void> {
   requirePermission(ctx, "contenttype.manage");
   const row = (await db.select().from(locale).where(eq(locale.code, code)).limit(1))[0];
@@ -121,18 +105,12 @@ export async function deleteLocale(db: Database, ctx: AccessContext, code: strin
   const used = await db.select({ id: contentVersion.id }).from(contentVersion).where(eq(contentVersion.locale, code)).limit(1);
   if (used[0]) throw Errors.conflict("This language has content — disable it instead of deleting");
   await db.transaction(async (tx) => {
-    // Drop dangling fallback pointers, then remove the locale itself.
     await tx.update(locale).set({ fallbackLocaleCode: null }).where(eq(locale.fallbackLocaleCode, code));
     await tx.delete(locale).where(eq(locale.code, code));
   });
   announceDeliveryChange(db, null, "locale");
 }
 
-/**
- * Walk a locale fallback chain (e.g. nb → en) from `code`, guarding against
- * cycles. Pure: callers load the locale rows however they like (delivery caches
- * them per request, this module queries fresh) so the walk itself can't drift.
- */
 export function localeChainFrom(
   locales: { code: string; fallbackLocaleCode: string | null }[],
   code: string,
@@ -149,7 +127,6 @@ export function localeChainFrom(
   return chain;
 }
 
-/** The locale fallback chain (e.g. nb → en), mirroring delivery's localeChain. */
 export async function localeFallbackChain(db: Database, loc: string): Promise<string[]> {
   return localeChainFrom(await db.select().from(locale), loc);
 }

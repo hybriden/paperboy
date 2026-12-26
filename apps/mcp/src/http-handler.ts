@@ -5,23 +5,14 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 
 export interface McpHttpDeps {
   httpPath: string;
-  /**
-   * Authenticate the request → the id of the user it acts as, or null to refuse.
-   * May reject (e.g. a DB error).
-   */
   authorize: (req: IncomingMessage) => Promise<string | null>;
-  /** The WWW-Authenticate value on a 401. With OAuth it names the resource metadata. */
   challenge?: string;
-  /** OAuth protected-resource metadata (RFC 9728), served at these paths. */
   resourceMetadata?: { paths: string[]; body: unknown };
-  /** A server for a new session; may throw an HttpError to refuse it (e.g. a bad ?toolsets=). */
   buildServer: (req: IncomingMessage) => McpServer;
   sessions: Map<string, StreamableHTTPServerTransport>;
-  /** Last-touched timestamp per session id, for the idle sweep. */
   lastSeen: Map<string, number>;
 }
 
-/** A request the client got wrong: answered with this status and message, not a 500. */
 export class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -36,26 +27,14 @@ const json = (res: ServerResponse, code: number, body: unknown, extra: Record<st
   res.end(JSON.stringify(body));
 };
 
-/**
- * The Streamable-HTTP request handler for the MCP server, extracted so it is
- * testable without booting the process. Every awaited step that can reject —
- * including the `bearerOk` auth check, which issues a DB query for non-boot
- * tokens — MUST run inside the try/catch so a transient fault degrades to a
- * sanitized 500 instead of escaping as an unhandledRejection (which, on this
- * long-lived remote process, can hang the client socket or tear the process down).
- */
+// Why: The auth check queries the database, so outside the try block a brief fault becomes an unhandled rejection.
 export function makeMcpHttpHandler(deps: McpHttpDeps) {
-  // Which user opened each session. A session id is not a credential: another
-  // user's valid token must not be able to drive it.
+  // Why: A session id is not a credential, so another user's valid token must not be able to drive the session.
   const owners = new Map<string, string>();
   async function continueSession(sid: string, principal: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const existing = deps.sessions.get(sid);
     if (!existing) {
-      // A session id we don't know: the process restarted, or the idle reaper
-      // closed it. The spec requires 404 here — it is the signal a client
-      // acts on to start a new session. Handing the request to a fresh
-      // transport instead answered 400 "Server not initialized", and clients
-      // (Claude among them) never recovered until the connector was re-added.
+      // Why: Clients only start a new session on a 404; answering 400 left them broken until the connector was added again.
       owners.delete(sid);
       json(res, 404, { jsonrpc: "2.0", error: { code: -32001, message: "Session not found — initialize a new session" }, id: null });
       return;
@@ -92,8 +71,6 @@ export function makeMcpHttpHandler(deps: McpHttpDeps) {
         await continueSession(sid, principal, req, res);
         return;
       }
-      // No known session → start a new one (the request must be `initialize`;
-      // the transport replies with the right JSON-RPC error otherwise).
       const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         enableJsonResponse: true,
@@ -124,13 +101,6 @@ export function makeMcpHttpHandler(deps: McpHttpDeps) {
   };
 }
 
-/**
- * Close sessions idle beyond `idleMs`, then evict oldest-seen down to
- * `maxSessions`. The Map is only pruned on a client's explicit DELETE
- * (transport.onclose), so a client that crashes without one would otherwise
- * leak a transport + McpServer forever on this long-lived process. Pure and
- * time-injected so it is unit-testable; the process runs it on an interval.
- */
 export function sweepIdleSessions<T extends { close?: () => unknown }>(
   sessions: Map<string, T>,
   lastSeen: Map<string, number>,
@@ -144,14 +114,12 @@ export function sweepIdleSessions<T extends { close?: () => unknown }>(
     try {
       void t?.close?.();
     } catch {
-      /* closing a dead transport must not throw the sweep */
+      // Why: Closing a dead transport must not stop the sweep.
     }
     sessions.delete(id);
     lastSeen.delete(id);
     closed++;
   };
-  // Deleting a Map entry during keys() iteration is spec-safe: the current key
-  // is not revisited and an unvisited deleted key is skipped — no snapshot needed.
   for (const id of sessions.keys()) {
     if (now - (lastSeen.get(id) ?? 0) > idleMs) drop(id);
   }

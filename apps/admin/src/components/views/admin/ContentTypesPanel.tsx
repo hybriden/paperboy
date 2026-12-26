@@ -13,8 +13,6 @@ import { InstantiateDialog } from "./InstantiateDialog.js";
 import { PanelShell } from "./PanelShell.js";
 import { KIND_TABS, kindCounts, type KindFilter, matchesKindFilter } from "./type-kinds.js";
 
-/* ----------------------------- Content model ------------------------------ */
-/** One-line usage summary: pages/globals → instances; blocks → shared + inline. */
 function usageLabel(kind: string, u: { items: number; inlineIn: number } | undefined): string {
   if (!u) return "Unused";
   if (kind === "block") {
@@ -38,13 +36,6 @@ export function ContentTypesPanel() {
   const [useAsIs, setUseAsIs] = useState<ContentTypeDef | null>(null);
 
   const all = types.data ?? [];
-  // Deep link from the dashboard ("content types without content"):
-  // #model:TypeName opens that type's editor once the list has loaded. The
-  // hash is consumed so closing the editor doesn't re-open it. Manage-gated:
-  // others land on the list itself.
-  // Read ONCE at mount — window.location is an external system, not a render
-  // input — then consumed during render as soon as the list can satisfy it, so
-  // the editor opens in the same paint as the list rather than a frame later.
   const [pendingModel, setPendingModel] = useState(() => {
     const name = /^#model:(.+)$/.exec(window.location.hash)?.[1];
     return name ? decodeURIComponent(name) : null;
@@ -54,7 +45,6 @@ export function ContentTypesPanel() {
     setPendingModel(null);
     if (t) setEditor({ mode: "edit", initial: t });
   }
-  // Rewriting the hash is a browser mutation, so that half stays an effect.
   useEffect(() => {
     if (pendingModel !== null) return;
     if (window.location.hash.startsWith("#model:")) {
@@ -70,7 +60,6 @@ export function ContentTypesPanel() {
       hint={`The data model editors fill in. Pages, blocks and globals stand on their own; PARTS only exist inside another type (a form’s fields), so they are never offered as general blocks. Public fields are exposed by the Delivery API.${canManage ? "" : " Read-only: your role can’t change content types."}`}
       action={canManage ? <button className="btn-subtle px-2 py-1 text-xs" onClick={() => setPicker(true)}><Icon.Plus width={14} height={14} /> New content type</button> : undefined}
     >
-      {/* Kind filter */}
       <div className="flex gap-1 border-b border-line px-3 py-2" role="tablist" aria-label="Filter by kind">
         {KIND_TABS.map((t) => (
           <button key={t.key} role="tab" aria-selected={kind === t.key}
@@ -123,8 +112,6 @@ export function ContentTypesPanel() {
           mode={editor.mode}
           initial={editor.initial}
           allTypes={all}
-          // Once usage has loaded, a type absent from the map has zero usage
-          // (deletable). undefined only while the query is still loading.
           usage={editor.initial && usage.isSuccess ? (usage.data[editor.initial.name] ?? { items: 0, inlineIn: 0 }) : undefined}
           open
           onOpenChange={(o) => !o && setEditor(null)}
@@ -139,9 +126,6 @@ function saveTemplateLabel(saving: boolean, overwriting: boolean): string {
   return overwriting ? "Update template" : "Save template";
 }
 
-/** "Save as template": copies the given live content type into the type-template
- *  collection under a (renameable) name. If that name is taken, offer to update
- *  the existing template from the type's current definition. */
 function SaveTemplateDialog({ type, onClose }: { type: ContentTypeDef; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -192,8 +176,6 @@ function SaveTemplateDialog({ type, onClose }: { type: ContentTypeDef; onClose: 
   );
 }
 
-/** "New content type" picker: start blank, or start from a template — either
- *  customised in the editor first, or created exactly as the recipe stands. */
 function NewTypeDialog({
   onBlank, onCustomize, onUseAsIs, onClose,
 }: {

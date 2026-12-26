@@ -18,30 +18,11 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { accessCtxOf, requireAuth, requireCsrf, userOf } from "../security.js";
 
-/**
- * OAuth 2.1 for the remote MCP server (the MCP authorization spec). The API is
- * the authorization server; the MCP server is the protected resource and points
- * clients here through its protected-resource metadata.
- *
- *  - Discovery: /.well-known/oauth-authorization-server (RFC 8414) and
- *    /.well-known/oauth-protected-resource[/mcp] (RFC 9728), at the ROOT of the
- *    public origin, which this process serves along with the admin.
- *  - Clients register themselves (RFC 7591) and use code + PKCE (S256 only).
- *  - The authorization endpoint is the admin's /oauth/authorize page: it reuses
- *    the admin's own login (and 2FA) and shows the consent screen, including the
- *    site picker. It calls the two session endpoints below.
- *  - The token, registration and revocation endpoints carry no cookie and grant
- *    any origin (a browser-based MCP client calls them directly).
- */
-
 export interface OAuthConfig {
-  /** The issuer and base of the endpoints — the public origin (plus any path). */
   issuer: string;
-  /** The MCP endpoint's public URL — the only resource tokens are issued for. */
   resource: string;
 }
 
-/** Normalise a configured URL: absolute, no trailing slash. */
 export function oauthConfigFrom(env: { PUBLIC_URL?: string; MCP_PUBLIC_URL?: string; CORS_ORIGIN: string }): OAuthConfig {
   const clean = (name: string, v: string): string => {
     let url: URL;
@@ -74,14 +55,12 @@ function sendOAuthError(reply: FastifyReply, err: unknown): FastifyReply {
   throw err;
 }
 
-/** A body's string fields only: a JSON body may send anything, and a non-string value is as good as absent. */
 function stringFields(body: unknown): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(body && typeof body === "object" ? body : {}).filter(([, v]) => typeof v === "string"));
 }
 
-/** client_secret_basic (RFC 6749 §2.3.1): form-encoded id and secret, split at the FIRST colon. */
 export function basicCredentials(header: string | undefined): { clientId: string; clientSecret: string } | null {
-  // \S+ (base64 has no whitespace) can't overlap \s+, so a near-miss stays linear.
+  // Why: Letting the two groups overlap on whitespace makes the regex backtrack on a near miss.
   const encoded = /^Basic\s+(\S+)\s*$/i.exec(header ?? "")?.[1];
   if (!encoded) return null;
   const pair = Buffer.from(encoded, "base64").toString("utf8");
@@ -93,14 +72,12 @@ export function basicCredentials(header: string | undefined): { clientId: string
   }
 }
 
-/** The redirect back to the client, carrying `state` untouched. */
 function clientRedirect(redirectUri: string, params: Record<string, string | undefined>): string {
   const url = new URL(redirectUri);
   for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, v);
   return url.toString();
 }
 
-/** Public OAuth endpoints: any origin, no credentials (they never read a cookie). */
 function openCors(reply: FastifyReply): void {
   reply.header("Access-Control-Allow-Origin", "*");
   reply.header("Access-Control-Allow-Headers", "authorization, content-type, mcp-protocol-version");
@@ -112,7 +89,6 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
   const { issuer, resource } = opts.config;
   const open = { cors: false };
 
-  // The token and revocation endpoints are form-encoded (RFC 6749 §4.1.3).
   app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => {
     done(null, Object.fromEntries(new URLSearchParams(body.toString())));
   });
@@ -142,7 +118,6 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
       openCors(reply);
       return reply.send(body);
     });
-  // Clients probe more than one documented location; answer each.
   serve("/.well-known/oauth-authorization-server", metadata);
   serve("/.well-known/openid-configuration", metadata);
   serve("/.well-known/oauth-protected-resource", resourceMetadata);
@@ -194,7 +169,6 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
       reply.header("Cache-Control", "no-store");
       const body = stringFields(req.body);
       try {
-        // client_secret_basic: the client authenticates in the Authorization header.
         const basic = basicCredentials(req.headers.authorization);
         const clientId = basic ? basic.clientId : body.client_id;
         const clientSecret = basic ? basic.clientSecret : body.client_secret;
@@ -218,13 +192,10 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
   app.post("/api/v1/oauth/revoke", { schema: { hide: true }, config: { ...open, rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
     openCors(reply);
     const token = stringFields(req.body).token;
-    // RFC 7009 §2.2.1: a missing token is invalid_request; an unknown one is still 200.
     if (!token) return reply.code(400).send({ error: "invalid_request", error_description: "token is required" });
     await revokeOAuthToken(app.db, token);
     return reply.code(200).send({});
   });
-
-  /* ---- consent (the admin's /oauth/authorize page; session-authenticated) ---- */
 
   app.get(
     "/api/v1/oauth/authorize/request",
@@ -285,8 +256,6 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
       }
     },
   );
-
-  /* ---- connected apps (Settings → Connected apps; everyone's under Agent access) ---- */
 
   app.get(
     "/api/v1/manage/oauth-grants",

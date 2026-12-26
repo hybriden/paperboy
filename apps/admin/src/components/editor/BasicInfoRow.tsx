@@ -17,11 +17,6 @@ interface BasicInfoRowProps {
   onShowReferences: () => void;
 }
 
-/**
- * Basic-info row — one slim line (name + URL chip + type) so the canvas
- * and preview get the vertical space. Slug/nav settings live in the
- * URL chip's popover.
- */
 export function BasicInfoRow({ form, type, patch, canEdit, usage, onShowReferences }: BasicInfoRowProps) {
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-canvas px-4 py-2">
@@ -72,11 +67,6 @@ function UrlSettings({ form, patch, canEdit }: { form: ContentDetail; patch: Doc
   );
 }
 
-/**
- * Orientation for a shared block: where does it actually appear? The
- * full list (with fields) stays in the Used on… dialog; this line
- * answers the question without a click — and names go to the page.
- */
 function UsedOnLine({ usage, onShowReferences }: { usage: Usage; onShowReferences: () => void }) {
   const navigate = useNavigate();
   if (usage.length === 0) return <span className="shrink-0 text-xs text-muted">not placed on any page yet</span>;

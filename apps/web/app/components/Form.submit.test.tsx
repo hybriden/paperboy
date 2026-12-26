@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FormSpec } from "@paperboycms/client";
 import { Form, type FormProps } from "./Form";
 
-// Interactive behaviour (a real submit, a real failed response) — SSR markup
-// can't exercise it, so this file runs in a DOM.
 const spec: FormSpec = {
   title: "Contact",
   fields: [
@@ -48,8 +46,6 @@ const submit = (form: HTMLFormElement) =>
 
 describe("Form — submit", () => {
   it("sends ONE idempotency key per form instance, and mints a new one after success", async () => {
-    // The action minted a fresh key per invocation, so a retry of the same
-    // attempt never deduplicated — the opposite of what the key is for.
     const mint = vi.spyOn(crypto, "randomUUID");
     const action = vi.fn().mockResolvedValueOnce(rejected).mockResolvedValueOnce(rejected).mockResolvedValueOnce(accepted);
     const form = await mount(action);
@@ -63,12 +59,10 @@ describe("Form — submit", () => {
     expect(mint).toHaveBeenCalledTimes(1);
 
     await submit(form);
-    expect(mint).toHaveBeenCalledTimes(2); // success → the next submission is a new one
+    expect(mint).toHaveBeenCalledTimes(2);
   });
 
   it("marks a failed radio question invalid on a radiogroup — the one role that supports aria-invalid", async () => {
-    // aria-invalid sat on the bare fieldset (role group), which ARIA 1.2 does not
-    // support; nor does `radio`. `radiogroup` does.
     const form = await mount(vi.fn().mockResolvedValue(rejected));
     await submit(form);
     const fieldset = container.querySelector("fieldset")!;

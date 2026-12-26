@@ -2,13 +2,6 @@ import { MAX_LIST_ITEMS, createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * An unpaginated list resolves EVERY item of a type — populate graph and SEO
- * block each — so with no `limit` one public request could pull thousands of
- * documents through the chokepoint. There is deliberately no default page size
- * (that would silently truncate deployed frontends); instead a hard cap refuses
- * the request with the recipe, and pagination reports the total on every page.
- */
 describe("delivery list cap", () => {
   let s: Suite;
   const raw = createDb(TEST_DB);
@@ -17,7 +10,6 @@ describe("delivery list cap", () => {
 
   beforeAll(async () => {
     s = await setupApi();
-    // Straight SQL: N published ArticlePages in the default site, no per-item API cost.
     await raw.sql`
       INSERT INTO content_item (document_id, type, kind, parent_id, sort_index, section_id, site_id)
       SELECT 'cap' || i, 'ArticlePage', 'page', NULL, i, 'cap' || i, 'site_default' FROM generate_series(1, ${N}) AS i`;

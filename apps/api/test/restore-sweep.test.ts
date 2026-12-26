@@ -2,13 +2,6 @@ import { type AccessContext, createContent, getAccessContext, listTrash, restore
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, login, setupApi } from "./helpers.js";
 
-/**
- * S2-M8: softDelete excludes already-trashed descendants (they keep their own
- * earlier deletedAt), but restoreContent walked children unconditionally and
- * cleared deletedAt on the whole subtree — so restoring a parent resurrected a
- * child that had been trashed in a SEPARATE, earlier sweep. Restore must be scoped
- * to descendants sharing the parent's sweep timestamp.
- */
 describe("restoreContent only restores the parent's own trash sweep", () => {
   let s: Suite;
   let ctx: AccessContext;
@@ -27,14 +20,14 @@ describe("restoreContent only restores the parent's own trash sweep", () => {
     const parent = (await createContent(s.app.db, ctx, { type: "ArticlePage", locale: "en", name: "Trash Parent", parentId: null })).documentId;
     const child = (await createContent(s.app.db, ctx, { type: "ArticlePage", locale: "en", name: "Trash Child", parentId: parent })).documentId;
 
-    await softDelete(s.app.db, ctx, child); // sweep 1: just the child
-    await new Promise((r) => setTimeout(r, 10)); // guarantee a distinct sweep timestamp
-    await softDelete(s.app.db, ctx, parent); // sweep 2: just the parent (child already trashed → excluded)
+    await softDelete(s.app.db, ctx, child);
+    await new Promise((r) => setTimeout(r, 10)); // Why: Restore tells the two sweeps apart by deletedAt, so their timestamps must differ.
+    await softDelete(s.app.db, ctx, parent);
 
     await restoreContent(s.app.db, ctx, parent);
 
     const trashed = (await listTrash(s.app.db, ctx)).map((t) => t.documentId);
-    expect(trashed).toContain(child); // earlier-sweep child must remain trashed
-    expect(trashed).not.toContain(parent); // parent restored
+    expect(trashed).toContain(child);
+    expect(trashed).not.toContain(parent);
   });
 });

@@ -30,22 +30,14 @@ function apply(resolved: Resolved) {
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [choice, setChoiceState] = useState<ThemeChoice>(storedChoice);
-  // The OS preference is the only genuinely external input, so THAT is the
-  // state and the resolved theme is derived from it. The old shape recomputed
-  // the same value inside an effect and setResolved() it — a render whose only
-  // job was to start another render.
   const [systemDark, setSystemDark] = useState(systemPrefersDark);
   const systemTheme: Resolved = systemDark ? "dark" : "light";
   const resolved: Resolved = choice === "system" ? systemTheme : choice;
 
-  // Painting the attribute IS a side effect, so it stays one.
   useEffect(() => {
     apply(resolved);
   }, [resolved]);
 
-  // One listener for the app's lifetime, updating state from the EVENT. It runs
-  // even on an explicit light/dark choice, which costs nothing and means the
-  // value is already current if the user switches back to "system".
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => setSystemDark(mq.matches);

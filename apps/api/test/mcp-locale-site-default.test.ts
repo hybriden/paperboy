@@ -2,18 +2,6 @@ import { createDb, createContent, getAccessContext, resolveRequestedLocale, upda
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * `resolveRequestedLocale` decides the locale for EVERY locale-less MCP write
- * (apps/mcp/src/session.ts `locFor`) and for the AI agent's tools. It read only
- * `locale.isDefault` — never `site.defaultLocale` — so on a site configured for `nb`
- * while the global default was still `en`, a write with no `locale` resolved to `en`
- * and forked a phantom `en` branch.
- *
- * That is precisely the 2026-06-07 incident this function was written to prevent
- * (tags/publishDate landed in a near-empty `en` draft; the `nb` article shipped
- * without them), reintroduced one level up — the HTTP routes were fixed to use
- * `resolveDefaultLocale` while this resolver was not.
- */
 describe("resolveRequestedLocale honours the document's own site default", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -37,7 +25,6 @@ describe("resolveRequestedLocale honours the document's own site default", () =>
     await raw.sql.end();
   });
 
-  /** An AccessContext scoped to the nb site, as the MCP would carry. */
   async function nbCtx() {
     const users = (await raw.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test'`) as unknown as {
       id: string;
@@ -45,17 +32,10 @@ describe("resolveRequestedLocale honours the document's own site default", () =>
     return { ...(await getAccessContext(raw.db, users[0].id, nbSiteId)), via: "mcp" as const };
   }
 
-  /**
-   * A BILINGUAL document is the case that actually discriminates. With a single
-   * variant the function's "sole locale" fallback already returns it, so the site
-   * default never gets consulted — a single-variant test passes either way (verified).
-   * With both nb and en present, the old code returned the GLOBAL default (en); the
-   * site's own default must win.
-   */
+  // Why: With a single variant the sole-locale fallback hides the bug, so the page needs both nb and en.
   async function bilingualPage(name: string): Promise<string> {
     const ctx = await nbCtx();
     const page = await createContent(raw.db, ctx, { type: "ArticlePage", parentId: null, locale: "nb", name });
-    // Add an en variant too, so both branches exist.
     await updateContent(raw.db, ctx, page.documentId, "en", { data: { heading: `${name} (en)` } });
     const codes = (await raw.sql`
       SELECT DISTINCT locale FROM content_version WHERE document_id = ${page.documentId} ORDER BY locale

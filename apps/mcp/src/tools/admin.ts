@@ -21,7 +21,6 @@ const ROLES_ARG = z.array(RoleName).describe("Admin = everything; Editor = all c
 const SECTIONS_ARG = z.array(z.string()).optional().describe("documentIds of top-level pages this user is limited to (its subtree). Omit or [] for the whole site.");
 
 export function registerAdminTools(): void {
-  /* ---------------------------- platform admin --------------------------- */
   tool("list_users", "user.manage", "List every CMS user account (admin editors, not website visitors), oldest first, all in one call (no paging): id, email, name, roles, section scopes, locked flag and createdAt. Users are shared by every site. Requires user.manage (Admin). Use an id from here with update_user or delete_user; to add someone, create_user.", {}, () => {
     requireCrossSiteToken("Listing users");
     return listUsers(db, ctx());

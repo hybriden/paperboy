@@ -1,10 +1,3 @@
-# Paperboy first-run setup (Windows / PowerShell) — generates .env with unique secrets.
-#
-# PowerShell twin of scripts/setup.sh, because the README's "Super-simple setup
-# (Windows)" walkthrough runs in PowerShell where a shell script won't work.
-# See setup.sh for why generating these values is required rather than optional.
-#
-# Safe to re-run: an existing .env is never overwritten.
 $ErrorActionPreference = 'Stop'
 
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -16,14 +9,7 @@ if (Test-Path '.env') {
 }
 
 function New-RandomHex([int]$Bytes) {
-  # RNGCryptoServiceProvider, NOT RandomNumberGenerator::Fill(Span<byte>): Fill is a
-  # .NET Core 2.1+/.NET 5+ static, and the README tells beginners to open
-  # "powershell" — which on Windows is PowerShell 5.1 on .NET Framework 4.x, where
-  # that overload does not exist. With $ErrorActionPreference='Stop' the script would
-  # abort before writing .env, and `docker compose up -d` would then inject the
-  # placeholder secrets the API refuses to boot on: exactly the crash-loop this
-  # script exists to prevent, on the one platform with a dedicated walkthrough.
-  # RNGCryptoServiceProvider works on both 5.1 and 7+.
+  # Why: RandomNumberGenerator::Fill does not exist in PowerShell 5.1, and the script would stop before writing .env.
   $buffer = New-Object byte[] $Bytes
   $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
   try { $rng.GetBytes($buffer) } finally { $rng.Dispose() }
@@ -61,9 +47,7 @@ COOKIE_SECURE=false
 ALLOW_INSECURE_COOKIES=true
 CORS_ORIGIN=http://localhost:8090
 "@
-# UTF-8 (an admin email may not be ASCII) WITHOUT a BOM: PowerShell 5.1's
-# `-Encoding utf8` prepends one, which compose's .env parser does not strip, and
-# `utf8NoBOM` only exists in PowerShell 6+. .NET writes BOM-less on both.
+# Why: PowerShell 5.1's utf8 encoding adds a BOM, which compose does not strip from .env.
 [System.IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), $envFile, (New-Object System.Text.UTF8Encoding $false))
 
 Write-Host "OK: wrote .env with generated secrets."

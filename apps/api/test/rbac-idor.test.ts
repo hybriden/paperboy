@@ -34,7 +34,7 @@ describe("RBAC + object-level authorization (IDOR defense)", () => {
     const res = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
-      headers: { cookie: ed.cookie, origin: "http://localhost:8090" }, // no x-csrf-token
+      headers: { cookie: ed.cookie, origin: "http://localhost:8090" },
       payload: { type: "ArticlePage", locale: "en", name: "x" },
     });
     expect(res.statusCode).toBe(403);
@@ -43,7 +43,6 @@ describe("RBAC + object-level authorization (IDOR defense)", () => {
 
   it("Author scoped to Author Zone CANNOT access Home (IDOR / out-of-scope) — 403 not 404", async () => {
     const a = await login(s.app, "author@paperboy.test", "Author!Passw0rd");
-    // In scope: author zone is readable.
     const inScope = await s.app.inject({
       method: "GET",
       url: `/api/v1/manage/content/${s.ids.authorZoneId}?locale=en`,
@@ -51,7 +50,6 @@ describe("RBAC + object-level authorization (IDOR defense)", () => {
     });
     expect(inScope.statusCode).toBe(200);
 
-    // Out of scope: Home belongs to a different section -> denied.
     const outOfScope = await s.app.inject({
       method: "GET",
       url: `/api/v1/manage/content/${s.ids.homeId}?locale=en`,
@@ -59,7 +57,6 @@ describe("RBAC + object-level authorization (IDOR defense)", () => {
     });
     expect(outOfScope.statusCode).toBe(403);
 
-    // And the Home node is filtered out of the Author's tree entirely.
     const tree = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie: a.cookie } });
     const docIds = tree.json<Array<{ documentId: string }>>().map((n) => n.documentId);
     expect(docIds).toContain(s.ids.authorZoneId);

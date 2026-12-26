@@ -4,13 +4,6 @@ import { loadEnv } from "../src/env.js";
 import { type EmbeddedMcp, startEmbeddedMcp } from "../src/mcp-embedded.js";
 import { ORIGIN, type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * MCP_EMBEDDED: a one-container host (App Service) has no second service for
- * the MCP server, so the API runs it as a child and forwards /mcp to it. These
- * drive the REAL apps/mcp server through the API's /mcp, the way a remote MCP
- * client reaches it.
- */
-
 async function freePort(): Promise<number> {
   const srv = createServer();
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
@@ -19,7 +12,6 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** POST /mcp with no credential until the MCP server answers (502 = not up yet). */
 async function waitForMcp(base: string): Promise<Response> {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
@@ -70,8 +62,6 @@ describe("embedded MCP server behind /mcp", () => {
     const crashed = mcp.current()!;
     crashed.kill("SIGKILL");
     await new Promise((r) => crashed.once("exit", r));
-    // The crash took the server down: nothing may keep answering (an orphaned
-    // grandchild once did, holding the port and hanging the test runner).
     const down = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     expect(down.status).toBe(502);
     const deadline = Date.now() + 10_000;

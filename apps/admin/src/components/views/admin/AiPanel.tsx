@@ -7,28 +7,24 @@ import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 import { UNDECRYPTABLE_KEY } from "./undecryptable-key.js";
 
-/* ----------------------------- AI assistant ------------------------------- */
 const PROVIDER_LABELS: Record<AiProviderName, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI-compatible" };
 const MODEL_EXAMPLE: Record<AiProviderName, string> = { anthropic: "claude-haiku-4-5-20251001", openai: "gpt-4o-mini" };
 
-/** null = untouched (shows the saved value). */
 interface AiDraft {
   apiKey: string;
   provider: AiProviderName | null;
   model: string | null;
   baseUrl: string | null;
-  /** "" = the provider's default. */
   effort: AiReasoningEffortName | "" | null;
 }
 
 const UNTOUCHED: AiDraft = { apiKey: "", provider: null, model: null, baseUrl: null, effort: null };
 
-/** What a save sends: undefined = unchanged, null = cleared. */
 function aiConfigInput({ apiKey, provider, model, baseUrl, effort }: AiDraft): Parameters<typeof api.setAiConfig>[0] {
   const cleared = (value: string | null) => (value === null ? undefined : value.trim() || null);
   return {
-    provider: provider ?? undefined, // untouched = unchanged
-    apiKey: apiKey.trim() || undefined, // blank = keep current
+    provider: provider ?? undefined,
+    apiKey: apiKey.trim() || undefined,
     model: cleared(model),
     baseUrl: cleared(baseUrl),
     reasoningEffort: effort === null ? undefined : effort || null,
@@ -39,15 +35,12 @@ const providerOf = (draft: AiDraft, status: AiConfigStatus | undefined): AiProvi
 
 const providerChanged = (draft: AiDraft, status: AiConfigStatus | undefined): boolean => draft.provider !== null && draft.provider !== status?.provider;
 
-/** The typed value, else the saved one, which belongs to the saved provider only. */
 function savedUnlessSwitched(draft: AiDraft, status: AiConfigStatus | undefined, key: "model" | "baseUrl"): string {
   return draft[key] ?? (providerChanged(draft, status) ? "" : (status?.[key] ?? ""));
 }
 
 function keyPlaceholder(draft: AiDraft, status: AiConfigStatus | undefined): string {
   if (!status?.configured || providerChanged(draft, status)) return providerOf(draft, status) === "openai" ? "sk-…" : "sk-ant-…";
-  // A stored key is bound to its base URL server-side: moving the URL without
-  // re-entering the key clears it (it must never reach a host it wasn't saved for).
   const baseUrlChanged = draft.baseUrl !== null && (trimTrailingSlashes(draft.baseUrl.trim()) || null) !== status.baseUrl;
   return baseUrlChanged ? "re-enter the key for the new base URL" : "•••••••• (leave blank to keep)";
 }
@@ -83,7 +76,6 @@ interface AiFieldsProps {
   onChange: (p: Partial<AiDraft>) => void;
 }
 
-/** What only an OpenAI-compatible endpoint has. */
 function EndpointFields({ status, draft, onChange }: AiFieldsProps) {
   return (
     <>
@@ -190,8 +182,6 @@ export function AiPanel() {
     },
     onError: (e) => toast.error("Couldn’t clear", (e).message),
   });
-  // A REAL model roundtrip through the saved config — key presence alone can't
-  // catch a wrong base URL or model name (the usual OpenAI-compatible misconfigs).
   const test = useMutation({
     mutationFn: () => api.aiTest(),
     onSuccess: (r) =>
@@ -200,9 +190,6 @@ export function AiPanel() {
         : toast.error("AI test failed", r.message ?? "Unknown error"),
     onError: (e) => toast.error("Couldn’t check", (e).message),
   });
-  // Probe the endpoint's model catalog (through the SAVED config, like Test) and
-  // feed it into a datalist under the Model field — typing filters the list, so
-  // an OpenRouter-scale catalog (hundreds of models) is searchable in place.
   const [models, setModels] = useState<string[] | null>(null);
   const fetchModels = useMutation({
     mutationFn: () => api.aiModels(),
@@ -226,9 +213,6 @@ export function AiPanel() {
           <span className="text-muted">{aiStatusText(status)}</span>
         </div>
         <form className="space-y-1.5" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-          {/* The hint lives BELOW the row: a hint inside one label of an
-              items-end row makes that column taller and knocks every sibling
-              (labels, inputs, buttons) out of line. */}
           <div className="flex flex-wrap items-end gap-3">
             <AiFields status={status} draft={draft} onChange={patch} models={models} onProviderChange={() => setModels(null)} />
             <button className="btn-primary" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save"}</button>

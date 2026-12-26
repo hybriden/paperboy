@@ -6,11 +6,6 @@ import { type AccessContext, requirePermission } from "./scope.js";
 import { getSiteById } from "./sites.js";
 import { mcpToken, users } from "./schema.js";
 
-/**
- * MCP access tokens. A token authenticates the MCP server AS a Paperboy user, so
- * it inherits that user's roles/section scopes — instead of embedding a password.
- * Stored sha-256-hashed; the secret is shown once at creation; revocable.
- */
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export async function createMcpToken(
@@ -21,16 +16,14 @@ export async function createMcpToken(
   requirePermission(ctx, "user.manage");
   const u = await db.select({ id: users.id }).from(users).where(eq(users.id, input.userId)).limit(1);
   if (!u[0]) throw Errors.badRequest("Unknown user");
-  // `undefined` means "the site this was minted in" (the deny-by-default the
-  // admin sends); an explicit null is the deliberate cross-site token.
+  // Why: Left out means the site it was minted in; only an explicit null gives access to every site.
   const siteId = input.siteId === undefined ? ctx.siteId : input.siteId;
   if (siteId !== null && !(await getSiteById(db, siteId))) throw Errors.badRequest(`Unknown site '${siteId}'`);
-  const token = `mcp_${randomBytes(32).toString("base64url")}`; // 256-bit
+  const token = `mcp_${randomBytes(32).toString("base64url")}`;
   await db.insert(mcpToken).values({ name: input.name, tokenHash: sha256(token), tokenPrefix: "mcp_", userId: input.userId, siteId });
   return { token };
 }
 
-/** List MCP tokens (metadata only — never the secret). */
 export async function listMcpTokens(db: Database, ctx: AccessContext) {
   requirePermission(ctx, "user.manage");
   const rows = await db
@@ -69,21 +62,12 @@ export async function revokeMcpToken(db: Database, ctx: AccessContext, id: numbe
   if (!updated[0]) throw Errors.notFound("MCP token");
 }
 
-/**
- * What the database knows about a presented token.
- *
- * "revoked" and "unknown" both mean "don't authenticate", but the MCP server has
- * to tell them apart: it may be booted with an env-only MCP_TOKEN that has no row
- * at all ("unknown", and legitimately usable), while a token that DOES have a row
- * and was revoked in Settings → Agent access must stop working immediately — even if it is
- * the same string the process booted with.
- */
+// Why: Revoked and unknown must differ: a server may boot with a token that has no row, but a revoked one must stop at once.
 export type McpTokenState =
   | { state: "active"; userId: string; siteId: string | null }
   | { state: "revoked"; userId: string; siteId: string | null }
   | { state: "unknown"; userId: null; siteId: null };
 
-/** Look a token up without authenticating it. Does not touch last-used. */
 export async function mcpTokenState(db: Database, token: string): Promise<McpTokenState> {
   if (!token || !token.startsWith("mcp_")) return { state: "unknown", userId: null, siteId: null };
   const rows = await db.select().from(mcpToken).where(eq(mcpToken.tokenHash, sha256(token))).limit(1);
@@ -94,13 +78,6 @@ export async function mcpTokenState(db: Database, token: string): Promise<McpTok
     : { state: "active", userId: row.userId, siteId: row.siteId };
 }
 
-/**
- * Authenticate a token → the user it acts as and the site it is confined to
- * (`siteId: null` = every site), or null. Updates last-used.
- *
- * Shaped like `verifyDeliveryKey`, which returns `{type, siteId}` for the same
- * reason: the credential, not the caller, decides which site it can reach.
- */
 export async function verifyMcpToken(
   db: Database,
   token: string,

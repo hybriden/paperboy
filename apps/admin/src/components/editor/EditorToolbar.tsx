@@ -46,7 +46,6 @@ export function EditorToolbar(props: EditorToolbarProps) {
         <SaveIndicator state={props.saveState} />
       </div>
 
-      {/* Language selector */}
       <label className="ml-2 flex items-center gap-1.5 text-sm text-muted">
         <Icon.Globe width={16} height={16} />
         <select
@@ -67,9 +66,6 @@ export function EditorToolbar(props: EditorToolbarProps) {
         )}
         <ActionsMenu canCreate={canCreate} canDelete={user.permissions.includes("content.delete")} actions={actions} dialogs={dialogs} confirm={confirm} />
         {!mobile && <ViewSwitch editorView={props.editorView} borrowsPage={props.borrowsPage} />}
-        {/* The state and the button that changes it are ONE decision, so they sit
-            together. This pill used to live at the far left of the toolbar,
-            ~900px from Publish. */}
         <StatusPill form={form} />
         {user.permissions.includes("content.publish") && (
           <PublishControls
@@ -105,8 +101,6 @@ function StatusPill({ form }: { form: ContentDetail }) {
 function AssistantMenu({ assistant, canCreate, onBrief }: { assistant: WritingAssistant; canCreate: boolean; onBrief: () => void }) {
   return (
     <Menu>
-      {/* The writing assistant polishes copy, writes headlines and
-          standfirsts, and drafts on a brief. */}
       <MenuTrigger className="btn-subtle" aria-label="Writing assistant" disabled={assistant.isPending}>
         <Icon.Edit width={14} height={14} aria-hidden /> <span className="hidden min-[1500px]:inline">{assistant.isPending ? "Working…" : "Writing assistant"}</span>
       </MenuTrigger>

@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/** Audit log: server-side filters (action prefix, documentId, time range) + cursor paging. */
 describe("audit log filters + paging", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -9,7 +8,6 @@ describe("audit log filters + paging", () => {
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // Generate a few audit entries of different kinds.
     for (let i = 0; i < 3; i++) {
       const r = await s.app.inject({
         method: "PUT",
@@ -50,7 +48,7 @@ describe("audit log filters + paging", () => {
     expect(page1).toHaveLength(2);
     const page2 = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?limit=2&before=${page1[1].id}`, headers: authHeaders(admin) })).json<Array<{ id: number }>>();
     const ids = [...page1, ...page2].map((r) => r.id);
-    expect(new Set(ids).size).toBe(ids.length); // no overlap
-    expect([...ids].sort((a, b) => b - a)).toEqual(ids); // newest first
+    expect(new Set(ids).size).toBe(ids.length);
+    expect([...ids].sort((a, b) => b - a)).toEqual(ids);
   });
 });

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createClient, PaperboyError, renderRichText } from "./index.js";
 
-// Minimal Response-like stub for the SDK's fetch usage.
 function ok(body: unknown, etag?: string) {
   return {
     status: 200,
@@ -18,7 +17,7 @@ describe("client SDK fixes (S2-L4, S2-L3, S2-M5)", () => {
       content: [{ type: "heading", attrs: { level: "abc" }, content: [{ type: "text", text: "x" }] }],
     });
     expect(html).not.toContain("hNaN");
-    expect(html).toContain("<h2>"); // falls back to level 2
+    expect(html).toContain("<h2>");
   });
 
   it("S2-L3: an explicit empty-string filter value is sent, not silently dropped", async () => {
@@ -32,10 +31,6 @@ describe("client SDK fixes (S2-L4, S2-L3, S2-M5)", () => {
     expect(captured).toContain("data.status=");
   });
 
-  // A frontend posts forms from its SERVER, so every visitor arrived from one
-  // address: the per-IP submit limit was the whole site's limit, and a form
-  // set to store the IP stored the frontend's. The visitor's address rides in
-  // X-Forwarded-For, which the CMS honours from a peer TRUST_PROXY trusts.
   it("submitForm forwards the visitor's address, and only an address", async () => {
     const sent: Array<Record<string, string>> = [];
     const fetch = (async (_url: string, init: { headers: Record<string, string> }) => {
@@ -57,17 +52,16 @@ describe("client SDK fixes (S2-L4, S2-L3, S2-M5)", () => {
     }) as unknown as typeof globalThis.fetch;
     const client = createClient({ baseUrl: "http://x", key: "pk_live_x", etagCache: true, fetch });
 
-    await client.getById("doc-0"); // caches the oldest entry
-    for (let i = 1; i <= 600; i++) await client.getById(`doc-${i}`); // flood past the 500 cap
+    await client.getById("doc-0");
+    for (let i = 1; i <= 600; i++) await client.getById(`doc-${i}`);
     seen.length = 0;
-    await client.getById("doc-0"); // re-request the oldest
-    expect(seen[0]?.ifNoneMatch).toBeUndefined(); // evicted → no conditional header sent
+    await client.getById("doc-0");
+    expect(seen[0]?.ifNoneMatch).toBeUndefined();
   });
 });
 
 describe("client SDK fixes (0.4.1)", () => {
   it("keeps fetchInit.headers given as a Headers instance or an entries array, alongside the auth header", async () => {
-    // `{ ...(headers as Record) }` spread a Headers instance / a [k, v][] to {}.
     const seen: HeadersInit[] = [];
     const fetch = (async (_url: string, init: { headers: HeadersInit }) => {
       seen.push(init.headers);

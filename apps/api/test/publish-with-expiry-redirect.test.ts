@@ -1,12 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * "Publish now, with an expiry" (MCP publish_content {expireAt}, or /schedule
- * with a publishAt that is now) promoted the draft without URL tracking: a
- * page whose draft changed its slug went live at the new URL and left no
- * automatic 301, so the old URL just died.
- */
 describe("publishing now with an expiry records the URL change", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;

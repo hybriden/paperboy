@@ -2,24 +2,6 @@ import { describe, expect, it } from "vitest";
 import { type FieldDef, coerceFieldValue, dataSchemaFor, type ContentTypeDef } from "@paperboy/shared";
 import { SCRIPT_SCHEME, SCRIPT_URL } from "./script-url.js";
 
-/**
- * Richtext link marks and image srcs must be scheme-checked AT THE WRITE CHOKEPOINT.
- *
- * The structured `link` field already rejects `javascript:`/`data:` via SAFE_HREF, on
- * the stated rule "rejected at the WRITE chokepoint, not patched at render". Richtext
- * was exempt: the sanitizer filtered marks by TYPE only and never looked at
- * `attrs.href`, and an image node was kept if `src` was any non-empty string.
- *
- * So a `javascript:` link survived the write and was served verbatim by the PUBLIC
- * Delivery API. The only defence was `rtSafeHref` inside @paperboycms/client — one
- * consumer. Every customer who renders the TipTap JSON themselves (Astro `set:html`,
- * Vue, `generateHTML` — all documented integration paths) shipped live stored XSS,
- * reachable by the lowest content role and by any prompt-injected agent.
- *
- * Note the Markdown path is an equally good carrier: `[x](javascript:…)` is converted
- * to a link mark by the same chokepoint, so `set_field`, AI-generated copy and
- * translation all reach it.
- */
 const richtext: FieldDef = {
   name: "body",
   displayName: "Body",
@@ -42,7 +24,6 @@ const linked = (text: string, href: string) => ({
   content: [{ type: "text", text, marks: [{ type: "link", attrs: { href } }] }],
 });
 
-/** Every link mark surviving the chokepoint, at any depth. */
 function linkHrefs(value: unknown): string[] {
   const out: string[] = [];
   const walk = (n: unknown): void => {
@@ -58,7 +39,6 @@ function linkHrefs(value: unknown): string[] {
   return out;
 }
 
-/** Every image src surviving the chokepoint. */
 function imageSrcs(value: unknown): string[] {
   const out: string[] = [];
   const walk = (n: unknown): void => {
@@ -129,11 +109,6 @@ describe("richtext link marks are scheme-checked at the write chokepoint", () =>
   });
 
   it("an image HOISTED out of an invalid container also loses its unsafe mark", () => {
-    // The hoist path (collectImages) had its OWN copy of the mark filter, so adding
-    // the href check to only the per-node walk left this hole open: an image lifted
-    // out of a container that can't hold it kept a `javascript:` link mark. The
-    // fast-check fixpoint property (sanitize∘sanitize === sanitize) is what exposed
-    // the divergence — both paths now share one helper.
     const hoisted = doc([
       { type: "heading", content: [{ type: "image", attrs: { src: "/ok.png" }, marks: [{ type: "link", attrs: { href: SCRIPT_URL } }] }] },
     ]);

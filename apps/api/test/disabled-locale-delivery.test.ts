@@ -1,15 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Audit 2026-09-30: disabling a locale dropped it from sitemap/llms.txt and the
- * editor's live set, but the delivery fallback chain never checked `enabled` —
- * `?locale=de` kept serving the published German text under the PUBLIC key
- * after an editor disabled `de` to withdraw an unfinished translation. The
- * published perspective now skips disabled locales (falling back as for an
- * untranslated one); preview still sees them, so a locale can be prepared
- * before it is switched on.
- */
 describe("a disabled locale is not served publicly", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;

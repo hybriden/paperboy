@@ -2,18 +2,6 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { constantTimeEqual, verifyPreviewToken } from "./preview-token";
 
-/**
- * This function is the security boundary of any frontend that renders drafts: a
- * caller who gets past it reads unpublished content. So the tokens here are signed
- * with `node:crypto` — an INDEPENDENT implementation of the same format the API
- * uses (`<expiryEpochMs>.<hmac-sha256-hex>` over the expiry string). If this
- * module's WebCrypto path ever drifts from that format, these fail rather than a
- * customer's drafts appearing on their public site.
- *
- * `apps/api/test/client-preview-token.test.ts` closes the loop the other way,
- * running the API's REAL minting function against this verifier.
- */
-
 const SECRET = "test-preview-secret";
 const sign = (secret: string, exp: number) =>
   `${exp}.${createHmac("sha256", secret).update(String(exp)).digest("hex")}`;
@@ -57,8 +45,6 @@ describe("verifyPreviewToken", () => {
   });
 
   it("authorises nothing when the secret is unset", async () => {
-    // A deploy that forgot PREVIEW_SECRET must serve no drafts, rather than
-    // accepting tokens anyone can mint against the empty string.
     expect(await verifyPreviewToken("", sign("", Date.now() + 60_000))).toBe(false);
   });
 });
@@ -67,7 +53,6 @@ describe("constantTimeEqual", () => {
   it("matches identical strings and rejects any difference", () => {
     expect(constantTimeEqual("abc", "abc")).toBe(true);
     expect(constantTimeEqual("abc", "abd")).toBe(false);
-    // First-character difference must not short-circuit differently from a last.
     expect(constantTimeEqual("abc", "zbc")).toBe(false);
   });
 

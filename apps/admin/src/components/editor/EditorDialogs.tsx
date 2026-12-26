@@ -85,11 +85,9 @@ export function EditorDialogs({ documentId, locale, type, types, sharedBlocks, f
           sharedBlocks={sharedBlocks}
           onOpen={(id) => setExperimentPanel({ id, area: experimentArea.name })}
           onClose={() => setExperimentPanel(null)}
-          // Like publish: the pending edits land first, so the winner merges
-          // over them instead of the autosave being refused afterwards.
+          // Why: Pending edits must land before the winner rewrites the draft, or the later autosave is refused as a conflict and they are lost.
           beforeEnd={doc.saveNow}
           onEnded={() => {
-            // Ending with a winner may have rewritten the area's draft: re-seed the form.
             doc.reseedFromServer();
           }}
         />

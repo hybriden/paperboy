@@ -3,16 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { McpClient } from "./mcp-stdio-client.js";
 
-/**
- * MCP ↔ API parity suite. Spawns the REAL stdio MCP server (apps/mcp) against
- * the test database, authenticated with a freshly-minted MCP token, and
- * asserts: the tool surface is locked, writes are equivalent to the API
- * routes, errors are self-teaching, audit rows carry ip='mcp', and a revoked
- * token is refused at boot. This turns CLAUDE.md's agent-API design rules from
- * prose into an executable contract. (The stdio client lives in
- * mcp-stdio-client.ts, shared with the agent-journey suite.)
- */
-
 describe("MCP parity: real stdio server vs the API", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -23,9 +13,6 @@ describe("MCP parity: real stdio server vs the API", () => {
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    // Mint a real MCP token via the API — the spawn below authenticates with it.
-    // Every site: the parity cases include instance-wide tools (type templates,
-    // content types), which a site-scoped token is refused.
     const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     const adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "parity-suite", userId: adminId, allSites: true } });
@@ -52,8 +39,6 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(names).toMatchSnapshot();
   }, 60_000);
 
-  // Registries (Glama's TDQS) and agents judge a tool by its description and
-  // parameter docs alone; a one-liner like "Delete a media asset." scored 1.8/5.
   it("documents every tool: a real description, every parameter described, behaviour annotations", async () => {
     const tools = await mcp.listTools();
     const undocumented = tools.flatMap((t) => [
@@ -69,8 +54,6 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(byName.get("get_content")).toMatchObject({ readOnlyHint: true });
     expect(byName.get("delete_asset")).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     expect(byName.get("trash_content")).toMatchObject({ readOnlyHint: false, destructiveHint: false });
-    // Replacing a draft, definition or role list loses what the call leaves out:
-    // a description saying so beside destructiveHint:false is a contradiction (TDQS scores it 1).
     for (const name of ["copy_variant", "restore_version", "update_content_type", "update_type_template", "update_user", "import_type_templates", "instantiate_type_template"]) {
       expect(byName.get(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     }
@@ -89,7 +72,7 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(api.name).toBe("MCP Parity Post");
     expect(api.type).toBe("BlogPost");
     expect(api.status).toBe("draft");
-    expect(api.slug).toBe(doc.documentId ? api.slug : null); // auto-slug applied on both paths
+    expect(api.slug).toBe(doc.documentId ? api.slug : null);
     expect(api.slug).toMatch(/^mcp-parity-post/);
   }, 60_000);
 
@@ -101,11 +84,6 @@ describe("MCP parity: real stdio server vs the API", () => {
   }, 60_000);
 
   it("create_content PERSISTS data passed in the same call (no silent drop — Harmonix incident)", async () => {
-    // Real incident (Harmonix 2026-06-11): the workflow passed the full body in
-    // `data` to create_content, but the tool didn't declare `data` so Zod
-    // stripped it and returned a successful EMPTY draft (data:{}). Valid content
-    // in → "success" out → content gone (rule #1). create_content must accept
-    // and persist `data` through the same coerce/validate chokepoint as update.
     const created = await mcp.call("create_content", {
       type: "BlogPost",
       parentId: s.ids.blogId,
@@ -114,20 +92,14 @@ describe("MCP parity: real stdio server vs the API", () => {
     });
     expect(created.isError).toBe(false);
     const doc = created.json as { documentId: string; data?: Record<string, unknown> };
-    // The created draft carries the data (not {}), readable identically via the API.
     const viaApi = (await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${doc.documentId}?locale=en`, headers: { cookie: admin.cookie } })).json();
     expect(viaApi.data.title).toBe("ZoomMate Shifts Meetings");
     expect(viaApi.data.body).toContain("ZoomMate acts");
     expect(viaApi.data.author).toBe("Neoteric Editorial");
-    // Body present → the "NO content yet" nudge should NOT appear (it's filled).
     expect(doc.data?.title).toBe("ZoomMate Shifts Meetings");
   }, 60_000);
 
   it("create_content tells the agent the draft is an EMPTY shell to fill with update_content (rule 5/7)", async () => {
-    // Real incident (Harmonix 2026-06-10): a workflow drafted a body, called
-    // create_content, and stopped — leaving an empty draft (data:{}), because
-    // create only sets name/slug and nothing said "now fill it". The result
-    // must nudge the agent to write the fields next, even under a valid parent.
     const created = await mcp.call("create_content", { type: "BlogPost", parentId: s.ids.blogId, name: "Shell To Fill" });
     expect(created.isError).toBe(false);
     const doc = created.json as { hint?: string };
@@ -146,7 +118,7 @@ describe("MCP parity: real stdio server vs the API", () => {
 
     const viaApi = (await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}?locale=en`, headers: { cookie: admin.cookie } })).json();
     expect(viaApi.data.title).toBe("T1");
-    expect(viaApi.data.author).toBe("Agent"); // merge semantics: set_field kept earlier fields
+    expect(viaApi.data.author).toBe("Agent");
     expect(viaApi.data.body).toBe("## Heading\n\nLong body text.");
   }, 60_000);
 
@@ -155,14 +127,10 @@ describe("MCP parity: real stdio server vs the API", () => {
     const id = (created.json as { documentId: string }).documentId;
     const bad = await mcp.call("update_content", { documentId: id, data: { publishDate: { bogus: true } } });
     expect(bad.isError).toBe(true);
-    expect(bad.text).toContain("publishDate"); // the agent can self-correct in one step
+    expect(bad.text).toContain("publishDate");
   }, 60_000);
 
   it("update_content REFUSES a raw URL in an image field, steering to upload_asset (Harmonix 2026-06-12)", async () => {
-    // Real incident: a flow wrote image:"https://images.unsplash.com/…" — it
-    // persisted with a success response and the site rendered no image. The
-    // error must name the field AND the tools that produce a real asset
-    // documentId, so the agent self-corrects in one step (rules #1 and #2).
     const created = await mcp.call("create_content", { type: "BlogPost", parentId: s.ids.blogId, name: "Hotlink Refused" });
     const id = (created.json as { documentId: string }).documentId;
     const bad = await mcp.call("update_content", {
@@ -175,9 +143,6 @@ describe("MCP parity: real stdio server vs the API", () => {
   }, 60_000);
 
   it("create_content with an empty-string image persists null, not an empty pseudo-id (Harmonix 2026-06-12)", async () => {
-    // Real incident, other half: a template-resolution failure sent image:""
-    // inside create_content's data — it persisted as "" with a success
-    // response. "" carries no reference; it must land as null ("no image").
     const created = await mcp.call("create_content", {
       type: "BlogPost",
       parentId: s.ids.blogId,
@@ -284,7 +249,6 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(afterAgent.updatedVia).toBe("mcp");
     expect(afterAgent.needsReview).toBe(true);
 
-    // A human (web session) edit supersedes the flag — the human has seen the content.
     const put = await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(admin), payload: { data: { title: "Human touch" }, merge: true } });
     expect(put.statusCode).toBe(200);
     expect(put.json().updatedVia).toBe("web");
@@ -309,10 +273,9 @@ describe("MCP parity: real stdio server vs the API", () => {
 
       const blocked = await mcp.call("publish_content", { documentId: id });
       expect(blocked.isError).toBe(true);
-      expect(blocked.text).toContain("human review"); // names the problem
-      expect(blocked.text).toContain("/review"); // and the unblock path
+      expect(blocked.text).toContain("human review");
+      expect(blocked.text).toContain("/review");
 
-      // Human approves → the agent can publish.
       const approve = await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/review?locale=en`, headers: authHeaders(admin) });
       expect(approve.statusCode).toBe(200);
       expect(approve.json().needsReview).toBe(false);
@@ -320,7 +283,6 @@ describe("MCP parity: real stdio server vs the API", () => {
       const pub = await mcp.call("publish_content", { documentId: id });
       expect(pub.isError).toBe(false);
 
-      // HUMAN publishing is never gated: agent-drafts another change, human publishes it.
       await mcp.call("set_field", { documentId: id, field: "title", value: "Gated v2" });
       const humanPub = await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(admin) });
       expect(humanPub.statusCode).toBe(200);
@@ -340,12 +302,10 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(created.isError, created.text.slice(0, 200)).toBe(false);
     expect((created.json as { name: string }).name).toBe("McpTpl");
 
-    // The template is readable through the API with the same shape.
     const viaApi = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/McpTpl", headers: { cookie: admin.cookie } })).json<{ name: string; fields: Array<{ name: string }> }>();
     expect(viaApi.name).toBe("McpTpl");
     expect(viaApi.fields.map((f) => f.name)).toEqual(["label"]);
 
-    // Instantiate through MCP → a real content type appears through the API.
     const inst = await mcp.call("instantiate_type_template", { name: "McpTpl" });
     expect(inst.isError, inst.text.slice(0, 200)).toBe(false);
     const res = inst.json as { name: string; action: string };
@@ -361,7 +321,6 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(dup.text).toContain("updateExisting: true");
     expect(dup.text).toContain("asName");
 
-    // Explicit consent works.
     const ok = await mcp.call("instantiate_type_template", { name: "McpTpl", updateExisting: true });
     expect(ok.isError, ok.text.slice(0, 200)).toBe(false);
     expect((ok.json as { action: string }).action).toBe("updated");
@@ -373,7 +332,6 @@ describe("MCP parity: real stdio server vs the API", () => {
     const names = (list.json as Array<{ name: string }>).map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["ArticlePage", "FaqPage", "HeroBlock", "McpTpl"]));
 
-    // Export the stored template, delete it, import the document back.
     const exported = await mcp.call("export_type_templates", { names: ["McpTpl"] });
     expect(exported.isError, exported.text.slice(0, 200)).toBe(false);
     const doc = exported.json as { format: string; version: number; templates: Array<Record<string, unknown>> };
@@ -384,11 +342,9 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(imported.isError, imported.text.slice(0, 200)).toBe(false);
     expect((imported.json as { created: string[] }).created).toEqual(["McpTpl"]);
 
-    // Readable through the API again — same collection, same shape.
     const viaApi = await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/McpTpl", headers: { cookie: admin.cookie } });
     expect(viaApi.statusCode).toBe(200);
 
-    // Built-in names are read-only via MCP too, with a self-teaching error.
     const denied = await mcp.call("delete_type_template", { name: "TextBlock" });
     expect(denied.isError).toBe(true);
     expect(denied.text).toContain("built-in");

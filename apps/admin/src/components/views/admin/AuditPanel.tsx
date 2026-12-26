@@ -3,9 +3,7 @@ import { useState } from "react";
 import { api } from "../../../lib/api.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* ------------------------------- Audit log -------------------------------- */
 const AUDIT_PAGE = 50;
-// Action categories (prefix-matched server-side; "content." covers the group).
 const AUDIT_ACTIONS = ["content.", "auth.", "user.", "contenttype.", "locale.", "media.", "webhook.", "site."];
 
 export function AuditPanel() {
@@ -17,14 +15,12 @@ export function AuditPanel() {
     action: action || undefined,
     documentId: documentId.trim() || undefined,
     from: from ? new Date(from).toISOString() : undefined,
-    // `to` is a date — include the whole day.
     to: to ? new Date(`${to}T23:59:59.999`).toISOString() : undefined,
   };
   const audit = useInfiniteQuery({
     queryKey: ["audit", filters],
     queryFn: ({ pageParam, signal }) => api.audit({ ...filters, limit: AUDIT_PAGE, before: pageParam }, signal),
     initialPageParam: undefined as number | undefined,
-    // A full page means there may be older rows; the cursor is the oldest id shown.
     getNextPageParam: (last) => (last.length === AUDIT_PAGE ? last[last.length - 1]?.id : undefined),
   });
   const rows = audit.data?.pages.flat() ?? [];

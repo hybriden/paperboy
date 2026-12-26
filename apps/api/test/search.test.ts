@@ -48,13 +48,11 @@ describe("Content search (⌘K backend)", () => {
   });
 
   it("scopes hits to the caller's sections (Author can't see another section's pages)", async () => {
-    // Editor creates a top-level page → its own section, outside the Author's scope.
     const id = await makePage("Zorptastic Editorland");
     const author = await login(s.app, "author@paperboy.test", "Author!Passw0rd");
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/search?q=Zorptastic", headers: authHeaders(author) });
     expect(res.statusCode).toBe(200);
     expect(res.json<Hit[]>().some((h) => h.documentId === id)).toBe(false);
-    // The editor (site-wide) does see it.
     const edRes = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/search?q=Zorptastic", headers: authHeaders(ed) });
     expect(edRes.json<Hit[]>().some((h) => h.documentId === id)).toBe(true);
   });

@@ -8,7 +8,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerSiteConfigRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ------------------------------ site config --------------------------- */
   app.get(
     "/site",
     { preHandler: [requirePermission("content.read")], schema: { tags: ["manage"], response: { 200: z.object({ startPageId: z.string().nullable(), previewBaseUrl: z.string() }) } } },
@@ -33,9 +32,6 @@ export function registerSiteConfigRoutes(appBase: FastifyInstance): void {
     },
   );
 
-  // Public-files config (robots/sitemap/llms/security.txt) for the ACTIVE site.
-  // Per field: undefined = unchanged, null/"" = clear. The generated files are
-  // served by the delivery API and proxied by the frontend — see /delivery/*.txt.
   app.post(
     "/site/public-files",
     {
@@ -51,7 +47,6 @@ export function registerSiteConfigRoutes(appBase: FastifyInstance): void {
           securityContact: z.string().max(300).nullable().optional(),
           securityPolicyUrl: z.string().max(300).nullable().optional(),
           securityLanguages: z.string().max(100).nullable().optional(),
-          // true mints the site's IndexNow key (kept if one exists), false removes it.
           indexNow: z.boolean().optional(),
         }),
         response: { 200: z.object({ ok: z.boolean() }) },

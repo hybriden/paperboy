@@ -1,13 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A merge save ("change this one field") patches the WORKING data. A page that
- * was published and then unpublished (or trashed and restored, or expired) has
- * neither a draft nor a live version, only older ones. The merge base came out
- * empty, so the new draft held the patch alone: set_field on the heading wiped
- * intro and the SEO notes, and answered 200.
- */
 describe("a merge save on a page with no draft and no live version", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -20,7 +13,6 @@ describe("a merge save on a page with no draft and no live version", () => {
     await s.app.close();
   });
 
-  /** A published article; returns its id and its data as stored. */
   async function publishedArticle(name: string): Promise<{ id: string; stored: Record<string, unknown> }> {
     const created = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(ed), payload: { type: "ArticlePage", locale: "en", name } });
     const id = created.json().documentId as string;

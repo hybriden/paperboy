@@ -1,30 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type FieldDef, LinkValue, coerceFieldValue, isSafeUrl } from "@paperboy/shared";
 
-/**
- * A scheme check must survive the HTML URL parser's own normalisation.
- *
- * `isSafeUrl` tested `/^([a-z][a-z0-9+.-]*:)/i` against `raw.trim()`. Two gaps,
- * both of which resolve back to `javascript:` in a real browser:
- *
- *  - The URL parser STRIPS ASCII tab/LF/CR from ANYWHERE in a URL. So
- *    `java<TAB>script:alert(1)` breaks the regex (no scheme matched → treated as
- *    a harmless relative URL → stored), and the browser then executes it.
- *  - It also strips LEADING C0 controls. JS `trim()` removes whitespace but not
- *    `\x00`/`\x01`, so `\x01javascript:alert(1)` also slipped through.
- *
- * Verified before the fix: `java\tscript:`, `java\nscript:`, `java\rscript:`,
- * `\x00javascript:` and `\x01javascript:` were all KEPT on a richtext link mark
- * and served verbatim by the PUBLIC Delivery API. `@paperboycms/client` happens
- * to block them at render, but every documented self-render path (Astro
- * `set:html`, Vue, `generateHTML`) shipped live stored XSS — writable by the
- * lowest content role and by any prompt-injected agent.
- *
- * The fix rejects the whole class rather than the known instances: a URL
- * containing ASCII control characters is never legitimate authored content.
- * Internal SPACES stay allowed — the parser percent-encodes them rather than
- * removing them, so they cannot smuggle a scheme, and real links contain them.
- */
 const TAB = String.fromCharCode(9);
 const LF = String.fromCharCode(10);
 const CR = String.fromCharCode(13);
@@ -99,7 +75,7 @@ describe("isSafeUrl rejects control-character scheme smuggling", () => {
       "docs/x",
       "x",
       "",
-      "https://example.com/a b", // parser percent-encodes the space; can't form a scheme
+      "https://example.com/a b",
       "https://exämple.com/π",
     ]) {
       expect(isSafeUrl(href), `${JSON.stringify(href)} was wrongly rejected`).toBe(true);

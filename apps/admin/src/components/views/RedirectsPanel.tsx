@@ -24,16 +24,6 @@ import { Surface } from "../ui/surface.js";
 import { Switch } from "../ui/switch.js";
 import { useToast } from "../ui/toast.js";
 
-/**
- * Settings → Redirects, for the active site.
- *
- * Built to answer three questions at a glance: what redirects where (the rule
- * list, with each page target's LIVE url), is it right (problems inline on the
- * row, plus "Test a URL" that follows any address hop by hop), and is it used
- * (hits + last hit, and the 404 log for what still breaks). Rules fire only
- * where no published page answers, so nothing here can hide a live page.
- */
-
 const STATUS_LABEL: Record<RedirectStatus, string> = {
   301: "301 Permanent",
   308: "308 Permanent",
@@ -47,7 +37,6 @@ const YEAR_MS = 365 * 24 * 3600 * 1000;
 
 type Filter = "all" | "problems" | "auto" | "manual" | "import" | "unused";
 
-/** No visit in a year (or never, and older than a year): Google's minimum keep time has passed. */
 function isUnused(r: RedirectRule, now: number): boolean {
   return now - new Date(r.lastHitAt ?? r.createdAt).getTime() > YEAR_MS;
 }
@@ -70,7 +59,6 @@ function TargetCell({ rule }: { rule: RedirectRule }) {
 
 type StepResult = RedirectTestResult["steps"][number]["result"];
 
-/** What the last step of a tested URL means for a visitor. */
 function verdictOf(result: StepResult, hops: number): { tone: BadgeTone; text: string } {
   if (result === "page" && hops === 0) return { tone: "positive", text: "A published page answers this URL — no redirect needed." };
   if (result === "page" || result === "external") {
@@ -424,7 +412,6 @@ function NotFoundList({ canWrite, onCreate }: { canWrite: boolean; onCreate: (pa
   );
 }
 
-/** The target as the search box sees it. */
 function targetText(t: RedirectTarget): string {
   switch (t.kind) {
     case "page":
@@ -477,7 +464,6 @@ export function RedirectsPanel() {
   };
 
   const all = useMemo(() => rules.data ?? [], [rules.data]);
-  // "Unused for a year" is judged against when the panel opened, not re-read every render.
   const [now] = useState(() => Date.now());
   const counts = {
     all: all.length,

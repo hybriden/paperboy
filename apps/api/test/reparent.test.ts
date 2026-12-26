@@ -25,9 +25,9 @@ describe("Re-parenting pages (move across the hierarchy)", () => {
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    aId = await makePage(s.ids.homeId, "A", "a"); // /home/a
-    bId = await makePage(s.ids.homeId, "B", "b"); // /home/b
-    a1Id = await makePage(aId, "A1", "a1"); // /home/a/a1
+    aId = await makePage(s.ids.homeId, "A", "a");
+    bId = await makePage(s.ids.homeId, "B", "b");
+    a1Id = await makePage(aId, "A1", "a1");
   });
   afterAll(async () => {
     await s.app.close();
@@ -39,7 +39,6 @@ describe("Re-parenting pages (move across the hierarchy)", () => {
     expect(r.statusCode).toBe(200);
     expect((await byPath("/home/b/a1")).statusCode).toBe(200);
     expect((await byPath("/home/a/a1")).statusCode).toBe(404);
-    // Editor's computed path reflects it too.
     const detail = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${a1Id}?locale=en`, headers: { cookie: admin.cookie } });
     expect(detail.json().urlPath).toBe("/home/b/a1");
   });
@@ -52,7 +51,6 @@ describe("Re-parenting pages (move across the hierarchy)", () => {
   });
 
   it("rejects a cycle (moving a page under its own descendant) — 409", async () => {
-    // Put A1 back under A, then try to move A under A1.
     await move(a1Id, { parentId: aId });
     const r = await move(aId, { parentId: a1Id });
     expect(r.statusCode).toBe(409);
@@ -64,19 +62,15 @@ describe("Re-parenting pages (move across the hierarchy)", () => {
   });
 
   it("rejects a URL-segment collision at the destination — 409", async () => {
-    // A top-level page with slug "a"; moving it under Home collides with existing child A.
-    const x = await makePage(null, "X", "a"); // top-level /a (ok)
+    const x = await makePage(null, "X", "a");
     const r = await move(x, { parentId: s.ids.homeId });
     expect(r.statusCode).toBe(409);
   });
 
   it("enforces scope: an Author cannot move into another section or orphan to top level (403)", async () => {
     const author = await login(s.app, "author@paperboy.test", "Author!Passw0rd");
-    // A page inside the Author's own section (Author Zone).
     const owned = await makePage(s.ids.authorZoneId, "Author Child", "ac");
-    // Into Home (a section the Author doesn't own) → 403.
     expect((await move(owned, { parentId: s.ids.homeId }, author)).statusCode).toBe(403);
-    // To top level (would create a root section they don't own) → 403.
     expect((await move(owned, { parentId: null }, author)).statusCode).toBe(403);
   });
 });

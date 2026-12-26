@@ -7,21 +7,6 @@ export interface PickerBlock {
   type: string;
 }
 
-/**
- * "Insert an existing block here" — the reuse path for a content area.
- *
- * A shared block belongs to no page: it can be placed in ANY content area that
- * allows its type, and the same document then renders everywhere it is used.
- * This picker is how that is reached, so it has to stay usable once an instance
- * holds more than a handful of blocks — the previous control was a fixed-width
- * dropdown listing every shared block in the site, unsearchable and with names
- * truncated at 224px.
- *
- * It also OMITS what the area forbids. `allowedBlocks` is enforced when the
- * write lands, so offering a block whose type this area rejects only produces a
- * validation error a few clicks later — the same reason the palette is hidden
- * outright when the editor has no permission to write.
- */
 export function SharedBlockPicker({
   at,
   allowedBlocks,
@@ -31,15 +16,10 @@ export function SharedBlockPicker({
   onPick,
   onClose,
 }: {
-  /** Where the trigger sits, in viewport coordinates. */
   at: { x: number; y: number };
-  /** Empty means the area accepts any block type that is not a nested-only part. */
   allowedBlocks: string[];
   sharedBlocks: PickerBlock[];
-  /** Type names that are only ever a PART of another type — never offered here
-   *  unless the area names them explicitly. */
   nestedOnlyTypes: Set<string>;
-  /** Pages render as teasers and are always placeable — never in allowedBlocks. */
   pages: PickerBlock[];
   onPick: (documentId: string, blockType: string) => void;
   onClose: () => void;
@@ -47,7 +27,6 @@ export function SharedBlockPicker({
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // Focus on mount via a ref rather than the autoFocus attribute (a11y lint).
   useEffect(() => searchRef.current?.focus(), []);
 
   useEffect(() => {
@@ -91,9 +70,7 @@ export function SharedBlockPicker({
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden />
-      {/* FIXED, not absolute: a content area can sit deep inside the scrolling
-          form column, and an absolutely-positioned popover is clipped by it.
-          Clamped to the viewport so it never opens off-screen. */}
+      {/* Why: An absolutely positioned popover is clipped by the scrolling form column. */}
       <div
         role="dialog"
         aria-label="Insert an existing block"
@@ -114,7 +91,6 @@ export function SharedBlockPicker({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              // Type a few letters, press Enter — the common case is one match.
               if (e.key === "Enter" && first) {
                 e.preventDefault();
                 onPick(first.documentId, first.type);
@@ -144,8 +120,6 @@ export function SharedBlockPicker({
         </div>
 
         {hiddenByRules > 0 && (
-          // Say it rather than leave the editor hunting for a block that is
-          // deliberately not offered here.
           <p className="border-t border-line px-2 py-1.5 text-[11px] text-muted">
             {hiddenByRules} shared {hiddenByRules === 1 ? "block is" : "blocks are"} not allowed in this area.
           </p>

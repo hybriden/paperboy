@@ -2,38 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { McpClient } from "./mcp-stdio-client.js";
 
-/**
- * Agent-journey deep suite. Every describe block replays a COMPLETE, REAL
- * tool-call sequence mined from production logs (harmonix automation_runs +
- * Paperboy audit_log, 2026-06-02 → 2026-06-07) against the real spawned MCP
- * server. The goal: when an agent workflow breaks in production, a test here
- * should already have been red.
- *
- * Sources, by journey:
- *  J1  the scheduled drafter flows ("Neoteric daily blog drafter" /
- *      "hardware news drafter"): delivery_list → create_content →
- *      set_field × N → publish, verified through delivery.
- *  J2  the 2026-06-06 chat task (the "Untitled" incident): create in en,
- *      write all fields into nb, publish nb.
- *  J3  the 2026-06-07 chat task: find the existing post, translate, write
- *      en fields with set_field, publish en — both locales live independently.
- *  J4  the 2026-06-05 stuck-loop run: long strings nested in `data` arrived
- *      client-mangled as {} — 9 identical retries. The error must steer to
- *      set_field (the shape that survives), and set_field must then succeed.
- *  J5  the 2026-06-04 error dance: the agent invented text-wrapper shapes
- *      ({type:'text',text}, {text}, {raw}) for a text field — 3 rejects in a
- *      row. These are meaning-preserving and must coerce (rule 3).
- *  J6  the 2026-06-07 chat task's get_content_type "blog-post" miss: the
- *      not-found error must list the real type names (one-step correction).
- *  J7  the 2026-06-04 publish-too-early loop: publish before required fields →
- *      self-teaching error → one corrective write → publish succeeds.
- */
-
-// ~3k chars of realistic markdown — code fences, headings, lists, special
-// chars (æøå, «smart quotes», emoji). The drafters write bodies of this size
-// into the ENGLISH blog; byte-identical round-trip through MCP → DB →
-// delivery is the contract. (English prose on purpose: the J9 language guard
-// would — correctly — refuse a Norwegian body published into 'en'.)
+// Why: The text must be English, because the language guard refuses a Norwegian body in the en branch.
 const LONG_BODY = [
   "# Hardware news: GPU prices are climbing again\n",
   "Graphics card prices are up **23%** since New Year — driven by the DRAM shortage and surging demand for AI accelerators.\n",
@@ -68,7 +37,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     await s.app.close();
   });
 
-  /** Delivery read through the API with the public (published-only) key. */
   async function deliveryBySlug(slug: string, locale: string) {
     return s.app.inject({
       method: "GET",
@@ -77,9 +45,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   }
 
-  // ------------------------------------------------------------------
-  // J1 — the scheduled drafter: fetch existing → create → fill → publish
-  // ------------------------------------------------------------------
   describe("J1: scheduled drafter publish loop", () => {
     let docId: string;
 
@@ -87,7 +52,7 @@ describe("MCP agent journeys (real production sequences)", () => {
       const r = await mcp.call("delivery_list", { parentId: s.ids.blogId, type: "BlogPost" });
       expect(r.isError).toBe(false);
       const items = (r.json as { items: Array<{ documentId: string }> }).items;
-      expect(items.length).toBeGreaterThanOrEqual(1); // the seeded posts
+      expect(items.length).toBeGreaterThanOrEqual(1);
     });
 
     it("create_content under the blog parent auto-slugs and lands in the tree", async () => {
@@ -127,8 +92,6 @@ describe("MCP agent journeys (real production sequences)", () => {
       expect(res.statusCode).toBe(200);
       const body = res.json<{ name: string; data: Record<string, unknown> }>();
       expect(body.name).toBe("GPU prices climb again — what it means");
-      // The contract that broke in the original TipTap-flattening incident:
-      // what the agent sent is EXACTLY what delivery serves.
       expect(body.data.body).toBe(LONG_BODY);
       expect(body.data.ogType).toBe("article");
     });
@@ -140,14 +103,10 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   });
 
-  // ------------------------------------------------------------------
-  // J2 — the Untitled incident, end to end through the MCP surface
-  // ------------------------------------------------------------------
   describe("J2: create in en, write nb, publish nb (the 2026-06-06 incident)", () => {
     let docId: string;
 
     it("replays the exact sequence: orientation reads → create(en) → set_field×N(nb) → publish(nb)", async () => {
-      // Orientation phase, as the real agent did it.
       expect((await mcp.call("list_content_types")).isError).toBe(false);
       expect((await mcp.call("list_tree", {})).isError).toBe(false);
       expect((await mcp.call("list_sites")).isError).toBe(false);
@@ -173,7 +132,6 @@ describe("MCP agent journeys (real production sequences)", () => {
       const pub = await mcp.call("publish_content", { documentId: docId, locale: "nb" });
       expect(pub.isError, pub.text.slice(0, 300)).toBe(false);
       const published = pub.json as { name: string; slug: string };
-      // THE incident assertions: never "Untitled", never /untitled.
       expect(published.name).toBe("Japansk interiør: en historie");
       expect(published.slug).toBe("japansk-interior-en-historie");
     });
@@ -184,7 +142,6 @@ describe("MCP agent journeys (real production sequences)", () => {
       expect(res.json<{ locale: string }>().locale).toBe("nb");
     });
 
-    // J3 — the 2026-06-07 follow-up: translate and publish the OTHER locale.
     it("J3: set_field en translations on the same doc, publish en — locales stay independent", async () => {
       for (const [field, value] of [
         ["title", "Japanese Interior: A History"],
@@ -200,15 +157,11 @@ describe("MCP agent journeys (real production sequences)", () => {
       const en = await deliveryBySlug("japansk-interior-en-historie", "en");
       expect(en.statusCode).toBe(200);
       expect(en.json<{ data: { title: string } }>().data.title).toBe("Japanese Interior: A History");
-      // nb must be untouched by the en publish.
       const nb = await deliveryBySlug("japansk-interior-en-historie", "nb");
       expect(nb.json<{ data: { title: string } }>().data.title).toBe("Japansk interiør: en historie");
     });
   });
 
-  // ------------------------------------------------------------------
-  // J4 — client-mangled long strings: data:{body:{},...} (2026-06-05 run)
-  // ------------------------------------------------------------------
   describe("J4: long strings mangled to {} in `data` — the stuck-loop class", () => {
     let docId: string;
 
@@ -218,7 +171,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
 
     it("rejects the mangled write with an error that steers to set_field (rule 4)", async () => {
-      // Verbatim shape from the production run that looped 9 times:
       const r = await mcp.call("update_content", {
         documentId: docId,
         locale: "en",
@@ -226,12 +178,8 @@ describe("MCP agent journeys (real production sequences)", () => {
         merge: false,
       });
       expect(r.isError).toBe(true);
-      // Names each field with its expected shape (already true)…
       expect(r.text).toContain("'summary' is a text field");
       expect(r.text).toContain("'body' is a markdown field");
-      // …and steers to the transport-safe tool (this is what was missing:
-      // the agent had no way to learn its long strings were being destroyed
-      // client-side, so it retried the same garbage 9 times).
       expect(r.text).toContain("set_field");
     });
 
@@ -242,9 +190,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   });
 
-  // ------------------------------------------------------------------
-  // J5 — invented text-wrapper shapes (2026-06-04 run, 3 rejects in a row)
-  // ------------------------------------------------------------------
   describe("J5: meaning-preserving text wrappers coerce instead of erroring", () => {
     let docId: string;
 
@@ -253,7 +198,6 @@ describe("MCP agent journeys (real production sequences)", () => {
       docId = (created.json as { documentId: string }).documentId;
     });
 
-    // The three exact shapes the production agent tried, in order:
     const WRAPPERS: Array<[string, Record<string, unknown>]> = [
       ["{type:'text', text}", { type: "text", text: "Open-source tools and after-hours AI experiments." }],
       ["{text}", { text: "Open-source tools and after-hours AI experiments." }],
@@ -287,29 +231,17 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   });
 
-  // ------------------------------------------------------------------
-  // J6 — get_content_type with a guessed name (2026-06-07 run)
-  // ------------------------------------------------------------------
   describe("J6: unknown content-type name errors list the real names", () => {
     it("list_content_types {name: 'blog-post'} names the available types for one-step correction", async () => {
       const r = await mcp.call("list_content_types", { name: "blog-post" });
       expect(r.isError).toBe(true);
-      // The agent guessed kebab-case; the error must hand it the real names.
       expect(r.text).toContain("BlogPost");
       expect(r.text).toContain("ArticlePage");
     });
   });
 
-  // ------------------------------------------------------------------
-  // J8 — the locale-omission trap (2026-06-07 article run)
-  // ------------------------------------------------------------------
   describe("J8: set_field without locale on a single-locale document targets THAT locale", () => {
     it("never silently forks a phantom variant in the static default locale", async () => {
-      // The exact incident: the agent created the article in nb, then wrote
-      // tags/publishDate WITHOUT a locale (they're localized:false — "not
-      // language-specific" was a perfectly reasonable read). The MCP defaulted
-      // to 'en' and silently forked a near-empty en draft; the nb article
-      // shipped without tags or date.
       const created = await mcp.call("create_content", {
         type: "BlogPost",
         locale: "nb",
@@ -322,12 +254,9 @@ describe("MCP agent journeys (real production sequences)", () => {
       const r = await mcp.call("set_field", { documentId: docId, field: "author", value: "Interiør, Japan" });
       expect(r.isError, r.text.slice(0, 300)).toBe(false);
 
-      // The write must land in nb (the document's only locale)…
       const nb = await mcp.call("get_content", { documentId: docId, locale: "nb" });
       expect((nb.json as { data: { author?: string } }).data.author).toBe("Interiør, Japan");
 
-      // …and NO en variant may exist: reading en explicitly returns the
-      // non-persisted scaffold (versionNumber 0, empty data), not a fork.
       const en = await mcp.call("get_content", { documentId: docId, locale: "en" });
       const enBody = en.json as { versionNumber: number; data: Record<string, unknown> };
       expect(enBody.versionNumber).toBe(0);
@@ -335,9 +264,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   });
 
-  // ------------------------------------------------------------------
-  // J9 — the Norwegian-article-on-the-English-blog incident (2026-06-07)
-  // ------------------------------------------------------------------
   describe("J9: language/branch mismatch guard at agent publish", () => {
     let docId: string;
     const NORSK_BODY = [
@@ -353,9 +279,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     ].join("\n");
 
     it("publishing clearly-Norwegian content into the 'en' branch is refused self-teachingly", async () => {
-      // The exact incident: agent omitted locale on create (new doc → 'en'),
-      // wrote a Norwegian article, published — and the Norwegian post went
-      // live on the ENGLISH blog.
       const created = await mcp.call("create_content", {
         type: "BlogPost",
         locale: "en",
@@ -367,16 +290,12 @@ describe("MCP agent journeys (real production sequences)", () => {
         ["title", "Japansk interiør – tidsreisen"],
         ["body", NORSK_BODY],
       ] as const) {
-        // The write-time guard now refuses Norwegian into 'en' too, so STAGING
-        // the mismatch for this publish-guard test uses the escape hatch. The
-        // publish guard below is the independent backstop.
         const r = await mcp.call("set_field", { documentId: docId, locale: "en", field, value, allowLanguageMismatch: true });
         expect(r.isError).toBe(false);
       }
 
       const pub = await mcp.call("publish_content", { documentId: docId, locale: "en" });
       expect(pub.isError).toBe(true);
-      // Names the detected language, the branch, AND the atomic recovery path.
       expect(pub.text).toContain("nb");
       expect(pub.text).toContain("copy_variant");
       expect(pub.text).toContain("allowLanguageMismatch");
@@ -388,10 +307,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
 
     it("the recovery is ONE atomic call: copy_variant moves the whole draft to the right branch", async () => {
-      // The 12:46 retry run proved the failure mode of "re-send the data
-      // yourself": the agent moved only 4 of 9 fields to nb and published an
-      // article WITHOUT its body. Moving a draft between branches must not
-      // require re-transmitting 10 kB through the LLM.
       const created = await mcp.call("create_content", {
         type: "BlogPost",
         locale: "en",
@@ -399,28 +314,25 @@ describe("MCP agent journeys (real production sequences)", () => {
         parentId: s.ids.blogId,
       });
       const id = (created.json as { documentId: string }).documentId;
-      // Stage the mismatch via the write-time escape hatch (see note above).
       await mcp.call("set_field", { documentId: id, locale: "en", field: "title", value: "Atomisk flytting", allowLanguageMismatch: true });
       await mcp.call("set_field", { documentId: id, locale: "en", field: "body", value: NORSK_BODY, allowLanguageMismatch: true });
       await mcp.call("set_field", { documentId: id, locale: "en", field: "author", value: "Interiør, Japan", allowLanguageMismatch: true });
 
       const refused = await mcp.call("publish_content", { documentId: id, locale: "en" });
       expect(refused.isError).toBe(true);
-      // The error steers to the atomic move.
       expect(refused.text).toContain("copy_variant");
 
       const moved = await mcp.call("copy_variant", { documentId: id, fromLocale: "en", toLocale: "nb" });
       expect(moved.isError, moved.text.slice(0, 300)).toBe(false);
       const nb = moved.json as { name: string; data: Record<string, unknown> };
       expect(nb.name).toBe("Atomisk flytting");
-      expect(nb.data.body).toBe(NORSK_BODY); // byte-identical, EVERY field came along
+      expect(nb.data.body).toBe(NORSK_BODY);
       expect(nb.data.title).toBe("Atomisk flytting");
       expect(nb.data.author).toBe("Interiør, Japan");
 
       const pub = await mcp.call("publish_content", { documentId: id, locale: "nb" });
       expect(pub.isError, pub.text.slice(0, 300)).toBe(false);
 
-      // …and the mistaken en draft can be dropped, leaving nb as the only branch.
       const drop = await mcp.call("discard_draft", { documentId: id, locale: "en" });
       expect(drop.isError).toBe(false);
       const en = await mcp.call("get_content", { documentId: id, locale: "en" });
@@ -448,15 +360,8 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   });
 
-  // ------------------------------------------------------------------
-  // J10 — wrong content type under a list page (2026-06-07 "article per repo")
-  // ------------------------------------------------------------------
   describe("J10: content type must match the parent list page's listedType", () => {
     it("creating a mismatched type under a ListPage is refused, naming the listed type", async () => {
-      // The incident: "lag en artikkel … under listesiden Projects" — Projects
-      // lists ArticlePage, the agent created BlogPosts, and they never appeared
-      // on the list page (published but invisible). The seeded Blog lists
-      // BlogPost, so an ArticlePage under it is the same mismatch.
       const r = await mcp.call("create_content", {
         type: "ArticlePage",
         locale: "en",
@@ -464,7 +369,7 @@ describe("MCP agent journeys (real production sequences)", () => {
         parentId: s.ids.blogId,
       });
       expect(r.isError).toBe(true);
-      expect(r.text).toContain("BlogPost"); // names the type the list expects
+      expect(r.text).toContain("BlogPost");
       expect(r.text).toMatch(/list/i);
       expect(r.text).toContain("allowTypeMismatch");
     });
@@ -503,9 +408,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   });
 
-  // ------------------------------------------------------------------
-  // J7 — publish before required fields (2026-06-04 run)
-  // ------------------------------------------------------------------
   describe("J7: premature publish self-teaches and recovers in one step", () => {
     it("publish → required-field error → one set_field → publish OK", async () => {
       const created = await mcp.call("create_content", { type: "BlogPost", locale: "en", name: "Premature publish", parentId: s.ids.blogId });
@@ -513,8 +415,8 @@ describe("MCP agent journeys (real production sequences)", () => {
 
       const early = await mcp.call("publish_content", { documentId: docId, locale: "en" });
       expect(early.isError).toBe(true);
-      expect(early.text).toContain("title"); // names the missing field
-      expect(early.text).toContain("merge:true"); // and the recovery path
+      expect(early.text).toContain("title");
+      expect(early.text).toContain("merge:true");
 
       const fix = await mcp.call("set_field", { documentId: docId, locale: "en", field: "title", value: "Premature publish" });
       expect(fix.isError).toBe(false);
@@ -523,16 +425,6 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   });
 
-  // ------------------------------------------------------------------
-  // J8 — write-time language guard (the 2026-06-08 "wrong site" incident):
-  // an agent created Norwegian ArticlePages but, having forgotten to switch the
-  // locale, wrote the Norwegian BODY (a richtext field) into the 'en' branch. A
-  // draft is never re-checked until publish, so the content sat silently on the
-  // wrong site language. The guard now refuses the mismatched write at the
-  // moment it happens — and it reads the richtext body (the old publish guard
-  // looked only at text/markdown fields and would have missed an article whose
-  // only prose lives in a richtext body).
-  // ------------------------------------------------------------------
   describe("J8: agent write-time language guard (Norwegian richtext body refused on 'en')", () => {
     const NB_BODY =
       "Skandinavisk interiørdesign er kjent for sin enkelhet og funksjonalitet. " +
@@ -545,13 +437,11 @@ describe("MCP agent journeys (real production sequences)", () => {
       expect(created.isError, created.text.slice(0, 200)).toBe(false);
       const docId = (created.json as { documentId: string }).documentId;
 
-      // The exact mistake: write the Norwegian body into the 'en' branch.
       const wrong = await mcp.call("set_field", { documentId: docId, locale: "en", field: "intro", value: NB_BODY });
       expect(wrong.isError).toBe(true);
-      expect(wrong.text).toContain("nb"); // names the correct branch
-      expect(wrong.text).toContain("allowLanguageMismatch"); // and the escape hatch
+      expect(wrong.text).toContain("nb");
+      expect(wrong.text).toContain("allowLanguageMismatch");
 
-      // The corrective action the error teaches: write into the 'nb' branch.
       const right = await mcp.call("set_field", { documentId: docId, locale: "nb", field: "intro", value: NB_BODY });
       expect(right.isError, right.text.slice(0, 200)).toBe(false);
     });
@@ -573,25 +463,15 @@ describe("MCP agent journeys (real production sequences)", () => {
     });
   });
 
-  // ------------------------------------------------------------------
-  // Forensic trail — the missing-evidence half of the 2026-06-08 incident:
-  // a richtext body that arrives as a Markdown string is transformed by the
-  // coercion chokepoint, and the only-one-draft invariant means a bad result is
-  // overwritten by the next save and lost. A durable breadcrumb of the RAW input
-  // makes a future "malformed body" report reproducible from the audit log.
-  // ------------------------------------------------------------------
   describe("forensic trail: richtext coercion records the raw input", () => {
     it("a markdown-string write to a richtext field leaves a content.richtext_coerced audit row", async () => {
       const created = await mcp.call("create_content", { type: "ArticlePage", locale: "en", name: "Forensic breadcrumb" });
       const docId = (created.json as { documentId: string }).documentId;
-      // English + short → no language guard; richtext intro + string → coercion runs.
       const MD = "## A heading\n\nA paragraph **with** structure and a [link](https://example.com).";
       const w = await mcp.call("set_field", { documentId: docId, locale: "en", field: "intro", value: MD });
       expect(w.isError, w.text.slice(0, 200)).toBe(false);
 
-      // NB: filter by documentId only — the /audit action filter strips `_` (a
-      // SQL LIKE wildcard) from its input, so an action with an underscore can't
-      // be matched by name. Match the action in JS instead.
+      // Why: The audit action filter strips underscores as LIKE wildcards, so the action is matched here instead.
       const res = await s.app.inject({
         method: "GET",
         url: `/api/v1/manage/audit?documentId=${docId}`,
@@ -604,7 +484,7 @@ describe("MCP agent journeys (real production sequences)", () => {
       const trail = rows[0].detail.fields!.find((f) => f.field === "intro");
       expect(trail).toBeDefined();
       expect(trail!.inputKind).toBe("markdown-string");
-      expect(trail!.input).toContain("## A heading"); // the raw input is captured verbatim (truncated)
+      expect(trail!.input).toContain("## A heading");
     });
   });
 });

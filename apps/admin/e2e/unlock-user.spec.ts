@@ -1,10 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-/**
- * A locked account showed a "locked" badge in Users & roles and nothing to do
- * about it: the owner waited out the lock, and anyone who kept guessing kept
- * them out. An every-site Admin can now lift it.
- */
 test("an Admin unlocks a locked account from Users & roles", async ({ page, browser, baseURL }) => {
   const EMAIL = "viewer@paperboy.test";
   const guesser = await browser.newContext({ baseURL });

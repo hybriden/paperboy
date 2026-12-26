@@ -2,22 +2,7 @@ import { createDb, seed } from "@paperboy/db";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TEST_DB } from "./helpers.js";
 
-/**
- * The seeded logins and delivery keys are FIXTURES, and this file lives in a
- * PUBLIC repo — so `admin@paperboy.test / Admin!Passw0rd`,
- * `editor@paperboy.test / Editor!Passw0rd` (content.publish on every site, since
- * roles are global), `pk_live_seed_public_key_value` and
- * `prv_seed_preview_key_value` are published constants.
- *
- * The FORCE_SEED guard stops a reseed from WIPING a populated production DB, but
- * nothing stopped a FIRST seed from populating production with world-known
- * credentials — and the editor/author/viewer passwords took no env var at all, so
- * no amount of operator diligence removed them.
- *
- * These tests pin the credential guard. Note the deliberately unreachable
- * connection string: the guard must refuse BEFORE connecting or migrating, so a
- * refused production seed can never have touched the database.
- */
+// Why: The unreachable address is deliberate: the guard must refuse before it connects to or migrates any database.
 const UNREACHABLE = "postgresql://paperboy:paperboy@127.0.0.1:1/never-connects";
 
 const SEED_ENV_KEYS = [
@@ -72,8 +57,6 @@ describe("seed credential guard — production must not get world-known logins",
   });
 
   it("ALLOW_DEMO_CREDENTIALS=true is an explicit opt-out (CI/demo stacks)", async () => {
-    // Past the guard it must fail on the unreachable DB, NOT on credentials —
-    // that difference is the proof the opt-in works.
     process.env.ALLOW_DEMO_CREDENTIALS = "true";
     delete process.env.SEED_ADMIN_PASSWORD;
     await expect(seed(UNREACHABLE)).rejects.not.toThrow(/SEED_ADMIN_PASSWORD|PAPERBOY_/);
@@ -100,7 +83,6 @@ describe("seed credential guard — production omits the demo users entirely", (
     }
   });
   afterAll(async () => {
-    // Restore the shared test DB to the normal seeded state for later files.
     await seed(TEST_DB);
     await sql.end();
   });

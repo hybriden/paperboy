@@ -1,10 +1,5 @@
 import type { HTMLAttributes } from "react";
 
-/**
- * Badge — the small status pill repeated across the app (published/draft state,
- * key types, webhook results, role tags). Tone-driven so it themes correctly in
- * light + dark.
- */
 export type BadgeTone = "default" | "primary" | "positive" | "caution" | "critical";
 
 const toneClass: Record<BadgeTone, string> = {

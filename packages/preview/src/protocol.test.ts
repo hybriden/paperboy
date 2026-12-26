@@ -28,13 +28,9 @@ describe("parsePreviewMessage", () => {
   });
 
   it("rejects a non-integer blockIndex — it is interpolated into a querySelector by the bridge", () => {
-    // A number always yields a valid selector; only a string with `"`/`\` could
-    // throw inside the message listener. blockIndex is number|null by contract,
-    // so anything else is a version-skewed or hostile sender — refuse it.
     expect(parsePreviewMessage({ type: "paperboy:patch", field: "b", blockIndex: '"] , [x' })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:focus", field: "b", blockIndex: 1.5 })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:rect", field: "b", blockIndex: 1.5, rect: null })).toBeNull();
-    // null and integer stay valid.
     expect(parsePreviewMessage({ type: "paperboy:focus", field: "b", blockIndex: null })?.type).toBe("paperboy:focus");
     expect(parsePreviewMessage({ type: "paperboy:patch", field: "b", html: "x", blockIndex: 3 })?.type).toBe("paperboy:patch");
     expect(parsePreviewMessage({ type: "paperboy:rect", field: "b", blockIndex: 3, rect: null })?.type).toBe("paperboy:rect");
@@ -44,20 +40,17 @@ describe("parsePreviewMessage", () => {
     expect(parsePreviewMessage({ type: "paperboy:patch", field: 42, text: "x" })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:focus" })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:focus", field: null })).toBeNull();
-    // iframe → admin messages carry `field: string | null`; anything else is refused.
     expect(parsePreviewMessage({ type: "paperboy:edit", field: null })?.type).toBe("paperboy:edit");
     expect(parsePreviewMessage({ type: "paperboy:edit", field: 42 })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:rect", field: 42, rect: null })).toBeNull();
   });
 
   it("validates optional insertion index — integer >= 0 is allowed, non-integer or negative is rejected", () => {
-    // Valid: undefined, null, non-negative integers
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, index: 0 })).not.toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, index: 5 })).not.toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, index: null })).not.toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:add-block", field: "area", rect: { x: 0, y: 0, w: 1, h: 1 }, index: 2 })).not.toBeNull();
 
-    // Invalid: negative, float, non-number
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, index: -1 })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, index: 1.5 })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, index: "1" })).toBeNull();
@@ -66,7 +59,6 @@ describe("parsePreviewMessage", () => {
   });
 
   it("validates optional path array — valid steps pass, malformed steps are rejected", () => {
-    // Valid path
     expect(parsePreviewMessage({
       type: "paperboy:drop",
       field: "area",
@@ -74,7 +66,6 @@ describe("parsePreviewMessage", () => {
       path: [{ field: "mainArea", blockIndex: 0 }, { field: "cols", blockIndex: 2 }],
     })).not.toBeNull();
 
-    // Invalid paths
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, path: "invalid" })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, path: [null] })).toBeNull();
     expect(parsePreviewMessage({ type: "paperboy:drop", field: "area", payload: {}, path: [{ field: 123, blockIndex: 0 }] })).toBeNull();

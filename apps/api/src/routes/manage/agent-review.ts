@@ -7,9 +7,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerAgentReviewRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ----------------------------- agent review --------------------------- */
-  // Opt-in gate: agent (MCP) drafts must be human-approved before an AGENT may
-  // publish them. Default off so existing agent pipelines keep working.
   app.get(
     "/site/agent-review",
     { preHandler: [requirePermission("user.manage")], schema: { tags: ["manage"], response: { 200: z.object({ required: z.boolean() }) } } },

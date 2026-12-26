@@ -5,17 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 import { MCP_DIR } from "./mcp-stdio-client.js";
 
-/**
- * Streamable-HTTP transport suite. This is the transport harmonix ACTUALLY
- * uses in production (http://paperboy-mcp:8093/mcp, Bearer auth) — and the
- * layer where the real incidents lived (token rotation, 401s, session
- * handling), yet until now only stdio was under test.
- *
- * Boots the real apps/mcp server in HTTP mode against the test DB and drives
- * it with fetch exactly like harmonix's McpClient does: initialize → session
- * id header → tools/call, JSON responses.
- */
-
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 const URL_ = `http://127.0.0.1:${PORT}/mcp`;
 
@@ -27,7 +16,6 @@ class HttpMcp {
     private url = URL_,
   ) {}
 
-  /** Raw POST — returns the fetch Response (for status assertions). */
   async post(body: unknown, opts: { bearer?: string | null; session?: string | null } = {}): Promise<Response> {
     const bearer = opts.bearer === undefined ? this.bearer : opts.bearer;
     const session = opts.session === undefined ? this.sessionId : opts.session;
@@ -61,7 +49,6 @@ class HttpMcp {
     return body.result.tools.map((t) => t.name).sort();
   }
 
-  /** tools/call returning the same {text, json, isError} shape as the stdio client. */
   async call(name: string, args: Record<string, unknown> = {}): Promise<{ text: string; json: unknown; isError: boolean }> {
     const res = await this.post({ jsonrpc: "2.0", id: this.nextId++, method: "tools/call", params: { name, arguments: args } });
     const body = (await res.json()) as { result?: { content?: Array<{ type: string; text?: string }>; isError?: boolean }; error?: { message: string } };
@@ -71,19 +58,14 @@ class HttpMcp {
     try {
       json = JSON.parse(text);
     } catch {
-      /* error strings are not JSON */
+      // Why: Tool errors come back as plain text, so json stays null and the caller reads the text.
     }
     return { text, json, isError: Boolean(body.result?.isError) };
   }
 }
 
-// Long markdown body — over HTTP this exercises the exact byte path harmonix's
-// drafters use for their ~2 500-word posts.
-// English prose (the J9 language guard would refuse Norwegian in 'en'), but
-// with æøå + «smart quotes» kept — the byte-integrity contract is the point.
 const LONG_BODY = `# HTTP transport roundtrip\n\n${"A paragraph holding æøå, «smart quotes» and code: `pnpm -r typecheck`.\n\n".repeat(60)}`;
 
-/** Boot the real apps/mcp server in HTTP mode as `token`'s user; resolves once it listens. */
 async function spawnHttpMcp(token: string, port: number): Promise<ChildProcess> {
   const requireFromMcp = createRequire(join(MCP_DIR, "package.json"));
   const tsxCli = requireFromMcp.resolve("tsx/cli");
@@ -96,7 +78,6 @@ async function spawnHttpMcp(token: string, port: number): Promise<ChildProcess> 
   proc.stderr.on("data", (c: Buffer) => {
     stderr += c.toString();
   });
-  // Wait for the listen line.
   const deadline = Date.now() + 60_000;
   while (!stderr.includes("ready on http") && Date.now() < deadline) {
     if (proc.exitCode != null) throw new Error(`mcp exited early: ${stderr.slice(-1500)}`);
@@ -109,7 +90,7 @@ async function spawnHttpMcp(token: string, port: number): Promise<ChildProcess> 
 describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
   let s: Suite;
   let proc: ChildProcess;
-  let envToken: string; // the MCP_TOKEN the server was booted with
+  let envToken: string;
   let adminId: string;
   let admin: Awaited<ReturnType<typeof login>>;
 
@@ -140,8 +121,6 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     expect(res.headers.get("www-authenticate")).toBe("Bearer");
   });
 
-  // A remote connector's URL carries its toolsets, so one HTTP server serves a
-  // content-only agent and an admin one at once without either seeing the other's.
   it("?toolsets= picks the listing per connection", async () => {
     const writer = new HttpMcp(envToken, `${URL_}?toolsets=content`);
     const admin = new HttpMcp(envToken, `${URL_}?toolsets=content,admin`);
@@ -149,7 +128,7 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     expect((await admin.initialize()).status).toBe(200);
     expect(await writer.listToolNames()).not.toContain("list_users");
     expect(await admin.listToolNames()).toContain("list_users");
-    expect(await writer.listToolNames()).not.toContain("list_users"); // the admin session didn't bleed into it
+    expect(await writer.listToolNames()).not.toContain("list_users");
     const refused = await writer.call("list_users");
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain('"admin" toolset');
@@ -176,7 +155,6 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     expect(init.status).toBe(200);
     expect(c.sessionId).toBeTruthy();
 
-    // The drafter sequence over the wire harmonix actually uses.
     const list = await c.call("delivery_list", { parentId: s.ids.blogId, type: "BlogPost" });
     expect(list.isError).toBe(false);
 
@@ -197,7 +175,6 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     const pub = await c.call("publish_content", { documentId: docId, locale: "en" });
     expect(pub.isError, pub.text.slice(0, 300)).toBe(false);
 
-    // Verify through delivery: byte-identical body.
     const res = await s.app.inject({
       method: "GET",
       url: "/api/v1/delivery/content/by-slug?slug=http-transport-roundtrip&locale=en",
@@ -214,11 +191,6 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     expect(body.error).toBeTruthy();
   });
 
-  // Reported live 2026-10-01: after the mcp container was redeployed (and after
-  // the 30-minute idle reaper), Claude kept sending its old session id and got
-  // 400 "Server not initialized" on every call — a dead connector until it was
-  // re-added. The spec: a server MUST answer an unknown session id with 404,
-  // and a client MUST then start a new session. 404 is what makes it recover.
   it("an unknown or expired session id gets 404, so the client starts a new session", async () => {
     const c = new HttpMcp(envToken);
     const res = await c.post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { session: "a-session-from-before-the-restart" });
@@ -226,7 +198,6 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     const body = (await res.json()) as { jsonrpc?: string; error?: { message?: string } };
     expect(body.jsonrpc).toBe("2.0");
     expect(body.error?.message).toMatch(/session/i);
-    // …and starting over works.
     expect((await c.initialize()).status).toBe(200);
     expect((await c.call("list_sites")).isError).toBe(false);
   });
@@ -241,9 +212,6 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
   });
 
   it("a SITE-SCOPED token works against a server booted with a cross-site one", async () => {
-    // One HTTP server serves both: a site-scoped token must not need its own
-    // process, and must not inherit the boot token's wider reach. Each request
-    // runs under the cap of the token IT presented.
     const site = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/sites",
@@ -269,26 +237,20 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     const c = new HttpMcp(minted.json().token as string);
     expect((await c.initialize()).status).toBe(200);
 
-    // Accepted, and defaulted to ITS site without any per-call argument.
     const pages = await c.call("list_content", { kind: "page" });
     expect(pages.isError, pages.text).toBe(false);
     expect((pages.json as Array<{ name: string }>).map((x) => x.name)).toContain("Scoped Only Page");
 
-    // Still capped: it cannot borrow the boot token's reach.
     const denied = await c.call("list_content", { kind: "page", site: "default" });
     expect(denied.isError).toBe(true);
     expect(denied.text).toContain("scoped");
 
-    // And the boot (cross-site) token is unaffected on the same server.
     const boot = new HttpMcp(envToken);
     await boot.initialize();
     const bootPages = await boot.call("list_content", { kind: "page" });
     expect((bootPages.json as Array<{ name: string }>).map((x) => x.name)).not.toContain("Scoped Only Page");
   }, 60_000);
 
-  // Was "one process, one identity" (a different user's token was refused). With
-  // OAuth, one server serves many people, so every request acts as the user its
-  // token belongs to — never as the process's boot user.
   it("a minted token for a DIFFERENT user acts as THAT user, not the boot user", async () => {
     const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     const editorId = users.find((u) => u.email === "editor@paperboy.test")!.id;
@@ -296,8 +258,6 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
     const foreign = minted.json().token as string;
     const c = new HttpMcp(foreign);
     expect((await c.initialize()).status).toBe(200);
-    // The boot user is an Admin; the Editor may not list users — its session
-    // is not even offered the tool, because tools are listed per user's role.
     const res = await c.call("list_users");
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/Tool list_users not found/);
@@ -339,9 +299,6 @@ describe("MCP over Streamable HTTP (harmonix's real transport)", () => {
   });
 
   it("role changes apply LIVE: a demoted user's token loses write access without a restart", async () => {
-    // One process = one boot identity (see the test above), so prove the
-    // per-request AccessContext re-resolution on a SECOND server booted as a
-    // fresh Editor, then demote that Editor to Viewer while it runs.
     const created = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/users",

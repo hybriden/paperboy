@@ -9,7 +9,6 @@ import { DocParams, LocaleQuery } from "./params.js";
 export function registerDuplicateAndRestoreRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ------------------------------ duplicate ----------------------------- */
   app.post(
     "/content/:documentId/duplicate",
     { preHandler: [requireCsrf, requirePermission("content.create")], schema: { tags: ["manage"], params: DocParams, querystring: LocaleQuery, response: { 200: ContentDetail } } },
@@ -21,7 +20,6 @@ export function registerDuplicateAndRestoreRoutes(appBase: FastifyInstance): voi
     },
   );
 
-  /* -------------------------- version restore --------------------------- */
   app.post(
     "/content/:documentId/versions/:versionId/restore",
     { preHandler: [requireCsrf, requirePermission("content.update")], schema: { tags: ["manage"], params: z.object({ documentId: z.string(), versionId: z.coerce.number() }), querystring: LocaleQuery, response: { 200: ContentDetail } } },

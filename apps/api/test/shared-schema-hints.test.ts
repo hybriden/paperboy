@@ -1,18 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type ContentTypeDef, type FieldDef, type FieldType, dataSchemaFor, fieldFormatHint } from "@paperboy/shared";
 
-/**
- * `dataSchemaFor` (draft vs strict-publish validation) and `fieldFormatHint`
- * (the valueFormat/valueExample contract surfaced to agents).
- *
- * The hint shape mirrors `withFieldFormats` in apps/mcp/src/tools/content-types.ts:
- *   const { format, example } = fieldFormatHint(f);
- *   return { ...f, valueFormat: format, valueExample: example };
- * i.e. list_content_types {name} returns each field with `valueFormat` + `valueExample`.
- *
- * Pure: imports @paperboy/shared only.
- */
-
 const f = (type: FieldType, extra: Partial<FieldDef> = {}): FieldDef => ({
   name: "fld",
   displayName: "Fld",
@@ -181,7 +169,6 @@ describe("dataSchemaFor: per-field validation rules apply only in strict mode", 
 
   it("an INVALID stored regex pattern does not crash validation (value accepted)", () => {
     const type = ct([f("text", { name: "a", validation: { pattern: "(" } })]);
-    // The bad pattern is swallowed; validation falls back to a plain string check.
     expect(accepts(type, true, { a: "anything" })).toBe(true);
   });
 
@@ -242,7 +229,7 @@ describe("dataSchemaFor: representative valid/invalid per field type", () => {
   it("select multiple: accepts an array of values", () => {
     const sel = f("select", { multiple: true, options: [{ value: "x", label: "X" }] });
     expect(single(sel, ["x"], true)).toBe(true);
-    expect(single(sel, "x", true)).toBe(false); // not an array
+    expect(single(sel, "x", true)).toBe(false);
   });
 
   it("select single with NO options: strict accepts any string (no option list to enforce)", () => {
@@ -262,15 +249,10 @@ describe("dataSchemaFor: representative valid/invalid per field type", () => {
   });
 
   it("image / media reject a URL or file path — an asset reference is a documentId, not an address", () => {
-    // Harmonix 2026-06-12: a flow hotlinked a raw Unsplash URL into an image
-    // field; it persisted with a success response and the site rendered no
-    // image. URLs/paths must be refused at write — in DRAFT mode too, because
-    // the incident write was a draft save — so the agent imports the picture
-    // and sends the asset documentId instead.
     expect(single(f("image"), "https://images.unsplash.com/photo-1608742213509?fm=jpg&w=1080")).toBe(false);
     expect(single(f("image"), "/profile.jpg", false)).toBe(false);
     expect(single(f("media"), "https://example.com/a.png", false)).toBe(false);
-    expect(single(f("image"), "0j4U5aAj9WqmLUFW4I_iGaxN")).toBe(true); // a real documentId stays valid
+    expect(single(f("image"), "0j4U5aAj9WqmLUFW4I_iGaxN")).toBe(true);
   });
 
   it("reference accepts {documentId}, accepts {documentId,type}, rejects a bare string", () => {
@@ -281,17 +263,12 @@ describe("dataSchemaFor: representative valid/invalid per field type", () => {
 
   it("contentArea accepts an array of valid block instances, rejects a single block object", () => {
     expect(single(f("contentArea"), [{ key: "b1", blockType: "Hero", display: "full", ref: null, inline: { x: 1 } }])).toBe(true);
-    // a block must be inline XOR ref — both null is invalid
     expect(single(f("contentArea"), [{ key: "b1", blockType: "Hero", ref: null, inline: null }])).toBe(false);
-    // a bare object is not an array
     expect(single(f("contentArea"), { key: "b1", blockType: "Hero" })).toBe(false);
   });
 });
 
 describe("dataSchemaFor: object-level behavior", () => {
-  // The schema still passes unknown keys through so stored rows with stray keys
-  // keep reading and publishing; WRITES refuse new ones in prepareDraftData (#79,
-  // unknown-data-keys.test.ts).
   it("passes through unknown keys (passthrough schema)", () => {
     const type = ct([f("text", { name: "a" })]);
     const parsed = dataSchemaFor(type, true).safeParse({ a: "x", unknownExtra: 1 });

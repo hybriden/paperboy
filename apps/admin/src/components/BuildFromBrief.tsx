@@ -24,12 +24,6 @@ function RowMark({ row }: { row: ActivityRow }) {
   return row.state === "ok" ? "✓" : "✗";
 }
 
-/**
- * "Build from brief" — the in-product content agent. The server runs a
- * tool-use loop AS this user (drafts only; it has no publish/delete tools)
- * and streams every action here as it happens. Review the drafts in the
- * tree/preview, then publish like any other change.
- */
 export function BuildFromBriefDialog({
   parentId,
   parentName,
@@ -37,7 +31,6 @@ export function BuildFromBriefDialog({
   open,
   onOpenChange,
 }: {
-  /** The currently open page — offered as the default parent. */
   parentId: string | null;
   parentName: string | null;
   locale: string;
@@ -57,9 +50,8 @@ export function BuildFromBriefDialog({
   const listRef = useRef<HTMLDivElement>(null);
 
   const pushRow = (kind: ActivityRow["kind"], text: string, state: ActivityRow["state"]) => {
-    const id = ++rowId.current; // allocate outside the updater — it may run twice
+    const id = ++rowId.current; // Why: React may run a state updater twice, so the id is allocated outside it.
     setRows((prev) => [...prev, { id, kind, text, state }]);
-    // Keep the newest activity visible.
     requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }));
   };
 
@@ -91,14 +83,12 @@ export function BuildFromBriefDialog({
     setError(null);
     try {
       await api.aiAgent({ brief, parentId: target === "here" ? parentId : null, locale }, onEvent);
-      // Stream ended without a done/error event (connection drop) — surface it.
       setPhase((p) => (p === "running" ? "error" : p));
       setError((e) => e ?? null);
     } catch (e) {
       setError(errorMessage(e));
       setPhase("error");
     } finally {
-      // New drafts exist regardless of how the run ended.
       void qc.invalidateQueries({ queryKey: ["tree", "root"] });
       void qc.invalidateQueries({ queryKey: ["blocks"] });
     }

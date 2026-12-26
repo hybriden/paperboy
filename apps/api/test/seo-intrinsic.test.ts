@@ -1,14 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * SEO is an INTRINSIC, reserved property of every page — not an opt-in field
- * group a type author can forget or delete (2026-06-08). A brand-new custom
- * page type with NO SEO fields must automatically expose the SEO group and
- * deliver a full `seo` block; the group cannot be removed; blocks/globals never
- * get it. The reserved group is injected at read time and stripped at storage,
- * so it's defined once and can't drift.
- */
 describe("intrinsic reserved SEO group", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -85,7 +77,6 @@ describe("intrinsic reserved SEO group", () => {
     expect(upd.statusCode, upd.body).toBe(200);
     const def = await getType("MinimalPage");
     for (const n of SEO_NAMES) expect(fieldNames(def), `SEO field ${n} was removable`).toContain(n);
-    // And exactly one of each (no duplicates from injection).
     expect(fieldNames(def).filter((x: string) => x === "metaTitle")).toHaveLength(1);
   });
 
@@ -109,7 +100,6 @@ describe("intrinsic reserved SEO group", () => {
     });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(ed) });
     const seo = (await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: { authorization: `Bearer ${PUBLIC_KEY}` } })).json().seo;
-    // No roles set — these all come from conventional field names.
     expect(seo.description).toBe("A convention summary.");
     expect(seo.jsonLd.datePublished).toBe("2026-06-08T09:00:00.000Z");
     expect(seo.jsonLd.author).toEqual({ "@type": "Person", name: "Jane Doe" });
@@ -128,7 +118,7 @@ describe("intrinsic reserved SEO group", () => {
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed), payload: { data: { heading: "H", summary: "convention summary", blurb: "role blurb wins" } } });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(ed) });
     const seo = (await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: { authorization: `Bearer ${PUBLIC_KEY}` } })).json().seo;
-    expect(seo.description).toBe("role blurb wins"); // explicit role beats the conventionally-named summary
+    expect(seo.description).toBe("role blurb wins");
   });
 
   it("blocks never get the SEO group", async () => {

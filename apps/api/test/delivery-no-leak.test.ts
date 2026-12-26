@@ -23,7 +23,6 @@ describe("Delivery API — headless data + structural no-leak", () => {
     const body = res.json();
     expect(body.type).toBe("LandingPage");
     expect(body.data.heading).toBe("Welcome to Paperboy");
-    // Cache-version + cache headers present.
     expect(typeof body.cv).toBe("number");
     expect(res.headers["cache-control"]).toContain("public");
     expect(res.headers.etag).toContain("cv-");
@@ -46,7 +45,7 @@ describe("Delivery API — headless data + structural no-leak", () => {
       url: `/api/v1/delivery/content/${s.ids.secretId}?locale=en`,
       headers: pub,
     });
-    expect(asPublic.statusCode).toBe(404); // draft is physically unreachable
+    expect(asPublic.statusCode).toBe(404);
 
     const asPreview = await s.app.inject({
       method: "GET",
@@ -58,7 +57,6 @@ describe("Delivery API — headless data + structural no-leak", () => {
   });
 
   it("strips private fields (fail-closed) regardless of perspective", async () => {
-    // Author Zone is an ArticlePage, whose seoNotes field is delivery:"private".
     for (const headers of [pub, prev]) {
       const res = await s.app.inject({
         method: "GET",
@@ -66,7 +64,6 @@ describe("Delivery API — headless data + structural no-leak", () => {
         headers,
       });
       expect(res.statusCode).toBe(200);
-      // seoNotes is delivery:"private" — must never appear.
       expect(res.json().data).not.toHaveProperty("seoNotes");
     }
   });
@@ -80,14 +77,11 @@ describe("Delivery API — headless data + structural no-leak", () => {
     const area = res.json().data.mainArea as Array<Record<string, unknown>>;
     const shared = area.find((b) => b.shared === true);
     expect(shared).toBeTruthy();
-    // The referenced CardBlock content is expanded and sanitized.
     expect((shared!.content as { data: { title: string } }).data.title).toBe("Built for developers");
   });
 
   it("draft-references-draft: only resolvable under the preview perspective", async () => {
-    // Author the graph via the Management API as editor.
     const ed = await login(s.app, "editor@paperboy.test", "Editor!Passw0rd");
-    // 1) a draft shared CardBlock
     const block = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -101,7 +95,6 @@ describe("Delivery API — headless data + structural no-leak", () => {
       headers: authHeaders(ed),
       payload: { data: { title: "Draft-only card" } },
     });
-    // 2) a draft page whose content area references the draft block
     const page = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -121,7 +114,6 @@ describe("Delivery API — headless data + structural no-leak", () => {
       },
     });
 
-    // Public: page is a draft -> 404.
     const pub404 = await s.app.inject({
       method: "GET",
       url: `/api/v1/delivery/content/${pageId}?locale=en&populate=2`,
@@ -129,7 +121,6 @@ describe("Delivery API — headless data + structural no-leak", () => {
     });
     expect(pub404.statusCode).toBe(404);
 
-    // Preview: page resolves AND its draft reference resolves through the same perspective.
     const prev200 = await s.app.inject({
       method: "GET",
       url: `/api/v1/delivery/content/${pageId}?locale=en&populate=2`,

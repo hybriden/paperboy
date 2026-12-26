@@ -11,16 +11,8 @@ import { Errors } from "./errors.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { site, webhook, webhookDelivery } from "./schema.js";
 
-/**
- * Outbound webhooks (publish-triggered integration events).
- * Each subscription stores an HMAC-SHA256 secret; deliveries are signed so the
- * receiver can verify authenticity. Dispatch is best-effort and fire-and-forget
- * from the publish path — a failing receiver never blocks or fails a publish.
- */
-
 export interface WebhookEvent {
   event: "content.published" | "content.unpublished";
-  /** Which site the content belongs to — dispatch only reaches that site's hooks. */
   siteId: string;
   documentId: string;
   type: string;
@@ -31,17 +23,6 @@ export interface WebhookEvent {
   at: string;
 }
 
-/**
- * A visitor submitted a form. This is how a submission leaves Paperboy —
- * Paperboy has no mail transport of its own, so notification is an integration
- * concern (n8n, Zapier, a Worker) reached through the same signed, SSRF-guarded,
- * delivery-logged pipe as publish events.
- *
- * The whole event is opt-in twice over, because it carries visitor personal
- * data off the instance: the editor ticks "Send to integrations" on the form,
- * AND the webhook must name `form.submitted` in its own event list — a
- * catch-all subscription deliberately does NOT receive it (see PII_EVENTS).
- */
 export interface FormSubmittedEvent {
   event: "form.submitted";
   formId: string;
@@ -55,12 +36,6 @@ export interface FormSubmittedEvent {
   fields?: { name: string; label: string; kind: string }[];
 }
 
-/**
- * What a site delivers changed WITHOUT a publish: a page moved or was trashed,
- * a menu re-sorted, the start page, an image's alt text, a redirect, a field's
- * delivery visibility. A frontend that caches rendered pages purges on this
- * (together with the two content events); it never carries content itself.
- */
 export type DeliveryChangeReason =
   | "moved"
   | "sorted"
@@ -84,11 +59,6 @@ export interface DeliveryChangedEvent {
 
 export type AnyWebhookEvent = WebhookEvent | FormSubmittedEvent | DeliveryChangedEvent;
 
-/**
- * Announce a delivery change WITHOUT blocking the write — bookkeeping must
- * never fail an editor's action. `siteId: null` is for what every site shares
- * (content types, locales). Lives in the query layer so REST and MCP both fire.
- */
 export function announceDeliveryChange(db: Database, siteId: string | null, reason: DeliveryChangeReason, documentId?: string): void {
   markDeliveryChanged(db);
   void (async () => {
@@ -100,15 +70,11 @@ export function announceDeliveryChange(db: Database, siteId: string | null, reas
 
 const deliveryListeners = new Set<() => void>();
 
-/** Run `listener` the moment this process changes delivered output (the api's
- *  delivery cache). Returns the unsubscribe. */
 export function onDeliveryChange(listener: () => void): () => void {
   deliveryListeners.add(listener);
   return () => deliveryListeners.delete(listener);
 }
 
-/** Delivered output may have changed: tell this process's listeners now, and
- *  every other process through the delivery_epoch sequence (migration 0035). */
 export function markDeliveryChanged(db: Database): void {
   for (const listener of deliveryListeners) listener();
   void db.execute(sql`SELECT nextval('delivery_epoch')`).catch((err: unknown) => console.error("[paperboy] delivery_epoch bump failed:", err));
@@ -116,19 +82,13 @@ export function markDeliveryChanged(db: Database): void {
 
 const WEBHOOK_TIMEOUT_MS = 5000;
 
-/** Events whose payload contains visitor personal data. These are never
- *  included in the "subscribe to everything" default — see dispatchWebhooks. */
+// Why: These carry visitors' personal data, so a subscription to everything must not receive them; they are asked for by name.
 const PII_EVENTS = new Set<string>(["form.submitted"]);
 
 export function signPayload(secret: string, body: string): string {
   return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 }
 
-/** Non-routable / internal ranges a webhook must never target (SSRF): "this
- *  host", RFC1918, CGNAT, loopback, link-local (incl. the 169.254.169.254
- *  cloud-metadata IP), multicast and reserved/broadcast; IPv6 unspecified,
- *  loopback, unique-local, link-local and NAT64. IPv4-mapped IPv6 addresses
- *  (::ffff:a.b.c.d) are checked against the IPv4 rules by BlockList itself. */
 const INTERNAL_RANGES = new BlockList();
 for (const [net, prefix] of [
   ["0.0.0.0", 8],
@@ -158,15 +118,6 @@ function isInternalAddress(ip: string): boolean {
   return family === 0 || INTERNAL_RANGES.check(ip, family === 6 ? "ipv6" : "ipv4");
 }
 
-/**
- * Deny-by-default egress guard for webhook URLs (H3). Requires http(s) and a
- * PUBLIC host, and returns the vetted addresses so the dispatcher connects to
- * exactly those: DNS is not consulted a second time at connect, which is what
- * closes DNS rebinding (a TTL-0 host answering public here and 169.254.169.254
- * to the connect). Returns undefined under PAPERBOY_WEBHOOK_ALLOW_PRIVATE=true —
- * the explicit escape hatch for deployments with legitimate internal targets —
- * and normal DNS then applies.
- */
 async function assertPublicWebhookUrl(rawUrl: string): Promise<string[] | undefined> {
   if (process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE === "true") {
     assertHttpUrl(rawUrl, "Webhook URL");
@@ -186,15 +137,9 @@ function assertHttpUrl(rawUrl: string, what: string): URL {
   return u;
 }
 
-/**
- * The egress guard every server-side fetch of a caller-supplied URL goes through
- * (webhooks, URL asset imports): http(s) only, and every address the host
- * resolves to must be PUBLIC. Returns those addresses so the caller connects to
- * exactly them (see postPinned) — no second DNS answer to rebind.
- */
 export async function assertPublicHttpUrl(rawUrl: string, what: string): Promise<string[]> {
   const u = assertHttpUrl(rawUrl, what);
-  // `new URL("http://[::1]/").hostname` keeps the brackets; isIP wants them off.
+  // Why: URL.hostname keeps the brackets of an IPv6 address, which isIP does not accept.
   const host = u.hostname.replace(/^\[|\]$/g, "");
   let addrs: string[];
   if (isIP(host)) {
@@ -212,7 +157,6 @@ export async function assertPublicHttpUrl(rawUrl: string, what: string): Promise
   return addrs;
 }
 
-/** The `lookup` override that makes a socket connect to vetted addresses only. */
 export function pinnedLookup(addresses: string[]) {
   const found = addresses.map((address) => ({ address, family: isIP(address) }));
   return (_host: string, opts: { all?: boolean }, cb: (err: Error | null, address: string | typeof found, family?: number) => void) => {
@@ -222,8 +166,6 @@ export function pinnedLookup(addresses: string[]) {
   };
 }
 
-/** What a webhook POST needs from fetch's RequestInit — shared by the pinned
- *  transport below and the tests, which build these literals directly. */
 export interface WebhookPostInit {
   method?: string;
   headers?: Record<string, string>;
@@ -235,13 +177,7 @@ export interface WebhookResponse {
   headers: { get(name: string): string | null };
 }
 
-/**
- * One HTTP(S) request whose socket connects to `addresses` — the guard's vetted
- * answer — instead of resolving the hostname again. TLS still validates against
- * the URL's hostname (SNI + certificate), so pinning changes only WHERE the bytes
- * go, never WHO they are verified as. Without `addresses` (the ALLOW_PRIVATE
- * escape hatch, or a test injecting its own guard) normal DNS applies.
- */
+// Why: Pinning changes only where the bytes go: TLS still validates the certificate against the URL's hostname.
 function postPinned(url: string, init: WebhookPostInit, addresses?: string[]): Promise<WebhookResponse> {
   const u = new URL(url);
   const request = u.protocol === "https:" ? httpsRequest : httpRequest;
@@ -254,7 +190,7 @@ function postPinned(url: string, init: WebhookPostInit, addresses?: string[]): P
   };
   return new Promise((resolve, reject) => {
     const req = request(u, options, (res) => {
-      res.destroy(); // the body is irrelevant — free the socket without reading it
+      res.destroy(); // Why: The body is not needed, and destroying the response frees the socket.
       resolve({
         status: res.statusCode ?? 0,
         headers: {
@@ -270,22 +206,7 @@ function postPinned(url: string, init: WebhookPostInit, addresses?: string[]): P
   });
 }
 
-/**
- * POST, following redirects MANUALLY so every hop's host is re-checked, and
- * connecting each hop to the addresses `assertAllowed` vetted.
- *
- * Manual hops: a transport that follows 3xx on its own makes the pre-request host
- * check pointless — an allowlisted public host could answer `302 →
- * http://169.254.169.254/…` and the signed POST would go there. And because the
- * response status is persisted on the webhook row (readable via listWebhooks),
- * that turned into a blind host/port-scan oracle for the deployment's network.
- *
- * Pinned connect: the socket goes to the address the guard vetted, never to a
- * second resolution of the hostname — a TTL-0 host could otherwise answer public
- * to the check and internal to the connect (DNS rebinding). `assertAllowed` is
- * injected so both can be tested without controlling DNS; a guard that returns
- * nothing means "no pin" (normal DNS).
- */
+// Why: Each hop is checked and pinned, or a redirect or second DNS answer could send the signed POST to an internal address.
 export async function postFollowingRedirectsSafely(
   url: string,
   init: WebhookPostInit,
@@ -294,22 +215,19 @@ export async function postFollowingRedirectsSafely(
 ): Promise<WebhookResponse> {
   let current = url;
   for (let hop = 0; hop < maxHops; hop++) {
-    const vetted = await assertAllowed(current); // re-checked for EVERY hop, including the first
+    const vetted = await assertAllowed(current);
     const res = await postPinned(current, init, Array.isArray(vetted) ? vetted : undefined);
     if (res.status < 300 || res.status >= 400) return res;
     const location = res.headers.get("location");
     if (!location) throw Errors.badRequest("Webhook delivery failed: redirect without a location header");
-    current = new URL(location, current).toString(); // validated at the top of the next hop
+    current = new URL(location, current).toString();
   }
   throw Errors.badRequest(`Webhook delivery failed: too many redirects (>${maxHops})`);
 }
 
 export async function listWebhooks(db: Database, ctx: AccessContext) {
   requirePermission(ctx, "webhook.manage");
-  // Site-scoped like content, assets and delivery keys: another site's
-  // subscriptions are invisible here, not merely filtered from a default view.
   const rows = await db.select().from(webhook).where(eq(webhook.siteId, ctx.siteId)).orderBy(desc(webhook.id));
-  // Never expose the signing secret after creation.
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -339,8 +257,6 @@ export async function createWebhook(
 
 export async function deleteWebhook(db: Database, ctx: AccessContext, id: number): Promise<void> {
   requirePermission(ctx, "webhook.manage");
-  // Scoped: an id from another site reads as not-found, never a cross-site delete —
-  // and a miss is a 404 rather than a false success that audits a phantom delete.
   const removed = await db
     .delete(webhook)
     .where(and(eq(webhook.id, id), eq(webhook.siteId, ctx.siteId)))
@@ -348,22 +264,11 @@ export async function deleteWebhook(db: Database, ctx: AccessContext, id: number
   if (!removed[0]) throw Errors.notFound("Webhook");
 }
 
-/**
- * Fan out an event to every active subscriber whose `events` is empty (all) or
- * contains the event name. Best-effort and CONCURRENT: each delivery has its
- * own timeout + try/catch and is logged; one dead or slow endpoint never
- * delays the others or affects the caller. Returns per-hook results (used by
- * tests; ignored by the publish path).
- */
 export async function dispatchWebhooks(
   db: Database,
   payload: AnyWebhookEvent,
 ): Promise<{ id: number; status: number | null; ok: boolean }[]> {
   if (payload.event !== "form.submitted") markDeliveryChanged(db);
-  // Partitioned by site. Before this, one brand's hook received every brand's
-  // events — and once form.submitted joined them, that meant another site's
-  // visitors' personal data, which the delivery and management chokepoints
-  // would both have refused to hand over.
   const hooks = await db
     .select()
     .from(webhook)
@@ -371,12 +276,6 @@ export async function dispatchWebhooks(
   const subscribed = hooks.filter((h) => {
     const evts = h.events ?? [];
     if (evts.includes(payload.event)) return true;
-    // An empty list means "every event" — but ONLY for content events. A
-    // form.submitted payload carries visitor personal data (names, addresses,
-    // free-text messages) to a third party, so it must be asked for by name: a
-    // hook wired up for deploy notifications, possibly to another team's
-    // vendor, must not silently start receiving enquiries. Every hook created
-    // before this event existed has an empty list.
     return evts.length === 0 && !PII_EVENTS.has(payload.event);
   });
   const body = JSON.stringify(payload);
@@ -388,10 +287,6 @@ export async function dispatchWebhooks(
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), WEBHOOK_TIMEOUT_MS);
         try {
-          // assertPublicWebhookUrl runs per hop, and the addresses it vetted are
-          // what each hop's socket connects to (no second DNS answer at connect):
-          // that is the egress boundary against both redirect-based SSRF and DNS
-          // rebinding — a host that resolved public to the check and internal now.
           const res = await postFollowingRedirectsSafely(
             h.url,
             {
@@ -420,11 +315,6 @@ export async function dispatchWebhooks(
   );
 }
 
-/**
- * Prune webhook_delivery rows older than `days` (default 90 via env). This table
- * grows O(publishes x active hooks) and holds only recent-delivery debugging
- * value, so a rolling window is safe. days<=0 keeps everything.
- */
 export async function runWebhookDeliveryRetention(db: Database, days: number, now: Date = new Date()): Promise<{ deleted: number }> {
   if (!days || days <= 0) return { deleted: 0 };
   const cutoff = new Date(now.getTime() - days * 86_400_000);

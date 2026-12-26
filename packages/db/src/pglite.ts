@@ -1,17 +1,5 @@
 import { createServer, type Socket } from "node:net";
 
-/**
- * PGlite mode (#124): `DATABASE_URL=pglite:///data/db` runs Postgres in-process
- * (WASM, data in that folder) behind a loopback socket, so postgres.js, drizzle
- * and the embedded MCP child connect to it unchanged.
- *
- * PGlite is ONE Postgres session. A connection therefore owns it from its first
- * message until Postgres answers ReadyForQuery IDLE: an extended-protocol cycle
- * (Parse…Sync) or a whole transaction never interleaves with another
- * connection's messages. (@electric-sql/pglite-socket 0.2.14 interleaves outside
- * transactions and stalls its queue after an error, failing 45 API tests.)
- */
-
 const SSL_REQUEST = 80877103;
 const CANCEL_REQUEST = 80877102;
 
@@ -19,14 +7,12 @@ export function isPgliteUrl(url: string): boolean {
   return url.startsWith("pglite:");
 }
 
-/** `pglite:///data/db` → `/data/db`; `pglite://./db` → `./db`; `pglite:memory` → in-memory. */
 export function pgliteDataDir(url: string): string | undefined {
   const rest = url.slice("pglite:".length).replace(/^\/\//, "");
   return rest === "memory" || rest === "" ? undefined : rest;
 }
 
 export interface PgliteServer {
-  /** A postgres:// URL for postgres.js. */
   url: string;
   stop: () => Promise<void>;
 }
@@ -52,7 +38,7 @@ export async function startPglite(dataDir: string | undefined, port = 0): Promis
         if (out.length && socket.writable) socket.write(out);
         if (endsIdle(out)) gate.release(id);
       } catch {
-        socket.destroy(); // a WASM-level failure; Postgres errors come back in-band
+        socket.destroy();
       }
     };
 
@@ -93,10 +79,8 @@ export async function startPglite(dataDir: string | undefined, port = 0): Promis
   };
 }
 
-/** Whole length of the first message in `buf`, or 0 when its header hasn't arrived. */
 function frameLength(buf: Buffer): number {
-  // Typed messages start with a letter; startup, SSL and cancel requests have no
-  // type byte and start with their (small, so high-byte-zero) length.
+  // Why: Startup, SSL and cancel messages have no type byte: they begin with a length whose first byte is zero.
   if (buf.length >= 5 && buf[0] !== 0) return 1 + buf.readInt32BE(1);
   return buf.length >= 4 && buf[0] === 0 ? buf.readInt32BE(0) : 0;
 }
@@ -105,13 +89,12 @@ function isUntyped(message: Buffer, code: number): boolean {
   return message.length >= 8 && message.readInt32BE(4) === code;
 }
 
-/** Does Postgres's reply end with ReadyForQuery 'I' (idle, no transaction open)? */
 function endsIdle(out: Uint8Array): boolean {
   const n = out.length;
   return n >= 6 && out[n - 6] === 0x5a && out[n - 2] === 5 && out[n - 1] === 0x49;
 }
 
-/** One owner at a time; the rest wait their turn. */
+// Why: PGlite is one session, so a connection must hold it until Postgres is idle or two clients' transactions mix.
 class Gate {
   owner: number | null = null;
   private waiters: Array<() => void> = [];

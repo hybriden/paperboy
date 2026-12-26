@@ -4,22 +4,6 @@ import { isSafeUrl, type PageSummary } from "@paperboy/shared";
 import { api } from "../../lib/api.js";
 import { Icon } from "../../lib/icons.js";
 
-/**
- * The link editor.
- *
- * A link is one of five things an editor actually means, and each wants a
- * different control: a PAGE in this site, an external URL, an email address, a
- * phone number, or an anchor on the current page. The old field was a single
- * text input labelled "https://… or /path", which made the most valuable case —
- * pointing at a page — a hand-typed string that silently rots the moment
- * someone renames a slug.
- *
- * Picking a page stores its documentId, and delivery resolves the live path at
- * read time. So the editor never types a path, and moving or renaming the
- * target rewrites every link to it. This is the shape of Optimizely's link
- * dialog (Page / Media / External / Email tabs over a permanent-link store).
- */
-
 type Mode = "page" | "url" | "email" | "phone" | "anchor";
 
 const MODES: { key: Mode; label: string; hint: string }[] = [
@@ -41,7 +25,6 @@ interface LinkVal {
 
 const LINK_KEYS: (keyof LinkVal)[] = ["href", "documentId", "anchor", "text", "target", "title"];
 
-/** A retyped text field can still hold a bare string; treat it as the href. */
 function asLink(value: unknown): LinkVal {
   if (typeof value === "string") return value.trim() ? { href: value.trim() } : {};
   if (value && typeof value === "object" && !Array.isArray(value)) return value;
@@ -54,14 +37,10 @@ function detectMode(v: LinkVal): Mode {
   if (href.startsWith("mailto:")) return "email";
   if (href.startsWith("tel:")) return "phone";
   if (href.startsWith("#")) return "anchor";
-  // An EMPTY link starts on Page. Most links point at a page in the site, and
-  // it is the option that cannot rot — opening on the URL box would land the
-  // editor in the hand-typed habit this field exists to replace.
   if (!href) return "page";
   return "url";
 }
 
-/** The link's text/target/title on their own; null when it has none of them. */
 function withoutDestination(v: LinkVal): LinkVal | null {
   if (!v.text && !v.target && !v.title) return null;
   return { ...(v.text ? { text: v.text } : {}), ...(v.target ? { target: v.target } : {}), ...(v.title ? { title: v.title } : {}) };
@@ -89,10 +68,6 @@ function PageDestination({ id, v, selectedPage, pages, disabled, set }: Destinat
 
   return (
     <div className="relative mb-2">
-      {/* The field's own <label for> names this control, so a screen reader
-          says "Call to action, button". The CHOSEN page is the description,
-          otherwise the selection would be announced as the name and the
-          field it belongs to would go unsaid. */}
       <button
         ref={pageButtonRef}
         type="button"
@@ -152,8 +127,6 @@ function UrlDestination({ id, v, disabled, set }: DestinationProps) {
         onChange={(e) => set({ href: e.target.value, documentId: "" })}
       />
       {!hrefSafe && (
-        // Say it here rather than let the save fail: the write chokepoint
-        // rejects these schemes because they execute in the visitor's browser.
         <p className="mt-1 text-xs text-danger">
           Only http://, https://, mailto:, tel:, “/” or “#” addresses can be saved — this one would run code in the
           visitor’s browser.
@@ -257,7 +230,6 @@ export function LinkField({
 
   const pages = useQuery({ queryKey: ["pages"], queryFn: ({ signal }) => api.pages(signal) });
 
-  /** "Blog › A post" — an editor recognises the trail, not a slug path. */
   const namePath = useMemo(() => {
     const list = pages.data ?? [];
     const byId = new Map(list.map((p) => [p.documentId, p]));
@@ -274,7 +246,6 @@ export function LinkField({
     };
   }, [pages.data]);
 
-  /** Write a patch, collapsing an entirely empty link back to null. */
   const set = (patch: LinkVal) => {
     const next: LinkVal = { ...v, ...patch };
     for (const k of LINK_KEYS) {
@@ -283,19 +254,16 @@ export function LinkField({
     onChange(next.href || next.documentId || next.anchor || next.text || next.title ? next : null);
   };
 
-  /** Switching mode drops the destination but keeps text/target/title. */
   const switchMode = (next: Mode) => {
     setMode(next);
     onChange(withoutDestination(v));
   };
 
   const selectedPage = v.documentId ? namePath(v.documentId) : "";
-  // What the visitor will actually get, so the editor can see it before saving.
   const preview = mode === "page" ? pagePreview(v, selectedPage) : (v.href ?? "");
 
   return (
     <div className="rounded-(--radius) border border-line bg-canvas/40 p-2">
-      {/* Mode is a radiogroup, not tabs: it selects what the link IS. */}
       <div role="radiogroup" aria-label="Link type" className="mb-2 flex flex-wrap gap-1">
         {MODES.map((m) => (
           <button
@@ -338,7 +306,6 @@ export function LinkField({
   );
 }
 
-/** Searchable page list, tree-ordered and indented by depth. */
 export function PagePicker({
   pages,
   onPick,
@@ -378,7 +345,6 @@ export function PagePicker({
     };
     walk(null, 0);
     const q = query.trim().toLowerCase();
-    // Searching flattens: the hierarchy is noise once you are filtering.
     return q ? out.filter((r) => r.name.toLowerCase().includes(q)).map((r) => ({ ...r, depth: 0 })) : out;
   }, [pages, query]);
 

@@ -11,7 +11,7 @@ export function BorrowedPagePicker({ previewTarget, closeOverlay }: { previewTar
       aria-label="Preview target"
       value={previewPage?.documentId ?? ""}
       onChange={(e) => {
-        closeOverlay(); // a borrowed page has no On-page; drop an open overlay
+        closeOverlay();
         setPreviewPageId(e.target.value || null);
       }}
     >
@@ -32,7 +32,7 @@ export function PreviewVersionPicker({ experiments, closeOverlay }: { experiment
         aria-label="Preview version"
         value={forcedArm ? `${forcedArm.id}:${forcedArm.arm}` : ""}
         onChange={(e) => {
-          closeOverlay(); // another version has no On-page; drop an open overlay
+          closeOverlay();
           const [id, arm] = e.target.value.split(":");
           setPreviewArm(arm ? { id: Number(id), arm } : null);
         }}

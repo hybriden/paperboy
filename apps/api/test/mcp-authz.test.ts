@@ -5,23 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MCP_DIR, McpClient } from "./mcp-stdio-client.js";
 import { type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * MCP authorization. CLAUDE.md's central MCP claim is that it "calls the same
- * functions the API does, so it inherits RBAC" — but the seven delivery_* tools
- * called the delivery chokepoint with no permission check at all. On the HTTP API
- * those reads are authorized by `verifyDeliveryKey` (a public key gets published
- * only; a preview key gets drafts); MCP skipped that layer and substituted nothing.
- *
- * So a token minted for the section-scoped Author — whose session can only reach
- * its own section — could call delivery_search/delivery_list with preview:true and
- * read every unpublished draft in the site, because the delivery chokepoint is
- * KEY-scoped, not section-scoped.
- *
- * Separately: bearerOk compared the presented bearer against the in-memory boot
- * MCP_TOKEN *before* the DB lookup, so revoking that token in Settings → Agent access had
- * no effect on the running server — the admin saw "revoked" while the holder kept
- * full access.
- */
 describe("MCP authorization — delivery tools and token revocation", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -80,18 +63,11 @@ describe("MCP authorization — delivery tools and token revocation", () => {
   }, 60_000);
 
   it("the PUBLISHED perspective still works for a scoped token (it is public data)", async () => {
-    // A public delivery key would serve exactly this, so refusing it would be
-    // security theatre that breaks a legitimate agent use case.
     const r = await authorMcp.call("delivery_list", { type: "ArticlePage" });
     expect(r.isError, r.text).toBe(false);
   }, 60_000);
 
   it("a locale-less call on a document outside the caller's scope is refused by authz, not by the locale resolver (no 'exists in: nb' oracle)", async () => {
-    // A root page that exists in 'nb' and 'de' but NOT in the default 'en' —
-    // outside the Author's section. The omitted-locale resolver used to run
-    // BEFORE any authorization and answer "This document has no 'en' variant —
-    // it exists in: nb, de", telling a scoped caller both that the id exists and
-    // which languages it has.
     expect((await s.app.inject({ method: "POST", url: "/api/v1/manage/locales", headers: authHeaders(admin), payload: { code: "de", displayName: "Deutsch" } })).statusCode).toBe(200);
     const created = await s.app.inject({
       method: "POST",
@@ -105,7 +81,7 @@ describe("MCP authorization — delivery tools and token revocation", () => {
     expect(de.statusCode, de.body).toBe(200);
 
     const withLocale = await authorMcp.call("get_content", { documentId: foreignId, locale: "nb" });
-    expect(withLocale.isError).toBe(true); // the tool's own authz path
+    expect(withLocale.isError).toBe(true);
     const withoutLocale = await authorMcp.call("get_content", { documentId: foreignId });
     expect(withoutLocale.isError).toBe(true);
     expect(withoutLocale.text).not.toMatch(/exists in/i);

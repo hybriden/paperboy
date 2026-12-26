@@ -30,14 +30,8 @@ export interface PreviewMessageContext {
 
 export function handlePreviewMessage(ctx: PreviewMessageContext, state: PreviewSessionState, parsed: PaperboyMessage): void {
   const msg = state.standalone ? asDocumentMessage(parsed, ctx.type?.name) : parsed;
-  // Block preview (standalone route or a borrowed page): the bridge
-  // reports the FRAMED render's fields/indexes — routing its edit/drop
-  // messages into this document would write to the wrong fields.
-  // Read-only, deliberately.
+  // Why: A borrowed page reports its own fields and block indexes, so routing its messages into this document would edit the wrong thing.
   if (state.externalPreview && (msg.type === "paperboy:edit" || msg.type === "paperboy:drop" || msg.type === "paperboy:add-block")) return;
-  // Write-intent messages from a read-only session: say so instead of a
-  // silent no-op (the preview shows the affordances either way — the bridge
-  // can't know this user's permissions).
   if ((msg.type === "paperboy:drop" || msg.type === "paperboy:add-block") && !state.canEdit) {
     ctx.toast.toast({ title: "View only", description: "You don’t have permission to change this content.", variant: "info" });
     return;
@@ -48,9 +42,7 @@ export function handlePreviewMessage(ctx: PreviewMessageContext, state: PreviewS
   else if (msg.type === "paperboy:edit") editClicked(ctx, state.opeMode, msg);
 }
 
-// A standalone route that still wraps the block in its own marker (older
-// frontends) reports the document's fields as block 0 of no area. That is
-// this document, never "block 0 of one of its areas" (#99).
+// Why: Older frontends wrap a standalone block in a marker, so its own fields arrive as block 0 of no area.
 function asDocumentMessage(msg: PaperboyMessage, typeName: string | undefined): PaperboyMessage {
   if (msg.type !== "paperboy:edit" && msg.type !== "paperboy:rect") return msg;
   if (msg.blockIndex !== 0) return msg;
@@ -60,8 +52,6 @@ function asDocumentMessage(msg: PaperboyMessage, typeName: string | undefined): 
 }
 
 function trackOverlayRect(ctx: PreviewMessageContext, msg: RectMessage): void {
-  // Anchor update for the open overlay (same field — and same block, when
-  // the overlay is scoped to a field inside a block).
   const open = ctx.overlay.currentOverlay();
   if (!msg.rect || !open || msg.field !== open.field) return;
   const sameScope = open.block ? msg.blockIndex === open.block.index : msg.blockIndex == null;
@@ -101,13 +91,8 @@ function dropPayload(raw: unknown): DropPayload {
 }
 
 function dropBlock(ctx: PreviewMessageContext, msg: DropMessage): void {
-  // A shared block (or page → teaser) was dragged from the Assets pane and
-  // dropped onto a content area in the rendered preview. Append/insert it to that
-  // field; autosave + the preview reload then show it in place.
   const { fieldName, containerName, path, def } = namedArea(ctx, msg);
   if (!fieldName || !def) {
-    // A drop zone whose data-pb-area doesn't name a real field is a
-    // frontend annotation bug — surface it instead of swallowing the drop.
     ctx.toast.error("Couldn’t drop here", `The preview marks this area as “${fieldName ?? "?"}”, which isn’t a field of ${containerName}. data-pb-area must name the contentArea field.`);
     return;
   }
@@ -124,7 +109,6 @@ function dropBlock(ctx: PreviewMessageContext, msg: DropMessage): void {
 }
 
 function openBlockPalette(ctx: PreviewMessageContext, msg: AddBlockMessage): void {
-  // The editor clicked an area's "＋ Add block" chip (bridge chrome).
   const { fieldName, containerName, path, def } = namedArea(ctx, msg);
   if (!fieldName || def?.type !== "contentArea") {
     const hasArea = (t: ContentTypeDef) => t.fields.some((f) => f.name === fieldName && f.type === "contentArea");
@@ -137,7 +121,6 @@ function openBlockPalette(ctx: PreviewMessageContext, msg: AddBlockMessage): voi
     return;
   }
   if (!msg.rect) return;
-  // Anchor the palette card at the chip (bottom-center of the area rect).
   ctx.overlay.openOverlay({
     field: fieldName,
     add: true,
@@ -157,8 +140,6 @@ interface ClickedBlockField {
   path?: BlockPath;
 }
 
-// A field INSIDE a rendered block: the bridge reports the field name PLUS
-// the enclosing block's index (and path for nested blocks).
 function clickedBlockField(ctx: PreviewMessageContext, msg: EditMessage, fieldName: string): ClickedBlockField | null {
   const data = ctx.doc.latest()?.data ?? {};
   const path = msg.path?.length ? resolveBlockPath(data, msg.path) : null;
@@ -203,9 +184,6 @@ function editClicked(ctx: PreviewMessageContext, mode: OpeMode, msg: EditMessage
     def: fieldName ? ctx.type?.fields.find((f) => f.name === fieldName) : undefined,
     blockField: fieldName ? clickedBlockField(ctx, msg, fieldName) : null,
   };
-  // Field types that get an anchored on-page overlay in edit mode; structural
-  // fields (contentArea/reference) genuinely want the sidebar's context, and
-  // block clicks keep the classic focus flow too.
   const action = opeAction({
     mode,
     hasRect: Boolean(msg.rect),
@@ -233,18 +211,11 @@ function editClicked(ctx: PreviewMessageContext, mode: OpeMode, msg: EditMessage
   focusInForm(ctx, clicked, msg);
 }
 
-// Click-to-caret: the bridge reports where INSIDE the field the click
-// landed (text snippet + offset). Long richtext/markdown fields use it to
-// open at the clicked text, not the top. Mailbox: the target editor may
-// mount later (OPE overlay / lazy TipTap chunk).
 function postClickCaret({ fieldName, def, blockField }: ClickedField, msg: EditMessage, action: OpeAction): void {
   const caret = msg.caret;
   const caretType = (blockField?.def ?? def)?.type;
   if (!fieldName || (caretType !== "richtext" && caretType !== "markdown")) return;
   if (typeof caret?.snippet !== "string" || caret.snippet.length === 0) return;
-  // The overlay's Field uses page-style `f-…` ids (the form is unmounted in
-  // on-page mode, so they can't collide); the side-by-side block card's
-  // editors are `bf-<key>-…`.
   const opensOverlay = action.kind === "overlay";
   const targetId = blockField && !opensOverlay ? `bf-${blockField.key}-${fieldName}` : `f-${fieldName}`;
   postCaret(targetId, { snippet: caret.snippet, offset: typeof caret.offset === "number" ? caret.offset : 0 });
@@ -254,7 +225,6 @@ function openFieldOverlay(ctx: PreviewMessageContext, { def, blockField }: Click
   const { rect, click, blockIndex } = msg;
   const anchor = {
     rect,
-    // Anchor the card at the click, not the element box — clamped inside.
     ox: click ? Math.max(0, click.x - rect.x) : 0,
     oy: click ? Math.max(0, click.y - rect.y) : rect.h,
   };
@@ -266,9 +236,7 @@ function openFieldOverlay(ctx: PreviewMessageContext, { def, blockField }: Click
 
 function focusInForm(ctx: PreviewMessageContext, clicked: ClickedField, msg: EditMessage): void {
   const { def, blockField } = clicked;
-  // Clicking a block's field in the preview OPENS that block's row before
-  // focusing the field — the field only exists in the DOM while its row is
-  // expanded, so without this the focus had nothing to land on.
+  // Why: A block's field exists in the DOM only while its row is open, so the row must open before the field can take focus.
   if (blockField) {
     ctx.showGroup(blockField.group);
     ctx.openBlock(blockField.path ?? [{ field: blockField.area, key: blockField.key }]);
@@ -286,14 +254,12 @@ function formElementId({ fieldName, blockField }: ClickedField, blockIndex: numb
 }
 
 function landOn(id: string, later: PreviewMessageContext["later"]): void {
-  // Poll for the target: switching out of on-page mode REMOUNTS the form
-  // panel, so a fixed delay raced the new DOM (clicking an empty content
-  // area dropped to side-by-side but never scrolled to its block palette).
+  // Why: Leaving on-page mode remounts the form panel, so a fixed delay raced the new DOM and never scrolled to the field.
   let tries = 0;
   const land = () => {
     const el = document.getElementById(id);
     if (!el) {
-      if (tries++ < 25) later(land, 40); // ~1s budget
+      if (tries++ < 25) later(land, 40);
       return;
     }
     el.scrollIntoView({ behavior: "smooth", block: "center" });

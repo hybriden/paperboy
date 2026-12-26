@@ -1,13 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Restore refuses when another page took the URL in the meantime. The check
- * read draft rows and the live row, but trashing a page demotes its live row
- * first, so a page that was published (with no pending draft) when trashed
- * was not checked at all: both pages ended up on one URL segment, and each
- * then refused to publish until someone renamed one.
- */
 describe("restoring a trashed page whose URL was taken", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;

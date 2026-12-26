@@ -16,12 +16,11 @@ export function App() {
   const qc = useQueryClient();
 
   useEffect(() => {
-    // Restore the active site (multisite) before any content query runs.
     setActiveSite(localStorage.getItem(ACTIVE_SITE_KEY));
     setUnauthorizedHandler(() => {
       setCsrf(null);
       setUser(null);
-      qc.clear(); // drop one principal's RBAC/site-scoped cache at the auth boundary
+      qc.clear(); // Why: One user's permissions and site-scoped data must never be shown to the next user who signs in on this tab.
     });
     api
       .me()
@@ -40,12 +39,10 @@ export function App() {
     } finally {
       setCsrf(null);
       setUser(null);
-      qc.clear(); // no previous-session data survives into the next login
+      qc.clear();
     }
   }
 
-  // Clear any stale cache before a fresh principal's data loads (e.g. the SPA was
-  // opened with a different live session cookie than the last in-memory user).
   function onLogin(u: SessionUser) {
     qc.clear();
     setUser(u);
@@ -63,7 +60,6 @@ export function App() {
   return (
     <UserContext.Provider value={{ user, logout: () => void logout() }}>
       <Routes>
-        {/* MCP OAuth consent — its own full page, after the normal sign-in. */}
         <Route path="oauth/authorize" element={<OAuthConsent />} />
         <Route element={<Shell />}>
           <Route index element={<Navigate to="/edit" replace />} />

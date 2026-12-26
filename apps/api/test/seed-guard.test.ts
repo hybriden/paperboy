@@ -2,12 +2,6 @@ import { createDb, databaseHoldsData, seed } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB } from "./helpers.js";
 
-/**
- * M3: the destructive-reseed guard must treat a CONTENT-EMPTY but otherwise
- * configured instance (users with hashed passwords, delivery keys, sites) as
- * "holds data" — counting content_item alone would silently wipe a real
- * deployment whose pages happen to be empty.
- */
 describe("seed guard — databaseHoldsData covers the TRUNCATE blast radius", () => {
   const { sql } = createDb(TEST_DB);
   beforeAll(async () => {
@@ -24,17 +18,11 @@ describe("seed guard — databaseHoldsData covers the TRUNCATE blast radius", ()
   it("a DB with NO content but real users/keys still holds data", async () => {
     await sql`TRUNCATE content_item, content_version RESTART IDENTITY CASCADE`;
     const contentCount = (await sql`SELECT count(*)::int AS n FROM content_item`)[0] as { n: number };
-    expect(contentCount.n).toBe(0); // content is gone…
-    expect(await databaseHoldsData(sql)).toBe(true); // …but users/keys remain
+    expect(contentCount.n).toBe(0);
+    expect(await databaseHoldsData(sql)).toBe(true);
   });
 });
 
-/**
- * Audit 2026-09-30: databaseHoldsData caught EVERY error and answered "fresh
- * database", after which the CLI TRUNCATEs everything. On a populated database
- * a statement/lock timeout or a permission error during the count therefore led
- * straight to a full wipe. Only "table does not exist" (42P01) means fresh.
- */
 describe("seed guard — only a missing table means 'fresh'", () => {
   const failing = (code: string) =>
     (async () => {

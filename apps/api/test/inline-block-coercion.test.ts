@@ -1,16 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * End-to-end proof that the coercion chokepoint now reaches INSIDE content-area
- * blocks on the real write path (not just in the pure unit tests).
- *
- * The reported failure: writing raw Markdown into a block's `richtext` field
- * returned 200 OK and persisted the STRING. Delivery then advertised
- * `fieldTypes.body: "richtext"` with a string value, so the block rendered blank and
- * TipTap opened empty — a silent, destructive success (agent-API rule #1). The same
- * write to a TOP-LEVEL richtext field was correctly parsed into a doc.
- */
 describe("content-area inline block data goes through the coercion chokepoint", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -23,7 +13,6 @@ describe("content-area inline block data goes through the coercion chokepoint", 
     await s.app.close();
   });
 
-  /** A LandingPage (seeded: mainArea accepts HeroBlock/CardBlock/ListBlock). */
   async function newPage(name: string): Promise<string> {
     const r = await s.app.inject({
       method: "POST",
@@ -72,14 +61,11 @@ describe("content-area inline block data goes through the coercion chokepoint", 
     const inline = (data.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(typeof inline.body, `body persisted as a raw string: ${JSON.stringify(inline.body)}`).toBe("object");
     expect((inline.body as { type?: string }).type).toBe("doc");
-    // Meaning preserved, not glued together: the heading text survives.
     expect(JSON.stringify(inline.body)).toContain("Heading");
   });
 
   it("a resolved asset object in a block image field is normalized to its documentId", async () => {
     const id = await newPage("Inline Coercion Asset");
-    // HeroBlock.heroImage is the seeded image field; the write format is the
-    // asset documentId, and agents routinely paste the RESOLVED read shape back.
     const res = await save(id, {
       mainArea: [
         {

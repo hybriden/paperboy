@@ -4,35 +4,8 @@ import type { Database } from "./client.js";
 import { DeliveryCtx, fillNonLocalizedFields, type ItemRow, type Perspective, urlPathOf, variantRow } from "./delivery-resolve.js";
 import { contentItem, locale } from "./schema.js";
 
-/** llms.txt description candidates, most editorial first. Gated per type by
- *  delivery visibility below — a type that marks e.g. `summary` private never
- *  leaks it into the page inventory. (metaDescription is in the reserved SEO
- *  group, always public on pages.) */
 const PAGE_DESCRIPTION_FIELDS = ["teaserText", "metaDescription", "summary", "intro"] as const;
 
-/**
- * The public page inventory: every PAGE visible in this perspective, one row
- * per genuine (page, locale) variant, with its urlPath — the primitive
- * sitemap.xml / llms.txt / robots.txt generation builds on (and useful to any
- * frontend building its own). Chokepoint rules apply unchanged: visibility and
- * paths come from the same variantRow/urlPathOf walk as every delivery read
- * (a draft ancestor hides the whole subtree in the published perspective),
- * locale-FALLBACK variants are not listed (only real ones — no duplicate URLs),
- * and the description honours per-type field visibility.
- */
-/**
- * The PUBLISHED urlPath of every genuine (page, locale) variant — of the given
- * pages, or of every page in the site. The lean half of deliveryPages (no
- * descriptions, no noIndex), for redirects: resolving a page target to its live
- * URL, and noticing when publishing or moving a page changed its URL. Same
- * chokepoint walk, so it agrees with what delivery actually serves.
- */
-/**
- * Record the rows a page listing already read (same filter as ctx.item(): this
- * site, not deleted). A page's ancestors are pages of the same site, so the
- * listing holds every chain urlPathOf walks: it used to run one recursive
- * query per page and locale (~100 in a row for a sitemap of 50 pages).
- */
 function rememberItems(ctx: DeliveryCtx, items: Array<ItemRow & { documentId: string }>): void {
   for (const { documentId, ...item } of items) if (!ctx.items.has(documentId)) ctx.items.set(documentId, item);
 }
@@ -94,8 +67,6 @@ export async function deliveryPages(
   for (const { code } of locales) {
     for (const it of items) {
       const variant = await variantRow(ctx, perspective, it.documentId, code);
-      // Genuine variants only: a locale served via FALLBACK would list the same
-      // page again under another locale prefix — a duplicate, not a translation.
       if (!variant || variant.usedLocale !== code) continue;
       const urlPath = await urlPathOf(ctx, perspective, it.documentId, code);
       if (!urlPath) continue;
@@ -105,10 +76,7 @@ export async function deliveryPages(
         pub = new Set(def ? def.fields.filter((f) => f.delivery === "public").map((f) => f.name) : []);
         publicFieldsByType.set(it.type, pub);
       }
-      // noIndex is localized:false but stored per locale-version; fill it (and any
-      // other shared field) from a sibling variant, exactly as resolveContent
-      // does, so a flag set on one locale is not lost on another — which would
-      // advertise, in sitemap.xml/llms.txt, a path the CMS marks noindex.
+      // Why: noIndex may be stored on another locale's version only; without this the sitemap lists a page marked noindex.
       const data = await fillNonLocalizedFields(ctx, perspective, it.documentId, it.type, variant.row.data, variant.usedLocale, code);
       const description = pageDescription(data, pub);
       cv = Math.max(cv, variant.row.cv);

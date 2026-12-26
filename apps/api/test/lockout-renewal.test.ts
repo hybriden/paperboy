@@ -2,12 +2,6 @@ import { createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Five wrong guesses lock an account for 15 minutes. The counter was never
- * reset when a lock ran out, so ONE wrong guess after expiry locked it again:
- * anyone who knew an address kept that account locked with four requests an
- * hour, and nothing in the product could let the owner back in.
- */
 describe("account lockout", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;

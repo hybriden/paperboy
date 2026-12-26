@@ -32,7 +32,6 @@ const EXPERIMENT_MDE_ARG = z.number().nullable().optional().describe("Smallest R
 const EXPERIMENT_ENDS_ARG = z.string().nullable().optional().describe("ISO date-time when it ends by itself (no winner), e.g. '2026-12-01T00:00:00Z'.");
 
 export function registerExperimentTools(): void {
-  /* ---------------------------- A/B experiments --------------------------- */
   tool(
     "list_experiments", "content.read",
     "List this site's A/B experiments (tests of one content area of a page against up to three alternative versions), newest change first, each with its status (draft, running, paused, ended), versions and results so far, plus a plain-language verdict. Filter by status or page. For one experiment's daily numbers use get_experiment.",

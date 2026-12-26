@@ -1,23 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type FieldDef, coerceFieldValue } from "@paperboy/shared";
 
-/**
- * The TipTap → Markdown and TipTap → plain-text converters in
- * packages/shared/src/richtext-markdown.ts (`tiptapToMarkdown` / `tiptapToPlainText`).
- *
- * Both are module-PRIVATE. They are reached through the exported
- * `coerceFieldValue`:
- *   - a `markdown` field that receives a TipTap doc → tiptapToMarkdown
- *   - a `text` field that receives a TipTap doc      → tiptapToPlainText
- * That is exactly how production reaches them, so this is the surface to pin.
- *
- * The critical invariant (a real incident): the converter must NOT glue words
- * together. The old flattener concatenated text nodes with no separators,
- * destroying content while reporting success → an agent looped 9×.
- *
- * Pure: imports @paperboy/shared only.
- */
-
 const md = (doc: unknown): string =>
   coerceFieldValue(field("markdown"), doc) as string;
 const txt = (doc: unknown): string =>
@@ -65,15 +48,12 @@ describe("tiptap → Markdown", () => {
   it("headings render with the right number of #, clamped to 1..6", () => {
     expect(md(doc({ type: "heading", attrs: { level: 1 }, content: [text("H1")] }))).toBe("# H1");
     expect(md(doc({ type: "heading", attrs: { level: 3 }, content: [text("H3")] }))).toBe("### H3");
-    // level defaults to 2 when absent
     expect(md(doc({ type: "heading", content: [text("Hdef")] }))).toBe("## Hdef");
-    // out-of-range levels clamp to 1 and 6
     expect(md(doc({ type: "heading", attrs: { level: 0 }, content: [text("Low")] }))).toBe("# Low");
     expect(md(doc({ type: "heading", attrs: { level: 99 }, content: [text("High")] }))).toBe("###### High");
   });
 
   it("a non-numeric heading level falls back to 2 instead of an empty marker", () => {
-    // Number("x") is NaN, "#".repeat(NaN) is "" — the heading lost its marker.
     expect(md(doc({ type: "heading", attrs: { level: "x" }, content: [text("Odd")] }))).toBe("## Odd");
   });
 
@@ -126,9 +106,9 @@ describe("tiptap → Markdown", () => {
 
   it("inline marks → bold/italic/code/strike Markdown syntax", () => {
     expect(md(doc(para(text("b", [{ type: "bold" }]))))).toBe("**b**");
-    expect(md(doc(para(text("s", [{ type: "strong" }]))))).toBe("**s**"); // alias
+    expect(md(doc(para(text("s", [{ type: "strong" }]))))).toBe("**s**");
     expect(md(doc(para(text("i", [{ type: "italic" }]))))).toBe("*i*");
-    expect(md(doc(para(text("e", [{ type: "em" }]))))).toBe("*e*"); // alias
+    expect(md(doc(para(text("e", [{ type: "em" }]))))).toBe("*e*");
     expect(md(doc(para(text("c", [{ type: "code" }]))))).toBe("`c`");
     expect(md(doc(para(text("d", [{ type: "strike" }]))))).toBe("~~d~~");
   });
@@ -203,7 +183,6 @@ describe("tiptap → plain text (no word-gluing — the real incident)", () => {
         para(text("Body text")),
       ),
     );
-    // The OLD bug produced "HeadingBody text"; the fix keeps them on separate lines.
     expect(out).toBe("Heading\nBody text");
     expect(out).not.toContain("HeadingBody");
   });
@@ -264,7 +243,6 @@ describe("tiptap → plain text (no word-gluing — the real incident)", () => {
 
 describe("tiptap converters: tolerant input shapes", () => {
   it("a bare node (no doc wrapper) is treated as a single block", () => {
-    // coerceFieldValue → looksLikeTiptapDoc true (has content array) → converted.
     expect(md({ content: [para(text("loose"))] })).toBe("loose");
   });
 

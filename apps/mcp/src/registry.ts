@@ -14,11 +14,6 @@ import {
 } from "./toolsets.js";
 import { errorMessage } from "./errors.js";
 
-// Tool definitions are collected as registrations so a fresh McpServer can be
-// built per stdio process and per stateless HTTP request. A stateless HTTP
-// request needs its own server+transport to carry the MCP init handshake.
-// `permission` (null = anyone signed in) decides whether the session's user
-// is shown the tool at all; the wrapper also enforces it on every call.
 type ToolRegistration = { name: string; toolset: Toolset; permission: Permission | null; register: (server: McpServer) => void };
 const registrations: ToolRegistration[] = [];
 
@@ -42,53 +37,36 @@ export function tool<S extends z.ZodRawShape>(
   registrations.push({ name, toolset, permission, register: (server) => {
     const cb = async (raw: Record<string, unknown>) => {
       try {
-        // `site` is ours, not the handler's: strip it before the args reach a
-        // data-layer schema that would reject the unknown key.
         const args = argsSchema.parse(raw);
         const site = SITE_ARG.parse(raw.site);
         const result = await scope.run(
           site ? { ...cur(), ctx: await ctxForSite(site) } : cur(),
           () => {
-            // Roles are re-resolved per request, so a session listed this tool
-            // under permissions its user may since have lost.
+            // Why: Roles can change after the session listed its tools, so the permission is checked again on every call.
             if (permission) need(permission);
             return run(args);
           },
         );
-        // undefined (a write with nothing to report) is ok; null is an answer ("nothing
-        // matches") and must reach the agent as null, never as success (rule #1).
+        // Why: Null means nothing matched and must reach the agent as null, never as a success.
         return { content: [{ type: "text" as const, text: JSON.stringify(result === undefined ? { ok: true } : result, null, 2) }] };
       } catch (err) {
         const msg = errorMessage(err);
-        // The error travels back in-band, but agents (and their loop guards)
-        // routinely swallow it — ALSO leave a trail in docker logs, with the
-        // args (the raw ones, so the `site` the call named is in the trail).
         console.error(`[paperboy-mcp] tool ${name} failed: ${msg}\n  args: ${JSON.stringify(redactForLog(raw))?.slice(0, 4000)}`);
         return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true as const };
       }
     };
-    // The SDK's tool callback type is heavily generic; the wrapper above keeps each
-    // tool's `run` strongly typed against its Zod shape.
-    // Multisite: every per-site tool takes an optional `site`, so one server reaches
-    // every site in the instance. Omitted, it acts in PAPERBOY_SITE (else the Default).
     const inputSchema: z.ZodRawShape = INSTANCE_WIDE_TOOLS.has(name) ? shape : { ...shape, site: SITE_ARG };
     server.registerTool(name, { description: withPermission(description, permission), inputSchema, annotations: toolAnnotations(name) }, cb);
   } });
 }
 
-/** State the permission a tool needs, from the same declaration that enforces
- *  it, so a description can never claim a different gate than the server applies. */
 function withPermission(description: string, permission: Permission | null): string {
   if (!permission || description.includes(permission)) return description;
   const roles = RoleName.options.filter((role) => ROLE_PERMISSIONS[role].includes(permission));
-  // An Author's content permissions stop at its sections (deny-by-default in the query layer).
   const scoped = roles.includes("Author") && permission.startsWith("content.") ? " — an Author only within their own sections" : "";
   return `${description} Requires the ${permission} permission (${roles.join(", ")}${scoped}).`;
 }
 
-/** Build a server listing the tools of `toolsets` that the current user's role
- *  can call: an Author never sees user, key, webhook or audit tools it would be
- *  refused, and a content-only session doesn't see the admin ones. */
 export function buildServer(toolsets: ReadonlySet<Toolset> = bootToolsets): McpServer {
   const others = TOOLSET_NAMES.filter((n) => !toolsets.has(n));
   const server = new McpServer(
@@ -116,17 +94,12 @@ export function buildServer(toolsets: ReadonlySet<Toolset> = bootToolsets): McpS
 
 const CalledTool = z.object({ params: z.object({ name: z.string() }) });
 
-/**
- * A call to a tool this session doesn't list answers with how to reach it (rule
- * #2) instead of the SDK's bare "Tool X not found". The SDK has no hook for
- * that, so this wraps its tools/call handler; mcp-toolsets.test.ts pins the
- * behaviour, so an SDK upgrade that moves the handler fails there, not silently.
- */
+// Why: The SDK has no hook for unlisted tools, so this wraps its internal tools/call handler, which an upgrade may move.
 function answerUnlistedTools(server: McpServer, unlisted: ReadonlyMap<string, string>): void {
   const handlers: unknown = Reflect.get(server.server, "_requestHandlers");
   if (!(handlers instanceof Map)) throw new Error("The MCP SDK no longer keeps its request handlers in Server._requestHandlers");
   const inner: unknown = handlers.get("tools/call");
-  if (inner === undefined) return; // no tool registered at all: there is no tools/call to answer
+  if (inner === undefined) return;
   if (typeof inner !== "function") throw new Error("The MCP SDK's tools/call handler is not a function");
   handlers.set("tools/call", (request: unknown, extra: unknown): unknown => {
     const name = CalledTool.safeParse(request).data?.params.name ?? "";

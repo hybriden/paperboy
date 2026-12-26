@@ -1,11 +1,6 @@
 import { type RichTextNode, clampHeadingLevel } from "./richtext.js";
 import { isRecord, scalarToString } from "./values.js";
 
-// TipTap doc → Markdown / plain text. Agents reliably send rich docs for
-// markdown/text fields; the conversion must PRESERVE STRUCTURE. (The previous
-// flattener concatenated text nodes with no separators — "HeadingBody text…" —
-// destroying the content while reporting success, which sent a real agent into
-// a stuck retry loop.)
 function childList(node: RichTextNode): unknown[] {
   return Array.isArray(node.content) ? node.content : [];
 }
@@ -97,7 +92,6 @@ function ttBlocks(nodes: unknown[], md: boolean): string[] {
         out.push(imageText(n, md));
         break;
       default:
-        // Unknown wrapper: descend; bare inline content becomes its own block.
         if (Array.isArray(n.content)) out.push(...ttBlocks(n.content, md));
         else if (typeof n.text === "string" && n.text) out.push(n.text);
     }
@@ -107,21 +101,14 @@ function ttBlocks(nodes: unknown[], md: boolean): string[] {
 
 const topLevelNodes = (doc: unknown): unknown[] => (isRecord(doc) && Array.isArray(doc.content) ? doc.content : [doc]);
 
-/** TipTap doc → Markdown (structure preserved: headings, lists, marks, links). */
 export function tiptapToMarkdown(doc: unknown): string {
   return ttBlocks(topLevelNodes(doc), true).join("\n\n").trim();
 }
 
-/** TipTap doc → plain text, blocks separated (single-line `text` fields). */
 export function tiptapToPlainText(doc: unknown): string {
   return ttBlocks(topLevelNodes(doc), false).join("\n").trim();
 }
 
-/**
- * Parse inline Markdown (code, links, bold, italic) into TipTap text nodes
- * with marks. Pragmatic, single-level: unmatched/over-nested markers fall
- * through as literal text. Precedence: code span → link → bold → italic.
- */
 function mdInline(text: string): RichTextNode[] {
   const nodes: RichTextNode[] = [];
   const pushText = (t: string, marks?: RichTextNode[]) => {
@@ -153,27 +140,17 @@ function mdInline(text: string): RichTextNode[] {
   return nodes;
 }
 
-/**
- * Every regex the Markdown parser runs on agent-supplied text, in one place so a
- * test can hold each of them to safe-regex (no nested quantifiers). They run per
- * line on every Markdown string written to a richtext field, by any Author or
- * MCP token, so one backtracking pattern here is a one-request event-loop
- * freeze: `/^(\s*[-*_]\s*){3,}$/` doubled its runtime per "- " and took 1.3 s
- * at 27 markers.
- */
+// Why: These run on text from any author or token, so one backtracking pattern lets a single request freeze the server.
 export const MD_PATTERNS = {
   newline: /\r\n?/g,
   blockStart: /^(#{1,6}\s|```|>\s?|\s*[-*+]\s+|\s*\d+\.\s+)/,
   whitespace: /\s+/g,
-  /** Tested against the line with ALL whitespace removed: one marker kind, ≥3 of it (CommonMark). */
   thematicBreak: /^(?:-{3,}|\*{3,}|_{3,})$/,
   heading: /^(#{1,6})\s+(.*)$/,
   quote: /^>\s?/,
   bullet: /^\s*[-*+]\s+/,
   ordered: /^\s*\d+\.\s+/,
-  // Inline precedence: code span → link → bold → italic. Underscore emphasis
-  // needs a non-word boundary on both sides (CommonMark's intraword rule), or
-  // `snake_case_name` is parsed as snake + *case* + name.
+  // Why: Without the word boundaries around underscores, snake_case_name loses its underscores and turns italic.
   inline: /(`[^`]+`)|(\[[^\]]+\]\([^)\s]+\))|(\*\*[^*]+\*\*|(?<!\w)__[^_]+__(?!\w))|(\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))/,
   link: /\[([^\]]+)\]\(([^)\s]+)\)/,
   boldOpen: /^(\*\*|__)/,
@@ -211,7 +188,7 @@ function takeBlock(cursor: LineCursor, line: string): RichTextNode {
   if (isFence(line)) {
     cursor.next++;
     const code = takeWhile(cursor, (l) => !isFence(l));
-    cursor.next++; // closing fence
+    cursor.next++;
     return { type: "codeBlock", content: code.length ? [{ type: "text", text: code.join("\n") }] : [] };
   }
   if (isThematicBreak(line)) {
@@ -230,19 +207,11 @@ function takeBlock(cursor: LineCursor, line: string): RichTextNode {
   }
   if (MD_PATTERNS.bullet.test(line)) return takeList(cursor, "bulletList", MD_PATTERNS.bullet);
   if (MD_PATTERNS.ordered.test(line)) return takeList(cursor, "orderedList", MD_PATTERNS.ordered);
-  // Paragraph: gather consecutive lines until a blank line or a block start.
   cursor.next++;
   const more = takeWhile(cursor, (l) => l.trim() !== "" && !MD_PATTERNS.blockStart.test(l) && !isThematicBreak(l));
   return { type: "paragraph", content: mdInline([line, ...more].join("\n")) };
 }
 
-/**
- * Markdown → TipTap doc, constrained to the richtext editor schema (StarterKit
- * heading 2/3 + lists/quote/code + Link). Agents send Markdown to richtext
- * fields (set_field is a plain string); wrapping it as literal plaintext
- * rendered "#", "**", "-" verbatim (2026-06-07). Pragmatic — common Markdown,
- * not full CommonMark — and the sanitizer normalises whatever this produces.
- */
 export function markdownToTiptapDoc(src: string): RichTextNode {
   const cursor: LineCursor = { lines: String(src).replace(MD_PATTERNS.newline, "\n").split("\n"), next: 0 };
   const out: RichTextNode[] = [];

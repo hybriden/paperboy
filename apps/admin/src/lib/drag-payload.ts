@@ -1,6 +1,5 @@
 import { isRecord, isString, parseJson } from "./narrow.js";
 
-/** What an in-app drag carries under DRAG_MIME. */
 export interface DragPayload {
   kind?: string;
   documentId?: string;
@@ -9,7 +8,6 @@ export interface DragPayload {
   alt?: string;
 }
 
-/** Null when the text is not a payload of ours: the drop is then ignored. */
 export function parseDragPayload(raw: string): DragPayload | null {
   let parsed: unknown;
   try {

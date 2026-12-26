@@ -23,22 +23,13 @@ export function EditView() {
   const isMobile = useIsMobile();
 
   const locales = useQuery({ queryKey: ["locales"], queryFn: ({ signal }) => api.locales(signal) });
-  // No ?lang= → the CONFIGURED default language, not a hardcoded "en". On a
-  // Norwegian instance "en" pointed the editor at a language the content isn't in,
-  // so every page opened as an untranslated blank scaffold. Falls back to "en" only
-  // until the locales query resolves.
   const locale = params.get("lang") ?? locales.data?.find((l) => l.isDefault)?.code ?? "en";
   const types = useQuery({ queryKey: ["content-types"], queryFn: ({ signal }) => api.contentTypes(signal) });
   const site = useQuery({ queryKey: ["site"], queryFn: ({ signal }) => api.site(signal) });
   const canCreate = user.permissions.includes("content.create");
   const canDelete = user.permissions.includes("content.delete");
 
-  // Opening Edit with nothing selected defaults to the configured start page ("/")
-  // on desktop, so the editor isn't empty. Mobile keeps its list-first flow.
-  // Falls back to the Welcome screen when no start page is configured.
-  // INITIAL entry only: once a document has been open in this mount, landing on
-  // bare /edit again (a create's navigation still committing, a trash) must not
-  // bounce the editor to the start page.
+  // Why: Only the first entry may redirect, or landing on /edit after a create or trash would bounce to the start page.
   const initialEntry = useRef(true);
   useEffect(() => {
     if (documentId) {
@@ -58,15 +49,8 @@ export function EditView() {
     [documentId, navigate],
   );
 
-  // Each side pane can be pinned (always shown, in-flow) or set to auto-hide
-  // (collapsed to an edge rail that flies out on hover).
   const [treePinned, toggleTree] = usePinned("pb-pin-tree", true);
-  // Assets stays DOCKED by default. Auto-hiding it reclaims ~300px and takes the
-  // preview from 41% to 74% — tempting, and tried — but the pane is the drag
-  // SOURCE for shared blocks and media, and its contents are unreachable while
-  // it is a hover rail: "drag a shared block into a content area" simply stops
-  // working. Preview room is not worth breaking a core flow to get; the pin is
-  // there for anyone who wants the trade.
+  // Why: The pane is the drag source for blocks and media, and as a hover rail its contents cannot be dragged into a content area.
   const [assetsPinned, toggleAssets] = usePinned("pb-pin-assets", true);
 
   const select = (id: string) => navigate(editPath(id, locale));
@@ -108,9 +92,6 @@ export function EditView() {
     />
   ) : null;
 
-  // Phones can't fit the resizable multi-pane workspace, so show one thing at a
-  // time: the page list (tree) until a document is picked, then the editor with
-  // a back link. No assets pane / no live preview — simple edit-only flow.
   if (isMobile) {
     return <MobileWorkspace tree={tree} editor={editor} onBack={() => void navigate("/edit")} />;
   }
@@ -138,15 +119,9 @@ function Workspace({ tree, assets, treePinned, assetsPinned, toggleTree, toggleA
   toggleAssets: () => void;
   children: React.ReactNode;
 }) {
-  // Persisted workspace split, one layout per pin config (was PanelGroup autoSaveId pre-v4).
   const workspaceLayout = useDefaultLayout({ id: `paperboy-workspace-${treePinned ? "t" : "x"}${assetsPinned ? "a" : "x"}` });
 
   return (
-    // Resizable workspace — drag the dividers to give the editor/preview more room.
-    // Each side pane is pinned (in-flow) or auto-hidden (edge rail + hover flyout).
-    // The PanelGroup is keyed by the pin config so each layout persists separately.
-    // overflow-hidden so an auto-hide pane rolling back tucks away at the
-    // workspace edge instead of sliding out over the global nav rail.
     <div className="relative flex h-full overflow-hidden">
       {!treePinned && (
         <AutoHideRail side="left" label="Content" onPin={toggleTree}>
@@ -189,7 +164,6 @@ function Workspace({ tree, assets, treePinned, assetsPinned, toggleTree, toggleA
   );
 }
 
-/** The page list until a document is picked, then its editor with a way back. */
 function MobileWorkspace({ tree, editor, onBack }: { tree: React.ReactNode; editor: React.ReactNode; onBack: () => void }) {
   if (!editor) return <div className="flex h-full flex-col bg-panel">{tree}</div>;
   return (
@@ -209,15 +183,11 @@ function MobileWorkspace({ tree, editor, onBack }: { tree: React.ReactNode; edit
 }
 
 function NoDocument({ opening, onClearCrumb }: { opening: boolean; onClearCrumb: () => void }) {
-  // Resolving / about to redirect to the start page — no Welcome flash.
   if (opening) return <div className="grid h-full place-items-center text-muted">Loading…</div>;
   return <Welcome onClearCrumb={onClearCrumb} />;
 }
 
 function Welcome({ onClearCrumb }: { onClearCrumb: () => void }) {
-  // Clear the breadcrumb in an effect, not during render — calling the ancestor's
-  // setCrumb mid-render is a render-phase update to a different component (React 19
-  // warns + schedules an extra pass). Matches the other views' useEffect pattern.
   useEffect(() => {
     onClearCrumb();
   }, [onClearCrumb]);

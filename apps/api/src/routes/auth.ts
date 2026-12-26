@@ -30,18 +30,11 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
   const cookieOpts = () => ({ httpOnly: true, secure: app.cookieSecure, sameSite: "lax" as const, path: "/" });
-  // Persist the session cookie across browser restarts, pinned to the server-side
-  // absolute lifetime so the two expire together. Applied to the login cookie only —
-  // clearCookie (logout) must not carry a Max-Age or it would re-set, not clear.
-  const SESSION_COOKIE_MAX_AGE = SESSION_ABSOLUTE_HOURS * 3600; // seconds
+  // Why: Only the login cookie gets a Max-Age, because on logout it would set the cookie again instead of clearing it.
+  const SESSION_COOKIE_MAX_AGE = SESSION_ABSOLUTE_HOURS * 3600;
 
-  /** Short-lived signed token proving the password step passed (5 min). Stateless. */
   function signMfaToken(userId: string): string {
     const exp = Date.now() + 5 * 60_000;
-    // base64url-encode the userId so the "." field separator stays unambiguous
-    // even if an id ever contains a dot (today's nanoid ids don't, but the token
-    // format must not silently depend on that). The signature covers this exact
-    // encoded body, and verify re-signs the same components — they can't drift.
     const body = `${Buffer.from(userId, "utf8").toString("base64url")}.${exp}`;
     const sig = createHmac("sha256", app.sessionSecret).update(`mfa.${body}`).digest("base64url");
     return `${body}.${sig}`;
@@ -67,14 +60,10 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
     { config: { rateLimit: { max: app.loginRateMax, timeWindow: "1 minute" } }, schema: { tags: ["auth"], body: LoginRequest, response: { 200: LoginResponse } } },
     async (req, reply) => {
       const { email, password } = req.body;
-      // Email-first. A 2FA-enabled account logs in PASSWORDLESS: skip the password
-      // entirely and go straight to the TOTP challenge (email + TOTP). The TOTP
-      // device is the single factor — the password is not part of this path.
       const method = await findLoginMethod(app.db, email);
       if (method?.totpEnabled) {
         return { mfaRequired: true as const, mfaToken: signMfaToken(method.userId) };
       }
-      // Non-2FA accounts (and unknown emails) authenticate with email + password.
       if (!password) {
         return { passwordRequired: true as const };
       }
@@ -82,12 +71,10 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
       try {
         userId = await verifyLogin(app.db, email, password);
       } catch (err) {
-        // IP only — never the email or password: credential stuffing must show in
-        // Settings → Audit without the log becoming a list of tried logins.
+        // Why: The tried email is left out, so the audit log does not become a list of attempted logins.
         await audit(app.db, { action: "auth.login_failed", ip: req.ip });
         throw err;
       }
-      // Defence-in-depth: if 2FA got enabled between the lookup and here, challenge.
       if ((await getMfaStatus(app.db, userId)).enabled) {
         return { mfaRequired: true as const, mfaToken: signMfaToken(userId) };
       }
@@ -111,9 +98,6 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
 
   app.post(
     "/logout",
-    // requireCsrf (not requireAuth): logout mutates server state (destroys the
-    // session), so it gets the same CSRF + Origin/Referer gate as every other
-    // cookie-authenticated mutation.
     { preHandler: requireCsrf, schema: { tags: ["auth"], response: { 200: z.object({ ok: z.boolean() }) } } },
     async (req, reply) => {
       if (req.sessionToken) await destroySession(app.db, req.sessionToken);
@@ -140,7 +124,6 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
     },
   );
 
-  /* ----------------------------- two-factor ----------------------------- */
   app.get(
     "/2fa/status",
     { preHandler: requireAuth, schema: { tags: ["auth"], response: { 200: z.object({ enabled: z.boolean(), backupCodesRemaining: z.number() }) } } },
@@ -157,8 +140,7 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
       preHandler: requireCsrf,
       schema: {
         tags: ["auth"],
-        // password: enabling 2FA is a credential-posture change, so it carries the
-        // same re-auth gate as /2fa/disable.
+        // Why: Login is passwordless once 2FA is on, so a stolen session could enrol its own device and lock the owner out.
         body: z.object({ code: z.string().min(6).max(8), password: z.string().min(1).max(200) }),
         response: { 200: z.object({ backupCodes: z.array(z.string()) }) },
       },

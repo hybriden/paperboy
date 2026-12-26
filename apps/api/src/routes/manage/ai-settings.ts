@@ -9,10 +9,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerAiSettingsRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ---------------------------- AI provider ------------------------------ */
-  // Write-only AI provider config. The key is never returned — only whether one
-  // is set, where it comes from (CMS DB vs env fallback), its last 4 chars,
-  // plus the resolved provider/model/baseUrl. Admin-gated (user.manage).
   async function aiStatus(): Promise<z.infer<typeof AiConfigStatus>> {
     const cfg = await resolveAiRuntimeConfig(app.db, app.aiEnv);
     return {
@@ -58,7 +54,6 @@ export function registerAiSettingsRoutes(appBase: FastifyInstance): void {
         actorUserId: userOf(req).id,
         action: "site.ai_config",
         ip: req.ip,
-        // Never log the key itself — only what changed.
         detail: {
           provider: req.body.provider ?? undefined,
           keySet: typeof req.body.apiKey === "string" && req.body.apiKey.trim().length > 0,
@@ -71,10 +66,6 @@ export function registerAiSettingsRoutes(appBase: FastifyInstance): void {
       return aiStatus();
     },
   );
-  // A REAL end-to-end check: one tiny model call through the resolved config.
-  // "Key present" (GET /site/ai) can't catch a wrong baseUrl or a bad model
-  // name — the classic OpenAI-compatible misconfigs — so the panel's Test
-  // button uses this and shows the provider's own error message on failure.
   app.post(
     "/site/ai/test",
     {
@@ -91,8 +82,7 @@ export function registerAiSettingsRoutes(appBase: FastifyInstance): void {
         return { ok: false, provider: cfg.provider ?? "anthropic", model: cfg.model, message: "No API key configured — add one here or via the environment." };
       }
       try {
-        // A model-REQUIRING task: "summarize" would silently degrade to the
-        // offline fallback on provider failure and report a false ok.
+        // Why: Summarize falls back to an offline result when the provider fails, which would report a false success here.
         await aiAssist({ task: "rewrite", input: "ping", instruction: "Reply with the single word: pong" }, cfg);
         return { ok: true, provider: cfg.provider ?? "anthropic", model: cfg.model, message: null };
       } catch (err) {
@@ -100,11 +90,6 @@ export function registerAiSettingsRoutes(appBase: FastifyInstance): void {
       }
     },
   );
-  // Probe the endpoint's model catalog (both dialects expose a listing) so the
-  // panel's Model field can offer a searchable picker instead of blind typing —
-  // essential on aggregator endpoints like OpenRouter with hundreds of models.
-  // Same saved-config semantics as /test; a proxy without /models is reported
-  // honestly, never treated as a config error.
   app.get(
     "/site/ai/models",
     {

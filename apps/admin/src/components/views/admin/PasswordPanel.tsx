@@ -12,7 +12,6 @@ export function PasswordPanel() {
     mutationFn: () => api.changePassword(oldPassword, newPassword),
     onSuccess: () => {
       toast.success("Password changed", "Sign in again with your new password.");
-      // All sessions were invalidated server-side; reload to the login screen.
       setTimeout(() => window.location.reload(), 1200);
     },
     onError: (e) => toast.error("Couldn’t change password", (e).message),

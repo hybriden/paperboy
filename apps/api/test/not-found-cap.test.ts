@@ -2,12 +2,6 @@ import { NOT_FOUND_CAP, createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, TEST_DB, setupApi } from "./helpers.js";
 
-/**
- * The 404 log is capped per site, but the cap was applied only by the hourly
- * sweep. Between sweeps a holder of the public key could add 100 new paths per
- * request, 600 requests a minute, and the sweep then read every path into
- * memory before trimming. New paths stop at the cap; known ones keep counting.
- */
 describe("the 404 log stays under its cap between sweeps", () => {
   let s: Suite;
   const { sql } = createDb(TEST_DB);

@@ -25,9 +25,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerTypeTemplateRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ---------------------- content-type template collection -------------- */
-  // Reusable ContentTypeDef recipes (per-instance). A template's name is the
-  // type name it materialises by default; see instantiateTypeTemplate.
   const TypeTemplateParams = z.object({ name: z.string() });
   const InstantiateTemplateBody = z.object({
     updateExisting: z.boolean().optional(),
@@ -42,8 +39,6 @@ export function registerTypeTemplateRoutes(appBase: FastifyInstance): void {
       .object({ created: z.array(z.string()), existing: z.array(z.string()), missing: z.array(z.string()) })
       .optional(),
   });
-  // Accepts a full export document as-is (format/version/exportedAt are
-  // optional and checked, so a pasted export imports without editing).
   const ImportTemplatesBody = z.object({
     format: z.string().optional(),
     version: z.number().optional(),
@@ -61,8 +56,6 @@ export function registerTypeTemplateRoutes(appBase: FastifyInstance): void {
     { schema: { tags: ["manage"], response: { 200: z.array(ContentTypeDef) } } },
     async () => listTypeTemplates(app.db),
   );
-  // Static route — wins over /type-templates/:name (and "export" can never be
-  // a template name: names are PascalCase).
   app.get(
     "/type-templates/export",
     {

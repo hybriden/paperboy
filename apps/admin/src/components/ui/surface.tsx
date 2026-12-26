@@ -1,21 +1,5 @@
 import type { ComponentProps } from "react";
 
-/**
- * Surface — a single card/panel primitive, the way Sanity's <Card> separates
- * *surface* (background, border, shadow, tone) from *layout*. It replaces the
- * `rounded-lg border border-line bg-panel shadow-panel` string repeated across
- * dashboards, panels and popovers, and adds a semantic `tone` so coloured
- * surfaces (callouts, validation states) stay consistent in light + dark.
- *
- * - tone:      default | primary | positive | caution | critical
- * - elevation: 0 (flat) · 1 (panel shadow) · 2 (popover shadow)
- * - radius:    md (--radius) · lg (--radius-lg)
- * - padding:   none · sm · md · lg
- * - border:    draw a hairline in the tone's colour (default true)
- *
- * Borders on a tinted tone come from the solid colour at low alpha, matching
- * the tokens in index.css. All classes are literal so Tailwind keeps them.
- */
 export type SurfaceTone = "default" | "primary" | "positive" | "caution" | "critical";
 
 const toneFill: Record<SurfaceTone, string> = {

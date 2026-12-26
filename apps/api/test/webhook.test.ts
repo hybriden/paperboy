@@ -10,7 +10,6 @@ interface Received {
   body: string;
 }
 
-/** A throwaway HTTP server that records the webhook deliveries it receives. */
 function startStub(): Promise<{ server: Server; url: string; received: Received[] }> {
   const received: Received[] = [];
   return new Promise((resolve) => {
@@ -43,7 +42,6 @@ describe("Webhooks (HMAC-signed publish events)", () => {
   const savedPrivateFlag = process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE;
 
   beforeAll(async () => {
-    // This suite delivers to a loopback stub server — allow private targets.
     process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE = "true";
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
@@ -73,13 +71,11 @@ describe("Webhooks (HMAC-signed publish events)", () => {
 
   it("delivers an HMAC-signed content.published event when a page is published", async () => {
     const before = stub.received.length;
-    // Create + publish a page (Editor).
     const created = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(editor), payload: { type: "ArticlePage", locale: "en", name: "Hooked" } });
     const id = created.json().documentId;
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(editor), payload: { name: "Hooked", slug: "hooked", data: { heading: "Hooked" } } });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(editor) });
 
-    // Dispatch is fire-and-forget — poll briefly for receipt.
     const deadline = Date.now() + 3000;
     while (stub.received.length <= before && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50));
@@ -88,7 +84,6 @@ describe("Webhooks (HMAC-signed publish events)", () => {
     const hit = stub.received[stub.received.length - 1];
     expect(hit.event).toBe("content.published");
 
-    // Signature verifies with the subscription secret.
     const expected = `sha256=${createHmac("sha256", secret).update(hit.body).digest("hex")}`;
     expect(hit.signature).toBe(expected);
     const payload = JSON.parse(hit.body);
@@ -111,14 +106,6 @@ describe("Webhooks (HMAC-signed publish events)", () => {
   });
 });
 
-/**
- * `form.submitted` carries VISITOR PERSONAL DATA (names, addresses, free-text
- * messages) to a third party, so it is not covered by the "subscribe to
- * everything" default that content events use. Every webhook created through
- * the admin has `events: []`, including ones wired up long before forms
- * existed — a hook relaying deploy notifications to a vendor must not silently
- * start receiving enquiries.
- */
 describe("form.submitted requires an explicit subscription", () => {
   let s: Suite;
 
@@ -150,7 +137,6 @@ describe("form.submitted requires an explicit subscription", () => {
       at: new Date().toISOString(),
       values: { email: "visitor@example.com" },
     });
-    // Not attempted at all — no delivery row, no request, no PII in flight.
     expect(results).toHaveLength(0);
   });
 
@@ -170,11 +156,6 @@ describe("form.submitted requires an explicit subscription", () => {
   });
 
   it("never delivers another SITE's event to this site's hook", async () => {
-    // Every other resource that can carry content or visitor data is partitioned
-    // by site. Webhooks were the exception, which stopped being cosmetic once
-    // submissions rode the same pipe: brand A's hook received brand B's
-    // visitors' names and messages, a read the delivery and management
-    // chokepoints would both have refused.
     const results = await dispatchWebhooks(s.app.db, {
       event: "form.submitted",
       formId: "f1",

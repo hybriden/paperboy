@@ -2,14 +2,6 @@ import { announceDeliveryChange, createDb } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AuthCtx, PREVIEW_KEY, PUBLIC_KEY, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Published delivery responses are kept in memory (apps/api/src/delivery-cache.ts):
- * a page view asks for the same globals again and again. Correct only because
- * every announced change clears it, in this process at once and in another
- * process (the MCP server) through the delivery_epoch sequence. Raw SQL here
- * changes data WITHOUT announcing, which is how the tests tell a cached answer
- * from a fresh one.
- */
 describe("delivery response cache", () => {
   let s: Suite;
   let admin: AuthCtx;
@@ -36,7 +28,7 @@ describe("delivery response cache", () => {
     expect(await siteName()).toBe("First");
     await rename("Unannounced");
     expect(await siteName()).toBe("First");
-    await other`select nextval('delivery_epoch')`; // what the MCP server's write path does
+    await other`select nextval('delivery_epoch')`;
     expect(await siteName()).toBe("Unannounced");
   });
 
@@ -54,11 +46,10 @@ describe("delivery response cache", () => {
     const miss = await page({ "if-none-match": etag });
     expect(miss.statusCode).toBe(304);
     const full = await page();
-    expect(full.statusCode).toBe(200); // kept by the conditional miss above
+    expect(full.statusCode).toBe(200);
     expect(full.headers.etag).toBe(etag);
     expect(full.headers.vary).toMatch(/Authorization/);
     expect((await page({ "if-none-match": etag })).statusCode).toBe(304);
-    // A global never answered 304 itself, so its cached copy doesn't either.
     const global = await get(PUBLIC_KEY);
     expect((await get(PUBLIC_KEY, { "if-none-match": global.headers.etag as string })).statusCode).toBe(200);
   });
@@ -70,12 +61,12 @@ describe("delivery response cache", () => {
   });
 
   it("never answers one site's key with another site's response at the same URL", async () => {
-    expect((await get(PUBLIC_KEY)).statusCode).toBe(200); // cached for the Default site
+    expect((await get(PUBLIC_KEY)).statusCode).toBe(200);
     const hdr = { ...authHeaders(admin) };
     const site = (await s.app.inject({ method: "POST", url: "/api/v1/manage/sites", headers: hdr, payload: { slug: "cached", name: "Cached", defaultLocale: "en" } })).json<{ id: string }>();
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/delivery-keys", headers: { ...hdr, "x-paperboy-site": site.id }, payload: { name: "B public", type: "public" } });
     const keyB = minted.json().key as string;
-    expect((await get(keyB)).statusCode).toBe(404); // the new site has no SiteSettings
+    expect((await get(keyB)).statusCode).toBe(404);
     expect((await get(PUBLIC_KEY)).statusCode).toBe(200);
   });
 

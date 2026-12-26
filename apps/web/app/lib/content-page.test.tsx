@@ -34,9 +34,6 @@ const jsonLd = (html: string) => html.match(/<script type="application\/ld\+json
 afterEach(() => vi.unstubAllEnvs());
 
 describe("content page — JSON-LD origin", () => {
-  // Compose never set SITE_ORIGIN (and passes "" when the host has none), so
-  // every deploy advertised http://localhost:8092 as the page's @id/url and
-  // breadcrumb items. Without a real origin, omit the absolute values.
   it("omits @id/url/item in production when SITE_ORIGIN is unset or empty", async () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("SITE_ORIGIN", "");

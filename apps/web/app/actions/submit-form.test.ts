@@ -8,13 +8,6 @@ import { submitFormAction } from "./submit-form";
 
 const input = { formId: "f1", values: {}, elapsedMs: 5000, honeypot: "", idempotencyKey: "k1" };
 
-/**
- * The action posts from this server, so without the visitor's address every
- * visitor shared one per-IP submit limit on the CMS. The address comes ONLY
- * from the header the operator names: Next keeps a visitor's own
- * X-Forwarded-For, so trusting it by default would let a bot pick a fresh
- * address per request.
- */
 describe("submitFormAction forwards the visitor's address", () => {
   afterEach(() => {
     delete process.env.PAPERBOY_CLIENT_IP_HEADER;

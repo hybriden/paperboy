@@ -1,22 +1,6 @@
 import { z } from "zod";
 import { FieldType, type FieldDef } from "./content-types.js";
 
-/**
- * schema.org knowledge for the SEO/JSON-LD contract: which @types are
- * CreativeWorks (and may carry headline/author/keywords/datePublished), and
- * which wrapper properties expect a typed object. Shared by delivery (correct
- * emission) and the admin type editor (field suggestions), so the two can't
- * drift.
- */
-
-/**
- * Known CreativeWork descendants. Delivery emits the full CreativeWork prop
- * set (headline, inLanguage, author, keywords, datePublished/Modified) only
- * for these; every OTHER @type — Product, Event, custom — gets the universally
- * valid Thing subset (name, description, image) plus its explicit schemaProps.
- * Unknown custom types land in the safe subset on purpose: a lossy-but-valid
- * jsonLd beats invalid properties on a type we can't classify.
- */
 export const CREATIVE_WORK_TYPES: ReadonlySet<string> = new Set([
   "WebPage",
   "WebSite",
@@ -45,12 +29,6 @@ export function isCreativeWorkType(schemaType: string): boolean {
   return CREATIVE_WORK_TYPES.has(schemaType);
 }
 
-/**
- * Wrapper properties whose value schema.org models as a typed object. A flat
- * string mapped to one of these is lifted to `{"@type": X, name: value}`, and
- * a dot-path head (e.g. "offers.price") gets the @type injected on the built
- * object.
- */
 export const SCHEMA_WRAPPER_TYPES: Record<string, string> = {
   offers: "Offer",
   brand: "Brand",
@@ -65,20 +43,8 @@ export const SCHEMA_WRAPPER_TYPES: Record<string, string> = {
   acceptedAnswer: "Answer",
 };
 
-/**
- * Properties schema.org models as a LIST of plain values. A text field mapped
- * to one of these is split on newlines and commas — one profile URL or topic
- * per line in the editor becomes `"sameAs": ["…", "…"]`, which is the only
- * form a consumer reads (a single string holding five URLs is one bad URL).
- */
 export const SCHEMA_LIST_PROPS: ReadonlySet<string> = new Set(["sameAs", "knowsAbout", "keywords"]);
 
-/**
- * Conventional field names per SEO role — the safety net delivery uses when a
- * type hasn't tagged a field with an explicit seoRole. Lives here (not in the
- * delivery layer) so the editor's coverage check and delivery's emission can
- * never disagree about what "already covered" means.
- */
 export const SEO_CONVENTION: Record<string, string[]> = {
   title: ["title", "heading", "headline", "name"],
   description: ["summary", "excerpt", "description", "lead", "subtitle", "intro"],
@@ -88,19 +54,6 @@ export const SEO_CONVENTION: Record<string, string[]> = {
   keywords: ["tags", "keywords", "topics"],
 };
 
-/**
- * A page's three dates, ONE definition for child order (the admin tree and
- * delivery lists), JSON-LD and sitemap.xml:
- *   createdAt    when the document was made in the CMS.
- *   publishedAt  when it was published: the type's datePublished field (seoRole,
- *                else a conventional name) when it holds a date, since an
- *                article imported from elsewhere was published before the CMS
- *                knew it; else when this language variant FIRST went live.
- *   modifiedAt   when it last changed for readers: the dateModified field, else
- *                when the live version went live.
- * Draft edits move neither publishedAt nor modifiedAt (readers don't see them);
- * a variant that was never published has neither.
- */
 export function pageDates(
   fields: FieldDef[],
   data: Record<string, unknown>,
@@ -113,8 +66,6 @@ export function pageDates(
   };
 }
 
-/** The date a field declares for `role`: the tagged field, else a conventionally
- *  named one (as JSON-LD reads them), when it holds a parseable date. */
 function declaredDate(fields: FieldDef[], role: "datePublished" | "dateModified", data: Record<string, unknown>): string | null {
   const names = SEO_CONVENTION[role] ?? [];
   const tagged = fields.filter((f) => f.seoRole === role);
@@ -125,8 +76,6 @@ function declaredDate(fields: FieldDef[], role: "datePublished" | "dateModified"
   return null;
 }
 
-/** An ISO date as a sort key (epoch ms), so a date-only field value and a full
- *  timestamp order correctly against each other; null when absent. */
 export function dateSortKey(iso: string | null): number | null {
   if (!iso) return null;
   const t = Date.parse(iso);
@@ -135,20 +84,13 @@ export function dateSortKey(iso: string | null): number | null {
 
 export type SeoRole = NonNullable<FieldDef["seoRole"]>;
 
-/** Field types that can sensibly fill each SEO role (keeps pickers + coverage focused). */
 export function seoRoleEligible(role: SeoRole, t: FieldType): boolean {
   if (role === "image") return t === "image";
   if (role === "datePublished" || role === "dateModified") return t === "datetime";
   return t === "text" || t === "markdown" || t === "richtext" || t === "select";
 }
 
-/**
- * A field the catalog (or the AI assistant) proposes so a content type can
- * actually produce the rich result its schema.org @type promises. `required`
- * mirrors Google's rich-result requirements, not schema.org validity.
- */
 export interface SchemaFieldSuggestion {
-  /** The schema.org property (or universal role) this satisfies — the label shown. */
   prop: string;
   required: boolean;
   field: {
@@ -191,19 +133,11 @@ const PAGE_BASICS: SchemaFieldSuggestion[] = [
   IMAGE(false),
 ];
 
-/**
- * Suggested fields per known @type — what a type needs so its JSON-LD earns
- * the rich result. Data, not code: the editor renders it as a checklist and
- * the AI path mimics this exact shape for @types not listed here.
- */
 export const SCHEMA_FIELD_CATALOG: Record<string, SchemaFieldSuggestion[]> = {
   WebPage: PAGE_BASICS,
   CollectionPage: PAGE_BASICS,
   AboutPage: PAGE_BASICS,
   ContactPage: PAGE_BASICS,
-  // The Question/Answer pairs (mainEntity) come from a content area tagged
-  // schemaProp "mainEntity" holding blocks typed "Question" — not flat fields,
-  // so the checklist covers the basics.
   FAQPage: PAGE_BASICS,
   Article: ARTICLE_LIKE,
   BlogPosting: ARTICLE_LIKE,
@@ -227,21 +161,12 @@ export const SCHEMA_FIELD_CATALOG: Record<string, SchemaFieldSuggestion[]> = {
   ],
 };
 
-/** One catalog row resolved against a type's current fields. */
 export interface SchemaFieldGap {
   suggestion: SchemaFieldSuggestion;
-  /** Name of the field already covering this prop (role, schemaProp or convention), or null. */
   coveredBy: string | null;
-  /** An existing same-named-but-untagged field the apply step should TAG instead of duplicating. */
   tagField: string | null;
 }
 
-/**
- * Resolve suggestions (from the catalog OR the AI assistant) against a field
- * list: what's covered (by an explicit seoRole/schemaProp, or by delivery's
- * name convention), what's missing, and where tagging an existing field beats
- * adding a new one.
- */
 export function resolveSchemaSuggestions(
   suggestions: SchemaFieldSuggestion[],
   fields: Pick<FieldDef, "name" | "type" | "seoRole" | "schemaProp">[],
@@ -259,7 +184,6 @@ export function resolveSchemaSuggestions(
     } else if (want.schemaProp) {
       coveredBy = fields.find((f) => f.schemaProp === want.schemaProp)?.name ?? null;
     }
-    // Same-named existing field without the tag → tag it, don't duplicate it.
     const tagField = coveredBy
       ? null
       : (fields.find(
@@ -271,11 +195,6 @@ export function resolveSchemaSuggestions(
   });
 }
 
-/**
- * Resolve the catalog for a @type against a field list. Returns null for
- * @types the catalog doesn't know (custom types — the AI suggestion path
- * takes over there).
- */
 export function schemaFieldGaps(
   schemaType: string,
   fields: Pick<FieldDef, "name" | "type" | "seoRole" | "schemaProp">[],
@@ -284,12 +203,6 @@ export function schemaFieldGaps(
   return catalog ? resolveSchemaSuggestions(catalog, fields) : null;
 }
 
-/**
- * The JSON contract the `schema_fields` AI task must return — the same shape
- * as the static catalog, so the editor renders both through one code path.
- * Validated with Zod before anything reaches the UI: a malformed model reply
- * becomes an error, never a half-applied field list (rule #1).
- */
 export const AiSchemaFieldSuggestions = z
   .array(
     z.object({

@@ -1,14 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Audit 2026-09-30: a stored AI key was bound to its PROVIDER but not to its
- * endpoint. `POST /manage/site/ai {baseUrl:"https://evil.example/v1"}` with no
- * provider change kept the stored openai key, and the next Test / model list
- * sent it to the new host as `Authorization: Bearer <key>` — the exact
- * exfiltration the provider binding exists to stop (a hijacked admin session
- * can only ever SEE last4, but could still ship the whole key away).
- */
 describe("a stored AI key is bound to the base URL it was saved for", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -50,9 +42,6 @@ describe("a stored AI key is bound to the base URL it was saved for", () => {
     }
   });
 
-  // The key was written BEFORE the base URL was checked: a new key sent with a
-  // mistyped URL (no https://) answered 400, but the key was already stored,
-  // bound to the OLD endpoint, and the next call sent it there.
   it("a refused base URL stores nothing from the same request", async () => {
     expect((await post({ provider: "openai", apiKey: "sk-or-first-3344", baseUrl: "https://openrouter.example/api/v1" })).statusCode).toBe(200);
     const refused = await post({ apiKey: "sk-oai-new-5566", baseUrl: "api.openai.example/v1" });

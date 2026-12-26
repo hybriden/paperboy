@@ -15,8 +15,6 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const [selected, setSelected] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Reset on open so the palette never shows a stale query. During render
-  // rather than in an effect — an effect paints the old query for one frame.
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
     setWasOpen(open);
@@ -25,21 +23,15 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       setDebounced("");
     }
   }
-  // Focusing IS a DOM side effect, so that half stays an effect (it replaces
-  // autoFocus on the field).
   useEffect(() => {
     if (open) inputRef.current?.focus();
   }, [open]);
-  // Debounce the server search so we don't hit the API on every keystroke.
   useEffect(() => {
     const t = setTimeout(() => setDebounced(query.trim()), 180);
     return () => clearTimeout(t);
   }, [query]);
 
   const searching = debounced.length > 0;
-  // Empty query → recent root content; non-empty → real server search across the
-  // WHOLE tree (not just roots). cmdk's own filtering is disabled (shouldFilter)
-  // so server results are shown verbatim.
   const tree = useQuery({ queryKey: ["tree", "root"], queryFn: ({ signal }) => api.tree(undefined, signal), enabled: open && !searching });
   const search = useQuery({ queryKey: ["search", debounced], queryFn: ({ signal }) => api.search(debounced, signal), enabled: open && searching });
   const contentItems = searching ? (search.data ?? []) : (tree.data ?? []);
@@ -49,7 +41,6 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     fn();
   };
 
-  // We filter the static commands ourselves (shouldFilter is off for the group).
   const q = query.trim().toLowerCase();
   const match = (label: string) => !q || label.toLowerCase().includes(q);
   const gotos = [
@@ -68,15 +59,12 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const hitCount = gotos.length + themes.length + contentItems.length;
   const hitText = search.isLoading ? "searching…" : `${hitCount} ${hitCount === 1 ? "hit" : "hits"}`;
 
-  // cmdk doesn't re-select when async results replace the list (shouldFilter is
-  // off), which leaves Enter dead after typing — keep the first hit armed.
+  // Why: cmdk does not reselect when async results replace the list with shouldFilter off, which leaves Enter dead after typing.
   const [firstValue = ""] = [
     ...gotos.map((c) => `go ${c.label}`),
     ...themes.map((c) => `theme ${c.label}`),
     ...contentItems.map((n) => `content ${n.documentId}`),
   ];
-  // Highlight the first row whenever the result set changes, leaving arrow-key
-  // selection alone in between. During render for the same reason as above.
   const resultsKey = `${debounced}\u0000${firstValue}`;
   const [highlightedFor, setHighlightedFor] = useState(resultsKey);
   if (highlightedFor !== resultsKey) {
@@ -172,7 +160,6 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               )}
             </Command.List>
 
-            {/* Footer — desk hints, like a wire terminal status bar. */}
             <div className="flex items-center justify-between border-t border-line bg-canvas/60 px-4 py-2">
               <div className="flex items-center gap-3 text-[11px] text-muted">
                 <span className="flex items-center gap-1">
@@ -194,7 +181,6 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   );
 }
 
-/** Newspaper section slug: small caps with a hairline rule running to the edge. */
 function GroupHeading({ children }: { children: React.ReactNode }) {
   return (
     <span className="flex items-center gap-2.5 px-2 pb-1.5 pt-3 group-label">
@@ -216,7 +202,6 @@ function Tag({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Mark the matched substring like a proofreader's highlight. */
 function highlight(text: string, q: string): React.ReactNode {
   if (!q) return text;
   const i = text.toLowerCase().indexOf(q);

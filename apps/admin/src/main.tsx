@@ -14,8 +14,6 @@ import { TooltipProvider } from "./components/ui/tooltip.js";
 import { ThemeProvider } from "./lib/theme.js";
 import "./index.css";
 
-// One retry absorbs a transient blip; whatever still fails is announced as a DOM
-// event, because the toast that shows it (QueryErrorToaster) lives inside the React tree.
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
   queryCache: new QueryCache({
@@ -37,7 +35,6 @@ ReactDOM.createRoot(rootElement).render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          {/* Inside ToastProvider: turns query failures into a visible toast. */}
           <QueryErrorToaster />
           <TooltipProvider>
             <ErrorBoundary>

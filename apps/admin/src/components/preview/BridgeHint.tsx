@@ -14,10 +14,6 @@ export function BridgeHint({
 }) {
   const standalone = isStandaloneUrl(urlPath);
   if (hintDismissed) {
-    // The standalone paragraph escapes the dismissal: dismissing was a
-    // verdict on "my frontend has no bridge, fine" — a missing contract
-    // ROUTE is a different failure, and hiding its diagnosis leaves an
-    // unexplained empty frame.
     if (!standalone) return null;
     return (
       <div className="pointer-events-auto absolute inset-x-0 bottom-0 border-t border-line bg-panel/95 p-3 text-xs text-muted">
@@ -29,11 +25,6 @@ export function BridgeHint({
     );
   }
   return (
-    // Advice, not a verdict: the admin CANNOT read a cross-origin frame, so
-    // its only proof of life is a paperboy:* postMessage from the
-    // @paperboycms/preview bridge. A frontend that renders fine but doesn't
-    // run the bridge is indistinguishable from a refused frame — so say so
-    // honestly, and let the editor dismiss it per frontend.
     <div className="pointer-events-auto absolute inset-x-0 bottom-0 border-t border-line bg-panel/95 p-3 pr-9 text-xs text-muted">
       <button
         type="button"
@@ -51,8 +42,6 @@ export function BridgeHint({
         <code className="font-mono">@paperboycms/preview</code>, which powers on-page editing and live
         updates. Add the bridge to enable those (and this hint goes away), or dismiss this with the ×.
       </span>
-      {/* A standalone block frame needs a route the frontend may simply
-          not have yet — that is the likely cause here, so say it first. */}
       {standalone && (
         <span className="mt-1 block">
           <strong className="text-fg">This is a standalone block preview</strong> — it needs the frontend

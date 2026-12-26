@@ -1,20 +1,6 @@
 import { errorMessage } from "./errors.js";
 
-/**
- * pino error serializer that never logs bound query parameters.
- *
- * drizzle-orm wraps a failed query as `DrizzleQueryError`, whose `.message` is
- * built as `Failed query: <sql>\nparams: <bound values>` — so the bound values
- * land in `err.message` as free text. The SQL itself uses `$1,$2` placeholders
- * (safe), but the params carry real values: `readSession` runs on EVERY request
- * and binds the opaque session token, and writes touching users/keys bind their
- * material. pino's default `err` serializer emits `err.message` verbatim, so a
- * DB error reaching a `log.error({ err })` would write that token to the log.
- *
- * Path-based `redact` can't reach a substring of `err.msg`; a serializer can.
- * This keeps the query (placeholders only) and everything useful, and replaces
- * only the `params:` tail — on the error and its `cause` — with `[redacted]`.
- */
+// Why: Drizzle puts bound values, including session tokens, in the error message text, where pino's path-based redaction cannot reach them.
 const PARAMS_TAIL = /\nparams:[\s\S]*/i;
 
 function redactParams(message: string): string {

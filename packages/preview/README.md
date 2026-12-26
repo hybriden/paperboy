@@ -113,6 +113,11 @@ import { ATTR, DRAG_MIME, PROTOCOL_VERSION, parsePreviewMessage, patchMessage, f
 
 `parsePreviewMessage(ev.data)` narrows an incoming message to the typed union (or `null` for unknown/garbage — the protocol is additive-only and both ends ignore unknown types, so independently-deployed admin/frontends degrade gracefully).
 
+## Details worth knowing
+- `rectMessage(field, rect, { blockIndex })` builds the overlay position message. The admin sends it with `rect: null` when it closes an overlay, so the bridge stops tracking that element.
+- `PreviewBlockPathStep` (`{ field, blockIndex }`) is the type of one step in a nested block's path.
+- `initPreviewBridge()` does nothing when there is no `document` (SSR, prerender). A second call on the same document returns the first call's teardown.
+
 ## Attribute contract
 
 The names are exported as `ATTR` from the protocol subpath (above); prefer that

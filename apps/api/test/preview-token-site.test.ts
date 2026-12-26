@@ -2,15 +2,6 @@ import { verifyPreviewToken, verifySitePreviewToken } from "@paperboycms/client/
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Preview tokens are signed with ONE instance-wide secret and carried only an
- * expiry, so a token minted while working in site A opened site B's drafts on
- * site B's frontend: a Viewer of A alone could read B's unpublished pages.
- *
- * The token itself is unchanged (deployed frontends keep verifying it); the
- * mint route adds a site proof tied to the same expiry, and a frontend that
- * knows its site verifies both.
- */
 describe("a preview token is bound to the site it was minted in", () => {
   const SECRET = "preview-site-binding-secret-0123";
   let s: Suite;
@@ -45,7 +36,7 @@ describe("a preview token is bound to the site it was minted in", () => {
 
   it("a site proof can't be lifted onto another token, edited, or left out", async () => {
     const a = await mint("site_default");
-    await new Promise((r) => setTimeout(r, 5)); // a later expiry
+    await new Promise((r) => setTimeout(r, 5)); // Why: The wait gives the second token a later expiry; minted in the same millisecond they would be identical.
     const b = await mint(siteB);
     expect(b.expiresAt).not.toBe(a.expiresAt);
     expect(await verifySitePreviewToken(SECRET, a.token, b.site, siteB)).toBe(false);

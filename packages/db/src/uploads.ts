@@ -14,31 +14,22 @@ import { type AccessContext, requirePermission } from "./scope.js";
 import { uploadLink } from "./schema.js";
 import { assertPublicHttpUrl, pinnedLookup } from "./webhooks.js";
 
-/**
- * Getting bytes into the media library from anywhere but the admin's file
- * picker: an agent's local files (upload links), a URL, or base64. Every path
- * ends in `storeUploadedAsset`, so the sniff, the size cap and the RBAC check
- * are the same ones the admin upload goes through.
- */
-
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const UNSUPPORTED = "Only PNG, JPEG, GIF, WEBP images or PDF documents are allowed";
 const LINK_TTL_MS = 15 * 60_000;
 
 export type SaveUpload = (fileName: string, buf: Buffer) => Promise<{ relativePath: string }>;
 
-/** Write into the uploads dir that /api/v1/media serves (the API and the MCP share the volume). */
 export function saveToUploadsDir(uploadsDir: string): SaveUpload {
   return async (fileName, buf) => {
     await mkdir(uploadsDir, { recursive: true });
-    await writeFile(join(uploadsDir, fileName), buf); // safe: server-generated name
+    await writeFile(join(uploadsDir, fileName), buf);
     return { relativePath: `${MEDIA_PREFIX}/${fileName}` };
   };
 }
 
 export const tooLarge = () => new AppError(413, "too_large", "Max file size is 5 MB");
 
-/** Bytes → asset. Rejects anything that isn't a supported image or PDF by its magic bytes. */
 export async function storeUploadedAsset(
   db: Database,
   ctx: AccessContext,
@@ -50,11 +41,9 @@ export async function storeUploadedAsset(
   const sniff = sniffUpload(input.buf);
   if (!sniff) throw new AppError(415, "unsupported_media", UNSUPPORTED);
   const documentId = nanoid(24);
-  const { relativePath } = await save(`${documentId}.${sniff.ext}`, input.buf); // server-generated name
+  const { relativePath } = await save(`${documentId}.${sniff.ext}`, input.buf);
   return insertAsset(db, ctx, {
     documentId,
-    // Display metadata only. Strip control chars + path separators and cap the
-    // length, so untrusted text never reaches storage or any consumer (L8).
     filename: (input.filename ?? "").replace(/[\p{Cc}/\\]/gu, "").slice(0, 255) || "file",
     mime: sniff.mime,
     size: input.buf.length,
@@ -63,25 +52,17 @@ export async function storeUploadedAsset(
   });
 }
 
-/* ------------------------------ upload links ------------------------------ */
-
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
-/**
- * Mint a short-lived upload link: whoever holds the token may upload files AS
- * this user, into the active site, until it expires. Reusable within that
- * window, so one link covers a batch.
- */
 export async function createUploadLink(db: Database, ctx: AccessContext): Promise<{ token: string; expiresAt: Date }> {
   requirePermission(ctx, "content.create");
-  const token = `upl_${randomBytes(32).toString("base64url")}`; // 256-bit
+  const token = `upl_${randomBytes(32).toString("base64url")}`;
   const expiresAt = new Date(Date.now() + LINK_TTL_MS);
-  await db.delete(uploadLink).where(lt(uploadLink.expiresAt, new Date())); // housekeeping
+  await db.delete(uploadLink).where(lt(uploadLink.expiresAt, new Date()));
   await db.insert(uploadLink).values({ tokenHash: sha256(token), userId: ctx.userId, siteId: ctx.siteId, expiresAt });
   return { token, expiresAt };
 }
 
-/** The access context an upload-link token acts with, re-resolved now (so role changes apply); null if unknown or expired. */
 export async function resolveUploadLink(db: Database, token: string): Promise<AccessContext | null> {
   const rows = await db
     .select()
@@ -91,8 +72,6 @@ export async function resolveUploadLink(db: Database, token: string): Promise<Ac
   const row = rows[0];
   return row ? getAccessContext(db, row.userId, row.siteId) : null;
 }
-
-/* ------------------------------- URL imports ------------------------------ */
 
 function getPinned(url: string, addresses: string[], signal: AbortSignal): Promise<IncomingMessage> {
   const u = new URL(url);
@@ -104,13 +83,7 @@ function getPinned(url: string, addresses: string[], signal: AbortSignal): Promi
   });
 }
 
-/**
- * Download a caller-supplied URL. Every hop goes through the egress guard and
- * connects to the addresses it vetted (no DNS rebinding); redirects are
- * followed by hand so a public host can't bounce the server to an internal
- * one. The 5 MB cap is enforced as bytes arrive. `assertAllowed` is injectable
- * so tests can reach a local server.
- */
+// Why: Each hop is checked and connects to the vetted address, or a redirect or new DNS answer could reach an internal host.
 export async function fetchPublicFile(
   url: string,
   assertAllowed: (url: string) => Promise<string[]> = (u) => assertPublicHttpUrl(u, "Image URL"),
@@ -126,7 +99,7 @@ export async function fetchPublicFile(
         res.resume();
         const location = res.headers.location;
         if (!location) throw Errors.badRequest(`Downloading ${url} failed: redirect without a location`);
-        current = new URL(location, current).toString(); // vetted at the top of the next hop
+        current = new URL(location, current).toString();
         continue;
       }
       if (status < 200 || status >= 300) {
@@ -155,7 +128,6 @@ export async function fetchPublicFile(
   }
 }
 
-/** Download a URL into the media library (the MCP `upload_asset` url path). */
 export async function importAssetFromUrl(
   db: Database,
   ctx: AccessContext,
@@ -163,7 +135,7 @@ export async function importAssetFromUrl(
   save: SaveUpload,
   fetchFile: (url: string) => Promise<{ buf: Buffer; filename: string }> = fetchPublicFile,
 ): Promise<AssetRecord> {
-  requirePermission(ctx, "content.create"); // before any network traffic
+  requirePermission(ctx, "content.create");
   const file = await fetchFile(input.url);
   return storeUploadedAsset(db, ctx, { buf: file.buf, filename: input.filename ?? file.filename, alt: input.alt }, save);
 }

@@ -23,23 +23,13 @@ interface PublishControlsProps {
 export function PublishControls({ documentId, locale, form, type, site, canEdit, actions, experiments, confirm, onReviewChanges, onSchedule }: PublishControlsProps) {
   const { publish, unpublish, discard } = actions;
   const { pageExperiments, setExperimentPanel } = experiments;
-  // Publishing is only an ACTION when there is something to publish; the API
-  // 409s otherwise ("Nothing to publish (no draft changes)").
   const nothingToPublish = form.status === "published" && !form.hasUnpublishedChanges;
   return (
-    // Nothing pending is a REAL state, not a cosmetic one: publishContent
-    // answers "Nothing to publish (no draft changes)" with a 409, so a
-    // full-emphasis button here could only ever produce an error toast.
-    // It drops to the quiet variant and goes inert, which also makes the
-    // button agree with the status pill beside it instead of contradicting
-    // it. A taken-down page reads as status "draft", so re-publishing it
-    // stays available.
     <div className="flex items-stretch">
       <button
         className={`${nothingToPublish ? "btn-inert" : "btn-primary"} rounded-r-none`}
         onClick={() => {
-          // Version A of a running test is the PUBLISHED area: publishing
-          // mid-test changes the control and mixes two tests in one count.
+          // Why: Version A of a running test is the published area, so publishing mid-test changes the control and mixes two tests in one count.
           const running = pageExperiments.filter((e) => e.status === "running");
           if (!running.length) return publish.mutate();
           const areas = running.map((e) => type?.fields.find((f) => f.name === e.area)?.displayName ?? e.area).join(", ");
@@ -110,10 +100,6 @@ export function PublishControls({ documentId, locale, form, type, site, canEdit,
               </MenuItem>
             </>
           )}
-          {/* Only offered when there is a version to revert TO. On a
-              never-published page the draft is the only version, so
-              discarding it would leave an empty page in the tree — the
-              API refuses that, and "Move to trash" is the way out. */}
           {form.hasUnpublishedChanges && (form.status === "published" || form.versionNumber > 1) && (
             <>
               {form.status !== "published" && <MenuSeparator />}

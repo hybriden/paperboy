@@ -3,23 +3,6 @@ import { MIN_FILL_MS } from "@paperboy/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * The public form-submission endpoint — Paperboy's ONLY anonymous write path.
- *
- * This file is the security contract for it. Each test below stands in for a
- * specific way a public write endpoint gets abused, so a future refactor that
- * reopens one of these holes fails here rather than in production:
- *
- *  - it must not be authenticated by a cookie (that is what makes "no CSRF
- *    token needed" true rather than merely convenient);
- *  - a delivery key must not reach another site's form;
- *  - answers must be validated against the CURRENT PUBLISHED definition, and
- *    unknown fields rejected instead of silently stored;
- *  - spam heuristics must be indistinguishable from success on the wire;
- *  - a retried submission must not create a second row;
- *  - submissions must never appear in any delivery READ.
- */
-
 let s: Suite;
 let admin: { cookie: string; csrf: string };
 let formId: string;
@@ -70,7 +53,6 @@ const FORM_FIELDS = [
   },
 ];
 
-/** A submission body that passes the invisible heuristics. */
 const good = (values: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
   values,
   elapsedMs: MIN_FILL_MS + 500,
@@ -92,7 +74,6 @@ beforeAll(async () => {
   s = await setupApi();
   admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
 
-  // Install the built-in Form types, then author a form as content.
   for (const name of [
     "Form", "FormTextField", "FormEmailField", "FormTextareaField",
     "FormSelectField", "FormConsentField", "FormStaticText",
@@ -155,13 +136,11 @@ describe("the form definition reaches the frontend as a schema", () => {
     const body = res.json<{ form?: { fields: { name: string; kind: string; required: boolean }[]; submitLabel: string; honeypotField: string } }>();
     expect(body.form).toBeTruthy();
     expect(body.form!.submitLabel).toBe("Send message");
-    // The honeypot's NAME is public on purpose: the frontend has to render it.
     expect(body.form!.honeypotField).toBeTruthy();
     const byName = Object.fromEntries(body.form!.fields.map((f) => [f.name, f]));
     expect(byName.fullName.kind).toBe("text");
     expect(byName.email.kind).toBe("email");
-    expect(byName.consent.required).toBe(true); // consent is required whatever the editor ticked
-    // Static text is delivered as a field with no name — it collects nothing.
+    expect(byName.consent.required).toBe(true);
     expect(body.form!.fields.some((f) => f.kind === "static" && f.name === "")).toBe(true);
   });
 
@@ -201,8 +180,8 @@ describe("accepting a submission", () => {
     });
     const items = list.json<{ items: { values: Record<string, unknown> }[] }>().items;
     const stored = items.find((i) => i.values.email === "grace@example.com");
-    expect(stored?.values.fullName).toBe("Grace"); // trimmed
-    expect(stored?.values.consent).toBe(true); // "on" → true
+    expect(stored?.values.fullName).toBe("Grace");
+    expect(stored?.values.consent).toBe(true);
   });
 
   it("stores a snapshot of the fields as answered", async () => {
@@ -213,7 +192,6 @@ describe("accepting a submission", () => {
     });
     const first = list.json<{ items: { fieldSnapshot: { name: string; label: string }[] }[] }>().items[0];
     const consent = first.fieldSnapshot.find((f) => f.name === "consent");
-    // The consent WORDING is the evidence — it must survive a later edit.
     expect(consent?.label).toContain("stored so you can reply");
   });
 
@@ -266,8 +244,6 @@ describe("rejecting a submission", () => {
   });
 
   it("REJECTS an unknown field instead of silently dropping it", async () => {
-    // Silently storing (or discarding) a field the form doesn't have is the
-    // garbage-in-success-out failure rule #1 exists to prevent.
     const res = await submit(
       good({ fullName: "Ada", email: "ada@example.com", consent: true, isAdmin: true, extra: "x" }),
     );
@@ -289,13 +265,10 @@ describe("spam heuristics", () => {
     const res = await submit(
       good({ fullName: "Bot", email: "bot@example.com", consent: true }, { honeypot: "http://spam.example" }),
     );
-    // Indistinguishable from success on the wire: a bot learns nothing.
     expect(res.statusCode).toBe(202);
     expect((res.json() as { ok: boolean }).ok).toBe(true);
-    expect(await countSubmissions()).toBe(before); // but nothing was stored
+    expect(await countSubmissions()).toBe(before);
 
-    // Including the id: a constant "sub_discarded" was a bot-readable tell. Real
-    // ids are sub_<nanoid(18)>, and no two drops may share one.
     const again = await submit(
       good({ fullName: "Bot", email: "bot@example.com", consent: true }, { honeypot: "http://spam.example" }),
     );
@@ -342,16 +315,13 @@ describe("the trust boundary", () => {
   });
 
   it("treats a COOKIE-bearing request exactly like an anonymous one", async () => {
-    // The reason this endpoint needs no anti-CSRF token is that it has no
-    // ambient authority to steal. If a session cookie ever starts granting
-    // anything here, that reasoning collapses — so assert it never does.
     const res = await s.app.inject({
       method: "POST",
       url: `/api/v1/delivery/forms/${formId}/submissions`,
       headers: { cookie: admin.cookie, "x-csrf-token": admin.csrf },
       payload: good({ fullName: "Ada", email: "ada@example.com", consent: true }),
     });
-    expect(res.statusCode).toBe(401); // the cookie bought exactly nothing
+    expect(res.statusCode).toBe(401);
   });
 
   it("accepts a preview key too (previewing a form must work)", async () => {
@@ -380,8 +350,6 @@ describe("the trust boundary", () => {
   });
 
   it("404s a form whose publish window has closed (expire_at in the past)", async () => {
-    // Delivery stops serving an expired row the instant its window closes; the
-    // submit path read `is_current_published` alone and kept accepting.
     const created = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -417,7 +385,6 @@ describe("the trust boundary", () => {
 });
 
 describe("two fields, one key", () => {
-  /** A form authored over the API/MCP the way an agent would build one. */
   async function formWithKeys(name: string, keys: string[]) {
     const created = await s.app.inject({
       method: "POST",
@@ -455,15 +422,10 @@ describe("two fields, one key", () => {
   }
 
   it("cannot be PUBLISHED — the second field would silently never reach visitors", async () => {
-    // The admin warns while editing, but an agent writing over MCP/REST sees no
-    // admin. Without this gate the publish succeeded and the form served ONE
-    // question: filled in, published, absent — rule #1, at the write path.
     const { saved, published } = await formWithKeys("Clashing keys", ["email", "email"]);
-    // A draft still saves: drafts are deliberately relaxed (work in progress).
     expect(saved.statusCode).toBe(200);
     expect(published.statusCode).toBe(422);
     const body = published.body;
-    // Self-teaching: name the key, say what breaks, show the shape of a fix.
     expect(body).toContain("email");
     expect(body).toMatch(/two fields|same key|one answer per key/i);
   });
@@ -520,7 +482,7 @@ describe("idempotency", () => {
     expect((second.json() as { submissionId: string }).submissionId).toBe(
       (first.json() as { submissionId: string }).submissionId,
     );
-    expect(await countSubmissions()).toBe(before + 1); // one row, not two
+    expect(await countSubmissions()).toBe(before + 1);
   });
 });
 
@@ -549,8 +511,6 @@ describe("management access", () => {
 
   it("erases every submission containing an address (data-subject erasure)", async () => {
     await submit(good({ fullName: "Erase Me", email: "erase@example.com", consent: true }));
-    // "contain" means contain: the address given in passing, inside another
-    // answer, is the same person's data. An exact-match erase left this row.
     const mention = await submit(
       good({ fullName: "Mentioned", email: "other@example.com", message: "reach me at ERASE@example.com please", consent: true }),
     );
@@ -559,7 +519,7 @@ describe("management access", () => {
       method: "POST",
       url: "/api/v1/manage/forms/submissions/erase",
       headers: authHeaders(admin),
-      payload: { email: "ERASE@example.com" }, // case-insensitive
+      payload: { email: "ERASE@example.com" },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json<{ deleted: number }>().deleted).toBeGreaterThanOrEqual(2);
@@ -572,9 +532,6 @@ describe("management access", () => {
     expect(after.body).not.toContain("reach me at");
   });
 
-  // "Contains" meant a substring: erasing ann@ex.no also erased joann@ex.no and
-  // ann@ex.no.uk, other people's enquiries, gone for good. It must match the
-  // ADDRESS, wherever it appears, and nothing that merely contains it.
   it("erases the address itself, never a longer address that contains it", async () => {
     const mine = await submit(good({ fullName: "Ann", email: "ann@erase-scope.example", consent: true }));
     const inText = await submit(
@@ -643,7 +600,7 @@ describe("CSV escaping", () => {
         expiresAt: null,
       },
     ]);
-    expect(csv).toContain("\"'=cmd"); // prefixed, so Excel treats it as text
+    expect(csv).toContain("\"'=cmd");
   });
 });
 
@@ -657,15 +614,6 @@ async function countSubmissions(): Promise<number> {
 }
 
 describe("the enforced definition cannot be chosen by the caller", () => {
-  /**
-   * The Form's operational settings (spam protection, retention, metadata
-   * capture, notification targets) are NOT localized: conceptually one value
-   * shared across language branches. But values are stored per locale-version,
-   * and a translated branch starts empty — so reading a single row picked by the
-   * caller's `locale` let a bot select a weaker policy. Delivery already fills
-   * non-localized fields from sibling variants; the submit path must not be
-   * laxer than the form the visitor was shown.
-   */
   let hardenedId: string;
 
   beforeAll(async () => {
@@ -677,7 +625,6 @@ describe("the enforced definition cannot be chosen by the caller", () => {
     });
     hardenedId = created.json<{ documentId: string }>().documentId;
 
-    // en: the real policy — a Turnstile challenge and a 5-day retention.
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${hardenedId}?locale=en`,
@@ -692,8 +639,6 @@ describe("the enforced definition cannot be chosen by the caller", () => {
     });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${hardenedId}/publish?locale=en`, headers: authHeaders(admin) });
 
-    // nb: a translator fills the labels only. The settings are absent here,
-    // exactly as the admin's translate flow leaves them.
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${hardenedId}?locale=nb`,
@@ -717,8 +662,6 @@ describe("the enforced definition cannot be chosen by the caller", () => {
     });
 
   it("cannot skip a Turnstile challenge by submitting under another locale", async () => {
-    // No test secret is configured, so a form that requires a challenge must
-    // refuse — under EVERY locale, not just the one that stored the setting.
     const en = await postTo(good({ note: "hi" }, { locale: "en" }));
     expect(en.statusCode).toBe(422);
     const nb = await postTo(good({ note: "hei" }, { locale: "nb" }));
@@ -731,23 +674,11 @@ describe("the enforced definition cannot be chosen by the caller", () => {
   });
 
   it("applies the retention the editor set, whichever locale is used", async () => {
-    // Same reasoning for privacy: a branch missing retentionDays must not fall
-    // back to the instance default and keep personal data far longer.
     const form = await loadPublishedForm(s.app.db, "site_default", hardenedId, "nb");
     expect(form?.settings.retentionDays).toBe(5);
   });
 });
 
-/**
- * The payload a browser actually sends.
- *
- * The reference renderer submits every control it renders — `data.get(name) ?? ""`
- * — so a visitor who skips an optional field posts "" for it, not `undefined`.
- * That is the shape this endpoint has to accept, and it did not: the optional
- * branch of the compiled validator took undefined and null but not "", so a form
- * carrying an optional select, email or number field answered 422 to every
- * visitor who left it blank.
- */
 describe("blank optional answers", () => {
   const browserShaped = {
     fullName: "Hans",
@@ -774,8 +705,6 @@ describe("blank optional answers", () => {
     const items = list.json<{ items: { values: Record<string, unknown> }[] }>().items;
     const stored = items.find((i) => i.values.fullName === "Blank Optionals")?.values;
     expect(stored, "the submission should have been stored").toBeTruthy();
-    // A skipped optional field is unanswered, not answered with "": an empty
-    // string in a number or select slot is a type lie in the stored record.
     expect("topic" in stored!).toBe(false);
     expect("message" in stored!).toBe(false);
   });
@@ -792,13 +721,6 @@ describe("blank optional answers", () => {
   });
 });
 
-/**
- * A static frontend on its own origin can only POST if its PREFLIGHT succeeds,
- * and a browser preflight carries no Authorization header — so the OPTIONS
- * route must answer from the form's own site (the delivery key pins the site on
- * the POST, not before). @fastify/cors answers every OPTIONS with the ADMIN
- * origin in onRequest, so the route-level CORS below has to opt out of it.
- */
 describe("CORS for a frontend on the site's own origin", () => {
   const SITE_ORIGIN = "https://site.example";
   const preflight = (origin: string, id = formId) =>
@@ -840,9 +762,6 @@ describe("CORS for a frontend on the site's own origin", () => {
     expect(foreign.headers["access-control-allow-origin"]).toBeUndefined();
   });
 
-  // Audit 2026-09-30: ACAO was set only on a SUCCESSFUL submission, so a
-  // browser on the site's origin could not read a 422 (the per-field messages
-  // WCAG 3.3.1 relies on) and saw a spam drop as a network error.
   it("a 422 from the site's origin carries ACAO, so the browser can read the field errors", async () => {
     const res = await submit(good({ fullName: "", email: "not-an-email", consent: true }), { headers: { origin: SITE_ORIGIN } });
     expect(res.statusCode, res.body).toBe(422);
@@ -861,12 +780,6 @@ describe("CORS for a frontend on the site's own origin", () => {
   });
 });
 
-/**
- * Audit 2026-09-30: the submit limiter was keyed on `${ip}:${documentId}` and
- * documentId is attacker-chosen — a fresh random id per request got a fresh
- * bucket, and every honeypot drop still wrote an audit row, so one IP had
- * unbounded audit-log growth. The limit is per IP.
- */
 describe("the submit rate limit cannot be dodged with random form ids", () => {
   it("returns 429 once one IP exceeds the limit, whatever ids it uses", async () => {
     const before = s.app.formConfig.submitRateMax;

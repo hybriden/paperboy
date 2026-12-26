@@ -2,11 +2,6 @@ import { INDEXNOW_ENDPOINT, flushIndexNow } from "@paperboy/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * IndexNow: an opt-in key per site, served for the frontend to proxy as
- * /indexnow.txt, and every URL a publish, move, unpublish or trash touched
- * sent in one batch per site. noIndex pages are never announced.
- */
 describe("IndexNow", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -19,7 +14,6 @@ describe("IndexNow", () => {
     s.app.inject({ method: "POST", url: "/api/v1/manage/site/public-files", headers: authHeaders(admin), payload });
   const manage = (method: "PUT" | "POST", url: string, payload?: Record<string, unknown>) =>
     s.app.inject({ method, url: `/api/v1/manage/content/${url}`, headers: authHeaders(admin), payload });
-  /** Flush the queue against a stubbed IndexNow and return what each request carried. */
   const sent = async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 202 }));
     await flushIndexNow(s.app.db);
@@ -64,7 +58,7 @@ describe("IndexNow", () => {
   });
 
   it("a moved page announces its old and new URL and its subtree's, in one request", async () => {
-    await sent(); // drop anything queued before this test
+    await sent();
     const key = (await keyFile()).body;
     expect((await manage("PUT", `${blogId}?locale=en`, { data: {}, merge: true, slug: "news" })).statusCode).toBe(200);
     expect((await manage("POST", `${blogId}/publish?locale=en`)).statusCode).toBe(200);

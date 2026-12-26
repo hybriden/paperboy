@@ -11,15 +11,6 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PUBLIC_KEY, type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Audit 2026-09-30: the publish gates (content.publish permission, agent
- * review, strict pre-publish checks) lived only in publishContent. A scheduled
- * publish is owned by the DRAFT ROW, so whatever the draft held when the ticker
- * fired went live — an Author's rewrite of an Editor-scheduled page, an agent's
- * unreviewed edit — and the ticker skipped assertDraftPublishable. The MCP
- * `publish {expireAt}` path (schedulePublish with publishAt=now) skipped the
- * review gate outright, and clone/restore wrote drafts without the flag.
- */
 describe("scheduled publish honours the same gates as publish", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -77,7 +68,6 @@ describe("scheduled publish honours the same gates as publish", () => {
       payload: { data: { heading: "Unapproved author rewrite" }, merge: true },
     });
     expect(put.statusCode).toBe(200);
-    // The Author cannot publish, so their edit must cancel the pending go-live.
     expect(put.json().publishAt).toBeNull();
     await runScheduledPublish(s.app.db, later());
     expect((await delivered(id)).statusCode).toBe(404);
@@ -123,8 +113,6 @@ describe("scheduled publish honours the same gates as publish", () => {
   it("the ticker runs the strict pre-publish checks (placeholder name) and drops the schedule", async () => {
     const id = await page("Renamed Later");
     await schedule(id);
-    // A publisher keeps the schedule across edits — but the ticker must still
-    // refuse what publish would refuse.
     const put = await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${id}?locale=en`,
@@ -141,8 +129,6 @@ describe("scheduled publish honours the same gates as publish", () => {
   it("a schedule cancelled while the ticker is mid-promotion does not go live", async () => {
     const id = await page("Cancelled Mid Tick");
     await schedule(id);
-    // Hold the draft row locked from another connection so the ticker blocks on
-    // its promote UPDATE, cancel the schedule in that transaction, then let go.
     const { sql } = createDb(TEST_DB, { max: 1 });
     try {
       let tick: Promise<unknown> | undefined;

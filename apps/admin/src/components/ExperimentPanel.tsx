@@ -14,14 +14,6 @@ import { useConfirm } from "./ui/confirm.js";
 import { Dialog, DialogContent } from "./ui/dialog.js";
 import { useToast } from "./ui/toast.js";
 
-/**
- * The experiment panel (#125): one content area of a page tested against up to
- * three alternatives. Version A is the page's PUBLISHED area; B–D are edited
- * with the same ContentArea editor the area uses (palette, allowedBlocks,
- * shared blocks), and validated by the same write path server-side.
- *
- * `id: null` sets up a new experiment; saving it switches the panel to it.
- */
 export function ExperimentPanel({
   id,
   documentId,
@@ -39,23 +31,17 @@ export function ExperimentPanel({
   documentId: string;
   locale: string;
   area: FieldDef;
-  /** The area as the editor holds it now: a new version starts as a copy. */
   areaBlocks: BlockInstance[];
   types: ContentTypeDef[];
   sharedBlocks: BlockSummary[];
   onOpen: (id: number) => void;
   onClose: () => void;
-  /** Ended; a winner may now be the area's draft. */
   onEnded: () => void;
-  /** Saves the editor's pending edits before a winner rewrites the area's draft
-   *  (else the later autosave is refused as a conflict and the edits are lost).
-   *  Resolves false when that save failed. */
   beforeEnd: () => Promise<boolean>;
 }) {
   const detail = useQuery({
     queryKey: ["experiment", id],
     queryFn: id === null ? skipToken : ({ signal }) => api.experiment(id, signal),
-    // Counts move while it runs.
     refetchInterval: (q) => (q.state.data?.status === "running" ? 30_000 : false),
   });
   return (
@@ -90,7 +76,6 @@ interface ArmDraft {
   blocks: BlockInstance[];
 }
 
-/** ISO → the value a datetime-local input shows, in local time. */
 function toLocalInput(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -101,7 +86,6 @@ const fracToPct = (f: number | null): string => (f == null ? "" : String(Math.ro
 
 const GOAL_KINDS = ["form", "event"] as const;
 
-/** Everything the plan's inputs hold, as typed. */
 interface PlanDraft {
   name: string;
   hypothesis: string;
@@ -543,7 +527,6 @@ function EndDialog({ exp, beforeEnd, onDone, onClose }: { exp: ExperimentView; b
     },
     onSuccess: (r) => {
       onDone(r.experiment);
-      // The winner landed in the page's area (draft, maybe published).
       void qc.invalidateQueries({ queryKey: ["content", exp.documentId] });
       void qc.invalidateQueries({ queryKey: ["versions", exp.documentId] });
       void qc.invalidateQueries({ queryKey: ["tree"] });

@@ -1,12 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A datetime field validated as `z.string()` accepted any string — "next
- * tuesday" survived coercion AND publish, then landed in JSON-LD datePublished
- * (invalid schema.org) and was string-compared by child_sort. It is checked
- * against ISO 8601 now (datetime-local or full offset), empty allowed.
- */
 describe("datetime fields reject non-ISO values (P7)", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;

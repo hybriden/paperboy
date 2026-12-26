@@ -1,13 +1,4 @@
-/**
- * Unsaved editor edits kept in THIS tab's sessionStorage while the editor is
- * torn down mid-save — the case that matters is a sign-out in another tab: the
- * next autosave gets a 401, the app swaps the editor for the Login screen, and
- * the text on screen had nowhere to go. Keyed by user too, so a different
- * account signing in on this tab is never offered someone else's edits.
- *
- * Storage can be unavailable (private mode, blocked site data): every access is
- * best-effort and a failure just means nothing is offered back.
- */
+// Why: The user is part of the key so another account signing in on this tab is never offered someone else's edits.
 import { isRecord, parseJson } from "./narrow.js";
 
 export interface UnsavedEdits {
@@ -33,7 +24,7 @@ export function stashUnsaved(userId: string, documentId: string, locale: string,
   try {
     sessionStorage.setItem(key(userId, documentId, locale), JSON.stringify(edits));
   } catch {
-    /* storage unavailable: nothing to offer back later */
+    // Why: Storage can be blocked, and then there is just nothing to offer back later.
   }
 }
 
@@ -51,6 +42,6 @@ export function clearUnsaved(userId: string, documentId: string, locale: string)
   try {
     sessionStorage.removeItem(key(userId, documentId, locale));
   } catch {
-    /* nothing to clear */
+    // Why: If storage is blocked, nothing was stashed and there is nothing to clear.
   }
 }

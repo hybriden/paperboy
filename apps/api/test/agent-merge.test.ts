@@ -3,12 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TOOLS } from "../src/agent.js";
 import { type Suite, login, setupApi } from "./helpers.js";
 
-/**
- * M6: the in-product "Build from brief" agent's update_content tool omitted
- * `merge`, so updateContent took the REPLACE branch and each call wiped fields
- * set by prior calls — the exact footgun agent-API rule #5 (merge-by-default for
- * agent surfaces) exists to prevent. Two sequential edits must accumulate.
- */
 describe("in-product agent update_content merges by default (M6)", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -35,6 +29,6 @@ describe("in-product agent update_content merges by default (M6)", () => {
 
     const working = (await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${docId}?locale=en`, headers: { cookie: admin.cookie } })).json();
     expect(working.data.seoNotes).toBe("Added");
-    expect(working.data.heading).toBe("Kept"); // would be dropped under replace semantics
+    expect(working.data.heading).toBe("Kept");
   });
 });

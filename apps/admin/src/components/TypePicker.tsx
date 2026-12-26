@@ -4,17 +4,6 @@ import { Icon } from "../lib/icons.js";
 import { TypeIcon } from "../lib/typeIcons.js";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "./ui/menu.js";
 
-/**
- * Choose a content type, showing each type's OWN icon.
- *
- * A native `<option>` cannot render one, so the create dialogs disagreed with
- * everything around them: the page tree, the block library and the block palette
- * all mark a type with its icon, while the dialogs that create into them listed
- * bare text. Same shape as the block palette (ContentArea) for the same reason
- * its comment gives — a list of names is read word by word, a list of marks is
- * scanned — and built from the same Menu primitives so there is one way to pick
- * a type, not two.
- */
 export function TypePicker({
   id,
   label,
@@ -24,14 +13,11 @@ export function TypePicker({
   secondary,
   secondaryLabel,
 }: {
-  /** Ties the visible <label htmlFor> to the trigger. */
   id?: string;
-  /** Accessible name — keep it equal to the visible label. */
   label: string;
   types: ContentTypeDef[];
   value: string;
   onChange: (typeName: string) => void;
-  /** Types listed last under their own heading (e.g. a form's parts). */
   secondary?: ContentTypeDef[];
   secondaryLabel?: string;
 }) {
@@ -41,7 +27,6 @@ export function TypePicker({
   const option = (t: ContentTypeDef) => (
     <MenuItem key={t.name} onSelect={() => onChange(t.name)}>
       <TypeIcon name={t.icon} fallback={fallbackFor(t.kind)} width={15} height={15} className="shrink-0 text-muted" />
-      {/* Machine name for tests; the readable name stays the accessible one. */}
       <span data-type={t.name} className="truncate">
         {t.displayName}
       </span>

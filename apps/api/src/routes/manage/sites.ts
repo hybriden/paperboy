@@ -8,7 +8,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerSiteRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* --------------------------------- sites ---------------------------------- */
   type SiteRowDb = Awaited<ReturnType<typeof listSites>>[number];
   const siteOut = (s: SiteRowDb): z.infer<typeof SiteOut> => ({
     ...s,
@@ -17,7 +16,6 @@ export function registerSiteRoutes(appBase: FastifyInstance): void {
     seoFiles: parseSeoFilesConfig(s.seoFiles),
   });
 
-  // List all sites + which one is active for this request (the site switcher).
   app.get(
     "/sites",
     { preHandler: [requirePermission("content.read")], schema: { tags: ["manage"], response: { 200: z.object({ sites: z.array(SiteOut), activeSiteId: z.string() }) } } },
@@ -30,7 +28,6 @@ export function registerSiteRoutes(appBase: FastifyInstance): void {
     },
   );
 
-  // Create a site (cross-site admin: user.manage).
   app.post(
     "/sites",
     {
@@ -48,7 +45,6 @@ export function registerSiteRoutes(appBase: FastifyInstance): void {
     },
   );
 
-  // Rename a site (name and/or slug). Targets the :id, not the active site.
   app.patch(
     "/sites/:id",
     {
@@ -67,9 +63,6 @@ export function registerSiteRoutes(appBase: FastifyInstance): void {
     },
   );
 
-  // Delete a site and everything bound to it (content, media, keys, scopes,
-  // webhooks with their delivery log, form submissions).
-  // Irreversible — the caller must echo the site's slug as ?confirm=<slug>.
   app.delete(
     "/sites/:id",
     {
@@ -83,9 +76,7 @@ export function registerSiteRoutes(appBase: FastifyInstance): void {
     },
     async (req) => {
       const r = await deleteSite(app.db, accessCtxOf(req), req.params.id, req.query.confirm);
-      // Rows are gone; now the bytes, or every image of the deleted site stays
-      // downloadable at its published URL. One unlink failure must not stop the
-      // rest (nor the audit row) — it is logged with the path so it can be retried.
+      // Why: Files left behind stay downloadable at their published URL, and one failed unlink must not stop the rest or the audit row.
       for (const path of r.assetPaths) {
         await removeAssetFiles(app.uploadsDir, path).catch((err: unknown) => req.log.error({ err, path }, "site delete: asset unlink failed"));
       }

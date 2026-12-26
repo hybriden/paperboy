@@ -1,13 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
 
-/**
- * Audit 2026-11-10: the admin left ?lang= off every editor link when the
- * language was "en", but a missing ?lang means the CONFIGURED default. On an
- * instance whose default is Norwegian, editing in English and clicking another
- * page opened it in Norwegian, and "New shared block" always created an
- * English variant, then opened the Norwegian scaffold.
- */
-
 async function asAdmin(page: Page): Promise<Record<string, string>> {
   const login = await page.request.post("/api/v1/auth/login", { data: { email: "admin@paperboy.test", password: "Admin!Passw0rd" } });
   expect(login.ok()).toBe(true);

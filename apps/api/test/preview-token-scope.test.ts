@@ -2,20 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEnv } from "../src/env.js";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * The preview-token route must not become a scope-escalation hatch.
- *
- * The token replaced shipping the long-lived PREVIEW_SECRET to the browser — good —
- * but it carries NO identity, section, site or document binding: it signs only an
- * expiry. And the perspective it unlocks on the frontend is KEY-scoped (the preview
- * delivery key), never section-scoped.
- *
- * So a section-scoped Author, whose management reads correctly 403 outside their
- * sections, could mint a token, lift `?pbt=` out of the preview iframe's URL, and
- * read every unpublished draft in the site. That is precisely the escalation
- * `needDelivery` blocks for the MCP `delivery_*` tools (apps/mcp/src/session.ts) —
- * the same rule has to hold on the HTTP surface.
- */
 describe("GET /manage/preview-token — scope", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -46,8 +32,6 @@ describe("GET /manage/preview-token — scope", () => {
   });
 
   it("allows a site-wide role", async () => {
-    // PREVIEW_SECRET is unset in the test env, so a permitted caller gets the
-    // self-teaching 503 rather than 403 — the point is that scope no longer blocks.
     for (const ctx of [admin, viewer]) {
       const res = await mint(ctx);
       expect(res.statusCode, res.body).not.toBe(403);
@@ -55,14 +39,8 @@ describe("GET /manage/preview-token — scope", () => {
     }
   });
 
-  // NOTE: the successful-mint audit row can't be asserted here — this suite runs
-  // without PREVIEW_SECRET, so no mint ever succeeds. The audit call sits directly
-  // before the return in the handler (routes/manage/preview-token.ts) and is covered by review,
-  // not by this file. Asserting a shape that proves nothing would be worse.
 });
 
-// PREVIEW_SECRET became a signing key when tokens replaced the raw secret, so it
-// belongs in the same production placeholder guard as SESSION_SECRET/CSRF_SECRET.
 describe("loadEnv production guard on PREVIEW_SECRET", () => {
   const base = {
     DATABASE_URL: "postgresql://paperboy:paperboy@localhost:5433/paperboy",

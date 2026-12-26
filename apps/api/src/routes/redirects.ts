@@ -16,13 +16,6 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { accessCtxOf, requireAuth, requireCsrf, requirePermission, userOf } from "../security.js";
 
-/**
- * Settings → Redirects (management side), for the ACTIVE site. Reads need
- * content.read; every write needs content.publish — the same gate as the rest
- * of the site's public setup (preview URL, public files), because a redirect
- * changes what visitors get. The rules themselves live in packages/db/src/redirects.ts.
- */
-
 const Status = z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308), z.literal(410)]);
 
 const WriteOut = z.object({ redirect: RedirectOut, collapsed: z.boolean(), repointed: z.number() });

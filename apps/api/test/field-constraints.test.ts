@@ -1,20 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * A constraint a content type DECLARES must be one the API actually enforces.
- *
- * Every entry here is the server half of an admin control that offers a
- * restricted set of options. When the two disagree the failure is silent in one
- * direction (the editor picks something the write rejects, and finds out later)
- * or invisible in the other (a value the write accepts that no editor can
- * choose, so it only ever arrives over REST/MCP). The reference-picker bug was
- * the second kind: it listed pages only, so a reference constrained to a block
- * type could not be set from the admin at all.
- *
- * `allowedBlocks` and unknown/nested-only block types are covered by
- * unknown-blocktype.test.ts; image-field documentIds by update-ergonomics.
- */
 describe("declared field constraints are enforced by the API", () => {
   let s: Suite;
   let admin: Awaited<ReturnType<typeof login>>;
@@ -62,7 +48,6 @@ describe("declared field constraints are enforced by the API", () => {
       expect(created.statusCode, created.body).toBe(200);
     }
 
-    // An ArticlePage (allowed) to point at.
     const article = await s.app.inject({
       method: "POST",
       url: "/api/v1/manage/content",
@@ -111,8 +96,6 @@ describe("declared field constraints are enforced by the API", () => {
     });
 
     it("refuses a reference to a type the field does not allow", async () => {
-      // The admin picker now offers only allowed types; this is the half that
-      // holds for REST and MCP, where there is no picker.
       const id = await probePage("Ref disallowed");
       const other = await s.app.inject({
         method: "POST",
@@ -138,8 +121,6 @@ describe("declared field constraints are enforced by the API", () => {
     });
 
     it("refuses to PUBLISH a value that is not one of the options", async () => {
-      // Drafts are deliberately relaxed (work in progress saves), so the gate is
-      // at publish — same split as required fields.
       const id = await probePage("Select bogus");
       expect((await save(id, { priority: "urgent" })).statusCode).toBe(200);
       const pub = await publish(id);

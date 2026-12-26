@@ -1,7 +1,3 @@
-// Regenerate src/lib/ph-duotone.json — the duotone-only subset of the Phosphor
-// Iconify collection. The full @iconify-json/ph bundles all 6 weights (~950 kB
-// gzipped); content-type icons only use duotone, so we ship 1/6 of that.
-// Run after bumping @iconify-json/ph:  node scripts/gen-ph-duotone.mjs
 import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

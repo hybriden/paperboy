@@ -1,12 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * Stock image provider (Unsplash) — config, search, and import. All provider
- * HTTP is stubbed via global fetch (app.inject doesn't use fetch, so the stub
- * only intercepts outbound provider calls).
- */
-
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 
 const PHOTO = {
@@ -20,7 +14,6 @@ const PHOTO = {
   user: { name: "Jane Doe", links: { html: "https://unsplash.com/@janedoe" } },
 };
 
-/** Mutable per-test knobs read by the fetch stub. */
 const knobs = {
   photo: PHOTO as typeof PHOTO | Record<string, unknown>,
   imageBytes: PNG as Buffer,
@@ -41,7 +34,6 @@ function stubFetch() {
       if (url.includes("missing404")) return new Response("{}", { status: 404 });
       return new Response(JSON.stringify(knobs.photo), { status: 200 });
     }
-    // The image download itself (whatever host the photo's urls.regular points at).
     return new Response(new Uint8Array(knobs.imageBytes), { status: 200 });
   });
 }
@@ -112,22 +104,18 @@ describe("Stock images: config (encrypted, write-only), search, import", () => {
     expect(asset.mime).toBe("image/png");
     expect(asset.alt).toBe("Misty fjord at dawn");
     expect(asset.sourceMeta).toMatchObject({ provider: "unsplash", providerId: "abc123", credit: "Jane Doe", providerName: "Unsplash" });
-    expect(knobs.trackingCalls).toBe(1); // Unsplash download-tracking fired on import
+    expect(knobs.trackingCalls).toBe(1);
 
-    // The file is a regular asset — served from /api/v1/media like an upload.
     const served = await s.app.inject({ method: "GET", url: new URL(asset.url).pathname });
     expect(served.statusCode).toBe(200);
     expect(served.headers["content-type"]).toContain("image/png");
 
-    // Audit trail, like the upload route.
     const audit = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?action=asset.import", headers: authHeaders(admin) });
     const rows = audit.json<Array<{ action: string; documentId: string }>>();
     expect(rows.some((r) => r.documentId === asset.documentId)).toBe(true);
   });
 
-  // Each download-path test below uses its OWN photo id: stock import is
-  // idempotent per provider photo, so re-importing "abc123" would return the
-  // asset stored by the import test above instead of exercising the download.
+  // Why: Stock import is idempotent per photo, so reusing an id would skip the download under test.
   it("an alt override wins over the provider description", async () => {
     knobs.photo = { ...PHOTO, id: "alt-override" };
     try {
@@ -186,7 +174,7 @@ describe("Stock images: config (encrypted, write-only), search, import", () => {
 
   it("an unknown photo id surfaces the provider's self-teaching error", async () => {
     const res = await s.app.inject({ method: "POST", url: "/api/v1/manage/stock/import", headers: authHeaders(admin), payload: { providerId: "missing404" } });
-    expect(res.statusCode).toBe(502); // provider error, message preserved (self-teaching)
+    expect(res.statusCode).toBe(502);
     expect(res.json().message).toContain("search");
   });
 

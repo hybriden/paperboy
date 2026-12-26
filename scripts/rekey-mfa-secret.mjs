@@ -1,42 +1,10 @@
 #!/usr/bin/env node
-/**
- * Re-key everything encrypted with the MFA_SECRET KEK.
- *
- * `packages/db/src/totp.ts` derives ONE AES-256-GCM key as
- * `sha256(MFA_SECRET || SESSION_SECRET)` and uses it for three things:
- *   - users.totp_secret                        (2FA seeds)
- *   - site_setting.aiApiKey            {cipher}          (the AI provider key)
- *   - site_setting.stockImageProvider  {apiKey:{cipher}}  (stock provider key)
- *
- * So changing MFA_SECRET normally makes all of them undecryptable — and because a
- * 2FA-enabled account logs in PASSWORDLESSLY (email → code), losing the TOTP seed
- * locks that user out of the admin entirely. On a single-admin instance there is no
- * second account to recover with.
- *
- * This script decrypts with the OLD key and re-encrypts with the NEW one in a single
- * transaction, so a placeholder MFA_SECRET can be rotated with zero data loss and no
- * re-enrolment. The cipher is the package's own `encryptSecret`/`decryptSecret`
- * (loaded through tsx), never a copy: it reads both layouts the package has ever
- * written — legacy `iv:tag:ct` and purpose-bound `v2:<purpose>:iv:tag:ct` — and
- * writes every row back in the current one.
- *
- * Usage — dry run first (writes nothing):
- *   DATABASE_URL=… OLD_MFA_SECRET=… NEW_MFA_SECRET=… node scripts/rekey-mfa-secret.mjs
- *   DATABASE_URL=… OLD_MFA_SECRET=… NEW_MFA_SECRET=… node scripts/rekey-mfa-secret.mjs --commit
- *
- * AES-GCM carries an auth tag, so a wrong OLD_MFA_SECRET fails loudly here instead of
- * writing corrupted ciphertext. Nothing is written unless EVERY value decrypts first.
- *
- * Back up before running (ops/backup.sh). Afterwards set MFA_SECRET to the new value
- * and recreate the api (and mcp) containers so they boot with it.
- */
+// Why: 2FA accounts sign in without a password, so losing their TOTP secret in a rotation locks them out.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// `postgres` and `tsx` are dependencies of packages/db, not of the repo root, so a
-// bare import does not resolve from scripts/ — require them from where they are
-// installed (the same trick evals/mcp-eval.mjs uses for tsx).
+// Why: postgres and tsx are installed under packages/db, so a bare import does not resolve from here.
 const dbRequire = createRequire(join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "db", "package.json"));
 const postgres = dbRequire("postgres");
 const { tsImport } = dbRequire("tsx/esm/api");
@@ -58,7 +26,6 @@ if (/change-me|please-override/i.test(NEW_MFA_SECRET) || NEW_MFA_SECRET.length <
   process.exit(1);
 }
 
-// totp.ts derives its key from MFA_SECRET on every call, so the key is chosen by setting it.
 const useKey = (secret) => {
   // oxlint-disable-next-line node-security/require-secure-credential-storage -- totp.ts reads its key from process.env, and both keys already arrived through this process's own environment, so nothing new is exposed
   process.env.MFA_SECRET = secret;
@@ -72,14 +39,12 @@ const encryptWith = (secret, plain, purpose) => {
   return encryptSecret(plain, purpose);
 };
 
-/** Decrypt with OLD, re-encrypt with NEW. Throws if OLD is wrong (auth-tag failure). */
 const rekey = (cipher, purpose) => encryptWith(NEW_MFA_SECRET, decryptWith(OLD_MFA_SECRET, cipher, purpose), purpose);
 
 const sql = postgres(DATABASE_URL, { max: 1 });
 
 try {
-  // --- Phase 1: decrypt + re-encrypt EVERYTHING in memory. Any failure here
-  // aborts before a single write, so a wrong OLD_MFA_SECRET is harmless.
+  // Why: Everything is decrypted before the first write, so a wrong old secret changes nothing.
   const plan = [];
 
   const users = await sql`SELECT id, email, totp_secret FROM users WHERE totp_secret IS NOT NULL`;
@@ -121,7 +86,6 @@ try {
     process.exit(0);
   }
 
-  // --- Phase 2: one transaction. Either everything is re-keyed or nothing is.
   await sql.begin(async (tx) => {
     for (const p of plan) {
       if (p.kind === "user") {
@@ -132,7 +96,6 @@ try {
     }
   });
 
-  // --- Phase 3: read back and verify the NEW key decrypts what we wrote.
   for (const p of plan) {
     if (p.kind === "user") {
       const [row] = await sql`SELECT totp_secret FROM users WHERE id = ${p.id}`;

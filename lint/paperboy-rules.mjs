@@ -1,9 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 
-// Paperboy's own lint rules: what no ready-made rule holds. Who gets access is written in few places, each of
-// them tested, and the client's address is read in one.
-
 const SOURCE = /\.[cm]?[jt]sx?$/;
 const TEST_NAME = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const TEST_FOLDERS = new Set(["test", "tests", "e2e", "__tests__", "__mocks__"]);
@@ -15,9 +12,6 @@ const partsOf = (context) =>
 const isTest = (context) =>
   TEST_NAME.test(context.filename) || partsOf(context).some((part) => TEST_FOLDERS.has(part));
 
-// --- the client's address ---------------------------------------------------
-
-// One text, so that the list itself is not six findings.
 const ADDRESS_HEADERS = new Set(
   "x-forwarded-for x-real-ip x-client-ip cf-connecting-ip true-client-ip fly-client-ip".split(" "),
 );
@@ -42,10 +36,7 @@ const clientAddress = {
   },
 };
 
-// --- who gets access --------------------------------------------------------
-
 const GRANTS = ["member", "role", "permission", "invit", "grant"];
-/** Whether a name is about who gets access: orgMembers, project_members, Invitation, userRoles. */
 const grants = (name) =>
   typeof name === "string" &&
   name
@@ -56,7 +47,6 @@ const DOOR_NAME = /^(?:.+[-.])?access\.[cm]?[jt]sx?$/;
 const DOOR_FOLDERS = new Set(["access"]);
 const DOOR_MARK = /paperboy-access-door\s+--\s*\p{L}.{2,}/u;
 
-/** A file that may give access: named access, in a folder named so, or marked with a reason. */
 function isDoor(context) {
   if (isTest(context) || !SOURCE.test(context.filename)) return false;
   const parts = partsOf(context);
@@ -104,17 +94,14 @@ const nameOf = (node) => {
   return undefined;
 };
 
-/** The table or model a call writes to, when it gives access. */
 function writtenByCall(node) {
   const callee = node.callee;
   if (callee.type !== "MemberExpression" || callee.computed) return undefined;
   const verb = callee.property.name;
-  // db.membership.create(...)
   if (MODEL_WRITES.has(verb) && callee.object.type === "MemberExpression") {
     const model = nameOf(callee.object);
     if (grants(model)) return model;
   }
-  // db.insert(orgMembers), db.insertInto("org_members")
   if (BUILDER_WRITES.has(verb) && DATABASE.test(nameOf(callee.object) ?? "")) {
     const table = nameOf(node.arguments[0]);
     if (grants(table)) return table;
@@ -122,7 +109,6 @@ function writtenByCall(node) {
   return undefined;
 }
 
-/** The tables a text of SQL writes to, when they give access. */
 function writtenBySql(text) {
   const tables = [];
   for (const shape of SQL_WRITES)
@@ -155,8 +141,6 @@ const accessDoor = {
   },
 };
 
-// --- the tests of a file that gives access ----------------------------------
-
 const SKIPPED = new Set(["node_modules", ".git", "dist", "build", ".next", "coverage"]);
 const listed = new Map();
 
@@ -177,7 +161,6 @@ function testsUnder(folder, depth) {
   return found;
 }
 
-/** The test files of a source file: by its name, next to it or in a test folder on the way up to the root. */
 function testsOf(context) {
   const root = context.cwd ?? process.cwd();
   const name = basename(context.filename).replace(SOURCE, "");
@@ -203,7 +186,6 @@ const read = (file) => {
   }
 };
 
-/** What a file gives others: the names it exports itself. What it passes on from another file, is that file's. */
 function exportsOf(node) {
   if (node.source) return [];
   const made = node.declaration;

@@ -19,7 +19,6 @@ const delv = { locale: loc, populate: POPULATE_ARG, preview: PREVIEW_ARG };
 const deliveryLocale = async (locale?: string) => locale ?? (await resolveDefaultLocale(db, ctx().siteId));
 
 export function registerDeliveryTools(): void {
-  /* ------------------------------ delivery (read) ------------------------ */
   tool(
     "delivery_get", "content.read",
     "Read ONE item exactly as the website receives it from the public Delivery API — the way to check what visitors see. " +

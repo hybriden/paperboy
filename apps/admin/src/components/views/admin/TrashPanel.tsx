@@ -4,7 +4,6 @@ import { Icon } from "../../../lib/icons.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* --------------------------------- Trash ---------------------------------- */
 export function TrashPanel() {
   const qc = useQueryClient();
   const toast = useToast();

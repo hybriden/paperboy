@@ -2,12 +2,6 @@ import { copyVariant, createDb, getAccessContext } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js";
 
-/**
- * #79: a top-level key the type doesn't declare (`titel` for `heading`) used to
- * persist with 200 and never be delivered — garbage-in-success-out (rule #1).
- * Only keys the CALLER introduces are refused: a stray key already stored (a
- * removed field, an old row) rides along so it never bricks unrelated edits.
- */
 describe("unknown top-level data keys", () => {
   let s: Suite;
   let ed: Awaited<ReturnType<typeof login>>;
@@ -58,7 +52,6 @@ describe("unknown top-level data keys", () => {
     const full = await put({ data: { ...merged.json().data, heading: "Full" } });
     expect(full.statusCode, full.body).toBe(200);
     expect(full.json().data.legacy).toBe("old");
-    // copy_variant (MCP) carries only declared fields, so the stray key can't fail the copy.
     const [editor] = await raw`select id from users where email = 'editor@paperboy.test'`;
     const copied = await copyVariant(s.app.db, await getAccessContext(s.app.db, editor.id as string), pageId, "en", "nb");
     expect(copied.data).toEqual({ heading: "Full" });

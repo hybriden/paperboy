@@ -8,18 +8,7 @@ import { accessCtxOf, requirePermission, userOf } from "../../security.js";
 export function registerPreviewTokenRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ---------------------------- preview token ---------------------------- */
-  /**
-   * Mint a short-lived token for the in-editor preview iframe. Session-gated so the
-   * long-lived PREVIEW_SECRET never reaches the browser bundle.
-   *
-   * `content.read` AND `siteWide`: the preview perspective it unlocks is KEY-scoped,
-   * not section-scoped, so a section-scoped Author holding one could read every
-   * draft in the site — the same escalation `needDelivery` blocks on the MCP side.
-   *
-   * Audited: a stateless bearer credential for all site drafts has no revocation,
-   * so the audit row is the only trail an incident review would have.
-   */
+  // Why: A preview token opens every draft in the site, so a section-scoped user must not get one, and the audit row is its only trail.
   app.get(
     "/preview-token",
     {
@@ -39,7 +28,6 @@ export function registerPreviewTokenRoutes(appBase: FastifyInstance): void {
       }
       const secret = app.previewSecret;
       if (!secret) {
-        // Self-teaching: name the variable and both places it has to be set.
         throw new AppError(
           503,
           "unavailable",

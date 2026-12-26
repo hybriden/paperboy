@@ -14,8 +14,7 @@ import { useToast } from "./ui/toast.js";
 
 const KINDS: ContentKind[] = ["page", "block", "global"];
 
-/** `_key`: a stable React key for editable rows — the array index shifted
- *  DOM state onto the wrong row when one was removed. Stripped on save. */
+// Why: With the array index as React key, removing a row shifted DOM state onto the wrong row.
 type DraftOption = FieldOption & { _key: string };
 
 interface DraftField {
@@ -35,7 +34,6 @@ interface DraftField {
   validation?: FieldValidation;
   helpText?: string;
   seoRole?: "title" | "description" | "image" | "datePublished" | "dateModified" | "author" | "keywords";
-  /** schema.org property this field feeds in the delivered JSON-LD (e.g. "startDate", "offers.price"). */
   schemaProp?: string;
 }
 
@@ -49,11 +47,7 @@ const SEO_ROLE_LABELS: Record<(typeof SEO_ROLES)[number], string> = {
   author: "Author",
   keywords: "Keywords",
 };
-// Field-type eligibility per SEO role comes from @paperboy/shared
-// (seoRoleEligible), shared with the catalog's coverage computation.
 
-// Common page-level schema.org @types for the dropdown. The stored value stays
-// a free string (MCP can set any @type); this is just discoverable admin UX.
 const SCHEMA_TYPES = [
   "WebPage",
   "Article",
@@ -90,9 +84,6 @@ const newField = (): DraftField => ({
   slugifyValues: false,
 });
 
-/** Visual icon picker: trigger shows the current icon; the popover is a searchable
- *  grid over the FULL Phosphor duotone set (~1.5k). Rendering is capped — search
- *  narrows; stored value is "ph:<name>". */
 const PICKER_CAP = 168;
 function IconPicker({ id, value, onChange }: { id?: string; value: string; onChange: (name: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -144,9 +135,6 @@ function IconPicker({ id, value, onChange }: { id?: string; value: string; onCha
   );
 }
 
-/** Delete a content type — only enabled when totally unused; two-step confirm.
- *  `usage` undefined = counts not loaded yet (don't offer delete, don't claim
- *  in-use); zero counts = deletable; non-zero = in use. */
 function DeleteTypeButton({ name, usage, onDeleted }: { name: string; usage?: { items: number; inlineIn: number }; onDeleted: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -165,7 +153,7 @@ function DeleteTypeButton({ name, usage, onDeleted }: { name: string; usage?: { 
     },
   });
 
-  if (!usage) return null; // usage counts still loading
+  if (!usage) return null;
   const unused = usage.items === 0 && usage.inlineIn === 0;
   if (!unused) {
     return (
@@ -264,12 +252,9 @@ function EditNotices({ kind, usage, isTemplate }: { kind: ContentKind; usage?: {
 function BasicsFields({ basics, onChange, locked, scoped }: {
   basics: TypeBasics;
   onChange: (p: Partial<TypeBasics>) => void;
-  /** Name and kind can't change once the type exists. */
   locked: boolean;
   scoped: boolean;
 }) {
-  // Scope (#159): shared by every site, or only the active one. Offered once
-  // there is more than one site; templates are recipes and carry no scope.
   const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.sites(), staleTime: 60_000, enabled: scoped });
   const activeSite = sites.data?.sites.find((s) => s.id === sites.data?.activeSiteId);
   const showScope = scoped && Boolean(activeSite) && ((sites.data?.sites.length ?? 0) > 1 || basics.siteId !== null);
@@ -296,9 +281,6 @@ function BasicsFields({ basics, onChange, locked, scoped }: {
         <IconPicker id="ct-icon" value={basics.icon} onChange={(icon) => onChange({ icon })} />
       </div>
       {basics.kind === "block" && (
-        // AVAILABILITY, not storage: a part is still a block (shareable,
-        // versioned, localized). It is simply never offered where "any
-        // block" goes, because it has no meaning outside its parent.
         <div className="col-span-2">
           <Switch
             checked={basics.nestedOnly}
@@ -351,7 +333,7 @@ function FieldRow({ field: f, blockTypeOptions, refTypeOptions, onChange, onMove
         <select className="field-input" value={f.type} aria-label="Field type"
           onChange={(e) => onChange({ type: oneOf(FieldType.options, e.target.value), allowedBlocks: [], allowedTypes: [] })}>
           {FieldType.options
-            .filter((t) => t !== "media" || f.type === "media") // legacy kind: keep, never offer
+            .filter((t) => t !== "media" || f.type === "media")
             .map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
         <input className="field-input" placeholder="Group" value={f.group} onChange={(e) => onChange({ group: e.target.value })} aria-label="Field group" />
@@ -413,7 +395,6 @@ const SCHEMA_HINT: Record<ContentKind, string> = {
   block: "Optional. With a schema.org type, each instance of this block becomes a JSON-LD node: on its page, or in the list a parent's content area maps (e.g. Question blocks as an FAQ's mainEntity).",
 };
 
-/** What closing a gap does: "adds", "tags", or why it can't. */
 function gapNote(g: SchemaFieldGap, fields: DraftField[]): string {
   if (g.coveredBy) return `→ ${g.coveredBy}`;
   if (g.tagField) return `tags existing “${g.tagField}”`;
@@ -460,8 +441,6 @@ function withRole(field: DraftField, role: SeoRole, key: string): DraftField {
 }
 
 function SeoRoleMapping({ fields, setFields }: { fields: DraftField[]; setFields: SetFields }) {
-  // SEO mapping (one focused card): at most one field per role. Assigning a role
-  // to a field clears it from any other (the contract enforces one-per-role).
   const fieldForRole = (role: SeoRole) => fields.find((f) => f.seoRole === role)?._key ?? "";
   const assignSeoRole = (role: SeoRole, key: string) =>
     setFields((prev) => prev.map((f) => withRole(f, role, key)));
@@ -494,10 +473,6 @@ function SchemaCard({ kind, schemaType, onSchemaType, initialSchemaType, fields,
   setFields: SetFields;
 }) {
   const toast = useToast();
-  // schema.org coverage: what the chosen @type needs for its rich result vs
-  // what the current fields carry (explicit role/schemaProp or delivery's name
-  // convention). Catalog @types resolve statically; for custom @types the AI
-  // proposes the same suggestion shape and it flows through the same resolver.
   const aiEnabled = useAiEnabled();
   const [aiSuggestions, setAiSuggestions] = useState<SchemaFieldSuggestion[] | null>(null);
   const suggest = useMutation({
@@ -505,7 +480,7 @@ function SchemaCard({ kind, schemaType, onSchemaType, initialSchemaType, fields,
       const r = await api.aiAssist("schema_fields", schemaType.trim(), {
         context: JSON.stringify(fields.filter((f) => f.name.trim()).map(({ name, type, seoRole, schemaProp }) => ({ name, type, seoRole, schemaProp }))),
       });
-      return AiSchemaFieldSuggestions.parse(parseJson(r.result)); // the server ran the same schema (normalizeSchemaFields)
+      return AiSchemaFieldSuggestions.parse(parseJson(r.result));
     },
     onSuccess: setAiSuggestions,
     onError: (e) => toast.error("Couldn’t suggest fields", (e).message),
@@ -516,13 +491,9 @@ function SchemaCard({ kind, schemaType, onSchemaType, initialSchemaType, fields,
   );
   const unknownType = kind === "page" && Boolean(schemaType.trim()) && catalogGaps === null;
   const gaps = catalogGaps ?? (unknownType && aiSuggestions ? resolveSchemaSuggestions(aiSuggestions, fields) : null);
-  // Free-entry @type (any schema.org type, e.g. Recipe/JobPosting) — the AI
-  // suggestion path serves these; the select alone would make it unreachable.
   const [customSchema, setCustomSchema] = useState(
     () => Boolean(initialSchemaType && !SCHEMA_TYPES.includes(initialSchemaType)),
   );
-  /** Close gaps: tag the same-named existing field where one exists, else add
-   *  the suggested field (delivery: public — it exists to feed the JSON-LD). */
   const applySuggestions = (toApply: SchemaFieldGap[]) =>
     setFields((prev) => {
       let next = [...prev];
@@ -617,12 +588,9 @@ interface Props {
   mode: "create" | "edit";
   initial?: ContentTypeDef;
   allTypes: ContentTypeDef[];
-  /** Usage counts for this type, shown in the edit header. */
   usage?: { items: number; inlineIn: number };
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  /** "templates" saves into the type-template collection (reusable recipes)
-   *  instead of the live content types. */
   target?: "types" | "templates";
 }
 
@@ -635,9 +603,6 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
   const { name, kind } = basics;
   const [schemaType, setSchemaType] = useState(initial?.schemaType ?? "");
   const [fields, setFields] = useState<DraftField[]>(
-    // The reserved SEO group is injected on read but is system-managed — never
-    // edited or stored here, so it can't be removed. Filter it out of the CRUD
-    // list; a locked note tells the editor it's automatic on every page.
     () => (initial?.fields ?? [])
       .filter((f) => !SEO_FIELD_NAMES.has(f.name))
       .map((f) => ({ ...f, _key: `f${uid++}`, options: f.options.map(withKey), helpText: f.helpText })),
@@ -784,9 +749,6 @@ function OptionsEditor({
       <div className="mb-1 flex items-center justify-between gap-3">
         <span className="group-label">Options</span>
         <span className="flex items-center gap-3">
-          {/* Tag-style fields: every write is normalized to a URL-safe slug
-              ("AI"/"Llama.CPP" → "ai"/"llama-cpp") so tag pages and sitemaps
-              can't fragment on casing or punctuation. */}
           <span title="Normalize written values to URL-safe slugs (lowercase, hyphens) — for tag-style fields with a free value list.">
             <Switch checked={slugifyValues} onCheckedChange={onSlugify} label="Slugify values (tags)" />
           </span>
@@ -825,7 +787,6 @@ function ValidationEditor({
   const v = value ?? {};
   const set = (p: Partial<FieldValidation>) => {
     const next = { ...v, ...p };
-    // Drop empties so we don't persist an all-undefined object.
     const cleaned = Object.fromEntries(Object.entries(next).filter(([, x]) => x !== undefined && x !== "" && !Number.isNaN(x)));
     onChange(Object.keys(cleaned).length ? (cleaned) : undefined);
   };

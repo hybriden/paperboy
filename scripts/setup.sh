@@ -1,14 +1,4 @@
 #!/usr/bin/env sh
-# Paperboy first-run setup — generates .env with unique secrets.
-#
-# Why this exists: docker-compose ships `${SESSION_SECRET:-prod-…-please-override…}`
-# style defaults, and the API refuses to boot on a shipped placeholder (correctly —
-# they are committed in a public repo). So a clean `docker compose up -d` used to
-# crash-loop the api, and because web/admin wait on `service_healthy` the whole
-# stack never came up. Generating real values here keeps the guard AND makes the
-# documented quickstart work.
-#
-# Safe to re-run: an existing .env is never overwritten.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -19,10 +9,7 @@ if [ -f .env ]; then
   exit 0
 fi
 
-# openssl is present in git-bash, macOS and every mainstream Linux; fall back to
-# /dev/urandom so this works on a minimal container too. Never returns EMPTY: a
-# missing od/tr still exits 0 through the pipeline, and an empty secret is the
-# crash-loop this script exists to prevent.
+# Why: A missing tool in the pipeline still exits 0, so an empty secret has to be caught here.
 rand() {
   if command -v openssl >/dev/null 2>&1; then
     out=$(openssl rand -hex "$1")
@@ -34,8 +21,7 @@ rand() {
 }
 
 ADMIN_EMAIL="${SEED_ADMIN_EMAIL:-admin@paperboy.test}"
-# Generated BEFORE the heredoc: a failing $(rand) inside a heredoc body does not
-# trip `set -e`, so a host without openssl/od used to write empty secrets silently.
+# Why: set -e ignores a failure inside a heredoc, which used to write empty secrets.
 ADMIN_PASSWORD="$(rand 12)"
 SESSION_SECRET="$(rand 32)"
 CSRF_SECRET="$(rand 32)"

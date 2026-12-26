@@ -3,13 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { DeliveryContent } from "@paperboycms/client";
 import { Renderer } from "./Renderer";
 
-// Richtext link marks carry an author-supplied href. The delivery sanitizer keeps
-// the `link` mark but does NOT scheme-check its href, so a hostile URL reaches the
-// frontend. React 19 neutralises `javascript:` itself, but NOT `data:` — a
-// `data:text/html` href is a real phishing/XSS vector that the platform passes
-// through. The published @paperboycms/client renderer restricts hrefs to safe
-// schemes (rtSafeHref → http(s)/mailto/tel/relative/anchor); apps/web must render
-// through it rather than its own walker, which emitted the href verbatim.
 function page(data: Record<string, unknown>, fieldTypes: Record<string, string> = {}): DeliveryContent {
   return {
     documentId: "doc1",

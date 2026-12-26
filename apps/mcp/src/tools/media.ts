@@ -14,7 +14,6 @@ import { PUBLIC_URL, UNSPLASH_ACCESS_KEY, UPLOADS_DIR } from "../config.js";
 import { ctx, db, mcpAudit } from "../session.js";
 import { tool } from "../registry.js";
 
-/** base64 → bytes, accepting a data: URL prefix and line breaks; refuses anything else. */
 function decodeBase64(data: string): Buffer {
   const body = data.replace(/^data:[^;,]*;base64,/, "").replace(/\s+/g, "");
   if (!body || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(body)) {
@@ -31,7 +30,6 @@ function storeFile({ url, dataBase64, filename, alt }: { url?: string; dataBase6
 }
 
 export function registerMediaTools(): void {
-  /* -------------------------------- media -------------------------------- */
   tool(
     "list_assets", "content.read",
     "List this site's whole media library (images and PDFs), newest first, in one call (no paging, so a big library is a big response): each asset's documentId, filename, mime, size, public url, alt text, attribution for stock imports, and folder. Media is per site: pass `site` to see another site's library. An empty library gives []. Use it to reuse an existing image: an image field stores the asset's documentId, set with set_field. To add a new file use upload_asset (URL, base64 or stock photo) or create_upload_link (files on your machine).",

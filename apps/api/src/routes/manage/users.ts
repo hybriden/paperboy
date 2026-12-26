@@ -16,10 +16,6 @@ import { accessCtxOf, requireCsrf, requirePermission, userOf } from "../../secur
 export function registerUserRoutes(appBase: FastifyInstance): void {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
 
-  /* ------------------------------- users -------------------------------- */
-  // Every-site Admins manage every user; a one-site Admin (siteuser.manage
-  // without user.manage) only users' roles and sections in the active site —
-  // the db layer draws that line. Their changes go in that site's audit log.
   const userAuditSite = (ctx: AccessContext) => (ctx.permissions.includes("user.manage") ? null : ctx.siteId);
   app.get(
     "/users",

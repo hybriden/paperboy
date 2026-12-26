@@ -6,13 +6,6 @@ import { Badge } from "../../ui/badge.js";
 import { useToast } from "../../ui/toast.js";
 import { PanelShell } from "./PanelShell.js";
 
-/* ---------------------------- MCP connections ----------------------------- */
-/**
- * Connections made by signing an MCP client in with OAuth. Everyone sees their
- * own (and can cut them off); a user manager sees everyone's. Revoking is
- * immediate: the MCP server checks the connection on every request.
- */
-/** OAuth connections: your own, or (`everyone`, user managers) every user's. */
 export function McpConnectionsPanel({ everyone = false }: { everyone?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -27,7 +20,6 @@ export function McpConnectionsPanel({ everyone = false }: { everyone?: boolean }
     },
     onError: (e) => toast.error("Couldn’t disconnect", (e).message),
   });
-  // The API returns everyone's to a user manager; the personal view keeps only yours.
   const active = (grants.data ?? []).filter((g) => !g.revokedAt && (everyone || g.userId === user.id));
   return (
     <PanelShell

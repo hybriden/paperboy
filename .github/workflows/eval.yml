@@ -1,19 +1,5 @@
 name: MCP Eval
 
-# Outcome-invariant eval: drives the MCP server through realistic editorial
-# SCENARIOS (blog post, article under a list page, a Norwegian article) and
-# asserts OUTCOME INVARIANTS on every document produced — reachable, real name,
-# published, visible-where-meant (type === parent listedType), complete, right
-# language branch. Each production incident this project hit maps to one of
-# those checks, so the net catches the NEXT one before a human does.
-#
-# TWO DRIVERS, by trigger — so the push gate is FREE and deterministic:
-#   • push / PR → --mock: a deterministic scripted driver (real MCP tool calls,
-#     NO model, NO API key, NO cost). This is the proactive gate. The invariant
-#     net is identical, so it catches every SYSTEM regression.
-#   • schedule / manual → real model (paid Anthropic API): tests tool-description
-#     drift, which only a real model can. Skips green if no key is configured.
-
 on:
   push:
     branches: [main]
@@ -23,20 +9,15 @@ on:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
   workflow_dispatch:
 
-# A scheduled run must never block or accumulate behind a newer one (e.g. a
-# hung real-model run holding the ref while Monday 06:00 fires again). Keyed by
-# event as well: a push to main must not cancel the Monday real-model run.
+# Why: The group includes the event so that a push to main cannot cancel the scheduled real-model run.
 concurrency:
   group: eval-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Least privilege: the eval only reads the repo (it drives the MCP server, asserts
-# invariants); it never writes back. Don't inherit a write-capable default token.
+# Why: The eval never writes back, so it must not inherit a write-capable default token.
 permissions:
   contents: read
 
-# GitHub forces JS actions onto Node 24 from 2026-06-16; opt in early so a
-# breakage is discovered while it's still a choice (revert this env to roll back).
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
@@ -44,8 +25,6 @@ jobs:
   eval:
     name: MCP outcome-invariant eval
     runs-on: ubuntu-latest
-    # The real-model driver is also paid — a hung scenario must not ride a
-    # runner (and an API session) out to GitHub's 360-minute default.
     timeout-minutes: 30
 
     services:
@@ -68,9 +47,6 @@ jobs:
       EVAL_MODEL: claude-haiku-4-5-20251001
 
     steps:
-      # Decide the driver from the trigger. push/PR → mock (free, always runs).
-      # schedule/manual → real model, but only if the API key is configured
-      # (else skip green so forks / unconfigured repos don't show red).
       - name: Decide driver
         id: mode
         env:
@@ -94,7 +70,6 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.mode.outputs.run == 'true'
-        # version comes from "packageManager" in package.json
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.mode.outputs.run == 'true'
@@ -108,8 +83,6 @@ jobs:
 
       - name: Seed the eval database
         if: steps.mode.outputs.run == 'true'
-        # Values mirror apps/api/test/helpers.ts so the eval can log in as the
-        # seed admin (MCP_EMAIL/MCP_PASSWORD default to these).
         env:
           SEED_ADMIN_EMAIL: admin@paperboy.test
           SEED_ADMIN_PASSWORD: Admin!Passw0rd
@@ -123,7 +96,6 @@ jobs:
 
       - name: Run the MCP eval (real model)
         if: steps.mode.outputs.run == 'true' && steps.mode.outputs.mode == 'real'
-        # A stuck scenario (model/API wedged) must fail, not hang.
         timeout-minutes: 25
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

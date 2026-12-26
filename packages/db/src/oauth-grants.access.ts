@@ -7,8 +7,6 @@ import { assertClientAuthenticated, getClient, OAUTH_ACCESS_TTL_S, OAuthError, s
 import { oauthCode, oauthGrant } from "./schema.js";
 import type { AccessContext } from "./scope.js";
 
-/* -------------------------------- tokens -------------------------------- */
-
 export interface TokenResponse {
   access_token: string;
   token_type: "Bearer";
@@ -64,8 +62,7 @@ export async function exchangeAuthorizationCode(
     const row = (await tx.select().from(oauthCode).where(eq(oauthCode.codeHash, sha256(code))).for("update").limit(1))[0];
     if (!row || row.clientId !== input.clientId) return { error: "The authorization code is invalid" };
     if (row.usedAt) {
-      // A replayed code: whoever holds it now may have stolen it. Revoke what the
-      // first exchange issued (RFC 6749 §4.1.2).
+      // Why: A replayed code may be stolen, so what its first exchange issued is revoked (RFC 6749 section 4.1.2).
       if (row.grantId) await tx.update(oauthGrant).set({ revokedAt: new Date() }).where(eq(oauthGrant.id, row.grantId));
       return { error: "The authorization code was already used" };
     }
@@ -84,7 +81,6 @@ export async function exchangeAuthorizationCode(
   return outcome.tokens;
 }
 
-/** Rotate a grant's tokens. The presented refresh token is spent either way. */
 export async function refreshOAuthToken(
   db: Database,
   input: { refreshToken?: string; clientId?: string; clientSecret?: string; resource?: string },
@@ -101,8 +97,7 @@ export async function refreshOAuthToken(
   if (!client) throw new OAuthError("invalid_grant", "The client no longer exists");
   assertClientAuthenticated(client, input.clientSecret);
   const t = fresh();
-  // Matching on the OLD hash makes rotation atomic: two concurrent refreshes with
-  // the same token can't both succeed.
+  // Why: Matching on the old hash makes rotation atomic, so two refreshes with the same token cannot both succeed.
   const rotated = await db
     .update(oauthGrant)
     .set(t.columns)
@@ -116,7 +111,6 @@ export async function revokeUserGrants(db: Database, userId: string): Promise<vo
   await db.update(oauthGrant).set({ revokedAt: new Date() }).where(and(eq(oauthGrant.userId, userId), isNull(oauthGrant.revokedAt)));
 }
 
-/** RFC 7009: revoke by access or refresh token. Unknown tokens are not an error. */
 export async function revokeOAuthToken(db: Database, token: string): Promise<void> {
   const h = sha256(token);
   await db
@@ -125,11 +119,6 @@ export async function revokeOAuthToken(db: Database, token: string): Promise<voi
     .where(and(or(eq(oauthGrant.accessTokenHash, h), eq(oauthGrant.refreshTokenHash, h)), isNull(oauthGrant.revokedAt)));
 }
 
-/**
- * Authenticate an OAuth access token presented to the MCP server → the user it
- * acts as and the site it is confined to (null = every site), or null. Shaped
- * like verifyMcpToken so the MCP handles both credentials the same way.
- */
 export async function verifyOAuthAccessToken(
   db: Database,
   token: string,
@@ -148,7 +137,6 @@ export async function verifyOAuthAccessToken(
   return { userId: grant.userId, siteId: grant.siteId, grantId: grant.id };
 }
 
-/** Revoke a connection — your own, or anyone's with user.manage. Immediate. */
 export async function revokeOAuthGrant(db: Database, ctx: AccessContext, id: number): Promise<void> {
   const everyone = ctx.permissions.includes("user.manage");
   const updated = await db

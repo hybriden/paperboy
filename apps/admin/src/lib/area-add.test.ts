@@ -2,10 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { ContentTypeDef, FieldDef } from "@paperboy/shared";
 import { allowedBlockTypesFor } from "./area-add.js";
 
-// One home for "which block types can this area accept" — the sidebar
-// ContentArea palette and the on-page add-block overlay must agree, or the
-// preview offers a block the write chokepoint then rejects.
-
 const t = (name: string, over: Partial<ContentTypeDef> = {}): ContentTypeDef =>
   ({ name, displayName: name, kind: "block", fields: [], ...over }) as ContentTypeDef;
 
@@ -41,9 +37,6 @@ describe("allowedBlockTypesFor", () => {
     expect(allowedBlockTypesFor(area(["FormTextField"]), TYPES).map((x) => x.name)).toEqual(["FormTextField"]);
   });
 
-  // A Form placed INLINE is dead: submissions post against a documentId that
-  // only a shared block has. The inline palette must not offer it — the reuse
-  // picker (SharedBlockPicker) is where a Form is added.
   it("never offers a Form inline, with or without an allow-list", () => {
     expect(allowedBlockTypesFor(area([]), TYPES).map((x) => x.name)).not.toContain("Form");
     expect(allowedBlockTypesFor(area(["Form", "TextBlock"]), TYPES).map((x) => x.name)).toEqual(["TextBlock"]);

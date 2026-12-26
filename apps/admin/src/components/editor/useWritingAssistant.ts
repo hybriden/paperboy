@@ -8,7 +8,6 @@ import type { DocumentForm } from "./useDocumentForm.js";
 
 export type WritingAssistant = ReturnType<typeof useWritingAssistant>;
 
-// ----- AI editorial assistant (SEO meta generation from the page content) -----
 export function useWritingAssistant({ type, doc, canEdit }: { type: ContentTypeDef | undefined; doc: DocumentForm; canEdit: boolean }) {
   const toast = useToast();
   const hasField = (name: string) => Boolean(type?.fields.some((f) => f.name === name));

@@ -1,11 +1,3 @@
-/**
- * Skeleton — a shimmer placeholder for first-load states, replacing bare
- * spinners and "Loading…" text. `animate-pulse` is automatically calmed by the
- * global prefers-reduced-motion rule in index.css.
- *
- * - Skeleton: one block; size it via className (e.g. `h-7 w-32`).
- * - SkeletonRows: a stack of list-row placeholders for tables/lists.
- */
 export function Skeleton({ className = "" }: { className?: string }) {
   return <div aria-hidden className={`animate-pulse rounded bg-line/50 ${className}`} />;
 }
