@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { createDb, decryptSecret, encryptSecret, getAccessContext, getStoredAiConfig, setAiConfig, setStockConfig } from "@paperboy/db";
+import { createDb, decryptSecret, encryptSecret, getAccessContext, getStoredAiConfig, getStoredMailSettings, setAiConfig, setMailSettings, setStockConfig } from "@paperboy/db";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, TEST_DB, setupApi } from "./helpers.js";
 
@@ -12,6 +12,7 @@ const TOTP_PLAIN = "JBSWY3DPEHPK3PXP";
 const LEGACY_PLAIN = "LEGACYSEEDABCDEF";
 const AI_PLAIN = "sk-ant-rekey-test";
 const STOCK_PLAIN = "unsplash-rekey-test";
+const MAIL_PLAIN = "smtp-rekey-test";
 
 function legacyCipher(plain: string, secret: string): string {
   const iv = randomBytes(12);
@@ -49,6 +50,7 @@ describe("rekey-mfa-secret script", () => {
     const ctx = await getAccessContext(raw.db, adminId);
     await setAiConfig(raw.db, ctx, { apiKey: AI_PLAIN });
     await setStockConfig(raw.db, ctx, { apiKey: STOCK_PLAIN });
+    await setMailSettings(raw.db, ctx, { provider: "smtp", from: "cms@example.com", smtpHost: "smtp.example.com", smtpUser: "cms", secret: MAIL_PLAIN });
   });
   afterEach(() => {
     if (savedMfa === undefined) delete process.env.MFA_SECRET;
@@ -68,7 +70,7 @@ describe("rekey-mfa-secret script", () => {
     const before = await totpRow(adminId);
     const { code, out } = await runScript(false);
     expect(code, out).toBe(0);
-    expect(out).toMatch(/4 value\(s\) decrypted cleanly/);
+    expect(out).toMatch(/5 value\(s\) decrypted cleanly/);
     expect(out).toMatch(/DRY RUN/);
     expect(await totpRow(adminId)).toBe(before);
   });
@@ -76,7 +78,7 @@ describe("rekey-mfa-secret script", () => {
   it("--commit re-keys v2 AND legacy rows to NEW, always as v2", async () => {
     const { code, out } = await runScript(true);
     expect(code, out).toBe(0);
-    expect(out).toMatch(/Re-keyed and verified 4 value\(s\)/);
+    expect(out).toMatch(/Re-keyed and verified 5 value\(s\)/);
 
     process.env.MFA_SECRET = NEW;
     const adminRow = await totpRow(adminId);
@@ -86,6 +88,7 @@ describe("rekey-mfa-secret script", () => {
     expect(decryptSecret(adminRow, "totp")).toBe(TOTP_PLAIN);
     expect(decryptSecret(editorRow, "totp")).toBe(LEGACY_PLAIN);
     expect((await getStoredAiConfig(raw.db)).apiKey).toBe(AI_PLAIN);
+    expect((await getStoredMailSettings(raw.db)).secret).toBe(MAIL_PLAIN);
     const [stock] = (await raw.sql`SELECT value FROM site_setting WHERE key = 'stockImageProvider'`) as unknown as { value: { apiKey: { cipher: string } } }[];
     expect(stock.value.apiKey.cipher.startsWith("v2:stock.key:")).toBe(true);
     expect(decryptSecret(stock.value.apiKey.cipher, "stock.key")).toBe(STOCK_PLAIN);

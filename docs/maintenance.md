@@ -3,13 +3,12 @@
 Reasons and limits that need more than the one `Why:` line the code allows. Deploy rules are in [CLAUDE.md](../CLAUDE.md).
 
 ## Rotating MFA_SECRET
-- The key (`MFA_SECRET`, else `SESSION_SECRET`) encrypts TOTP secrets and the stored AI and stock image keys. Changing it without re-keying makes them unreadable, and 2FA users are locked out.
+- The key (`MFA_SECRET`, else `SESSION_SECRET`) encrypts TOTP secrets and the stored AI key, stock image key and mail secret. Changing it without re-keying makes them unreadable, and 2FA users are locked out.
 - Take a backup first (`ops/backup.sh`). Then do a dry run, which writes nothing:
   `DATABASE_URL=… OLD_MFA_SECRET=… NEW_MFA_SECRET=… node scripts/rekey-mfa-secret.mjs`
 - Run it again with `--commit`. A wrong old secret fails before anything is written, and all writes are in one transaction.
 - Set `MFA_SECRET` to the new value and recreate the `api` and `mcp` containers with `--no-deps`.
 - If `MFA_SECRET` was unset and only `SESSION_SECRET` is to change, set `MFA_SECRET` to the old `SESSION_SECRET` instead.
-- The script does NOT cover the mail secret (SMTP password or Resend key, Settings → Email), which uses the same key. Enter it again after the rotation, or extend the script.
 
 ## Secrets encrypted before purposes were added
 - Values in the form `v2:purpose:…` are bound to one slot (2FA, AI key, stock key, mail secret). Older `iv:tag:ciphertext` values still work but are not bound. Saving the secret again rewrites it as v2.
