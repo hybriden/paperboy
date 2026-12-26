@@ -14,6 +14,13 @@ import { Skeleton } from "./ui/skeleton.js";
 import { useToast } from "./ui/toast.js";
 import { TypePicker } from "./TypePicker.js";
 
+const TAB_LABEL = { blocks: "Shared blocks", globals: "Globals", media: "Media" };
+
+function emptyBlocksText(blockKind: "all" | "forms" | "blocks", folderId: string | null): string {
+  if (blockKind === "forms") return "No forms here yet.";
+  return folderId ? "This folder is empty. Drag blocks here." : "No shared blocks yet.";
+}
+
 /**
  * Assets pane: Shared Blocks (reusable, own lifecycle) + Globals + Media.
  * Local/inline blocks are NOT here — they live inside their page's content area.
@@ -95,7 +102,7 @@ export function AssetPane({
           <button key={t} role="tab" aria-selected={tab === t}
             className={`border-b-2 px-2.5 py-1.5 text-xs font-medium capitalize ${tab === t ? "border-accent text-accent-700" : "border-transparent text-muted hover:text-fg"}`}
             onClick={() => setTab(t)}>
-            {t === "blocks" ? "Shared blocks" : t === "globals" ? "Globals" : "Media"}
+            {TAB_LABEL[t]}
           </button>
         ))}
       </div>
@@ -129,13 +136,7 @@ export function AssetPane({
             <FolderNav kind="block" currentFolderId={folderId} onNavigate={setFolderId} onMoveItem={(id, target) => move.mutate({ id, folderId: target })} />
             {blocks.isLoading && [0, 1].map((i) => <Skeleton key={i} className="mb-1 h-9" />)}
             {visibleBlocks?.length === 0 && (
-              <EmptyState className="py-6">
-                {blockKind === "forms"
-                  ? "No forms here yet."
-                  : folderId
-                    ? "This folder is empty. Drag blocks here."
-                    : "No shared blocks yet."}
-              </EmptyState>
+              <EmptyState className="py-6">{emptyBlocksText(blockKind, folderId)}</EmptyState>
             )}
             {visibleBlocks?.map((b) => {
               const loc = Object.values(b.locales)[0];

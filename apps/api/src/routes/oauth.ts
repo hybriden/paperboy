@@ -16,7 +16,7 @@ import { trimTrailingSlashes } from "@paperboy/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { requireAuth, requireCsrf } from "../security.js";
+import { accessCtxOf, requireAuth, requireCsrf, userOf } from "../security.js";
 
 /**
  * OAuth 2.1 for the remote MCP server (the MCP authorization spec). The API is
@@ -82,9 +82,9 @@ function stringFields(body: unknown): Record<string, string | undefined> {
 /** client_secret_basic (RFC 6749 §2.3.1): form-encoded id and secret, split at the FIRST colon. */
 export function basicCredentials(header: string | undefined): { clientId: string; clientSecret: string } | null {
   // \S+ (base64 has no whitespace) can't overlap \s+, so a near-miss stays linear.
-  const basic = /^Basic\s+(\S+)\s*$/i.exec(header ?? "");
-  if (!basic) return null;
-  const pair = Buffer.from(basic[1]!, "base64").toString("utf8");
+  const encoded = /^Basic\s+(\S+)\s*$/i.exec(header ?? "")?.[1];
+  if (!encoded) return null;
+  const pair = Buffer.from(encoded, "base64").toString("utf8");
   const at = pair.indexOf(":");
   try {
     return { clientId: decodeURIComponent(at < 0 ? pair : pair.slice(0, at)), clientSecret: decodeURIComponent(at < 0 ? "" : pair.slice(at + 1)) };
@@ -114,7 +114,7 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
 
   // The token and revocation endpoints are form-encoded (RFC 6749 §4.1.3).
   app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => {
-    done(null, Object.fromEntries(new URLSearchParams(body as string)));
+    done(null, Object.fromEntries(new URLSearchParams(body.toString())));
   });
 
   const metadata = {
@@ -159,7 +159,7 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
     { schema: { hide: true }, config: { ...open, rateLimit: { max: 20, timeWindow: "1 minute" } } },
     async (req, reply) => {
       openCors(reply);
-      const raw = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const raw: Record<string, unknown> = req.body && typeof req.body === "object" ? { ...req.body } : {};
       const body = stringFields(raw);
       try {
         for (const key of ["client_name", "token_endpoint_auth_method"]) {
@@ -236,8 +236,8 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
         if (v.redirectError) {
           return { errorRedirect: clientRedirect(v.redirectUri, { error: v.redirectError.error, error_description: v.redirectError.description, state: q.state }) };
         }
-        const { sites, allSitesAllowed } = await sitesForConsent(app.db, req.user!.id);
-        return { client: { name: v.clientName, redirectUri: v.redirectUri }, sites, allSitesAllowed, activeSiteId: req.accessCtx!.siteId };
+        const { sites, allSitesAllowed } = await sitesForConsent(app.db, userOf(req).id);
+        return { client: { name: v.clientName, redirectUri: v.redirectUri }, sites, allSitesAllowed, activeSiteId: accessCtxOf(req).siteId };
       } catch (err) {
         return sendOAuthError(reply, err);
       }
@@ -264,16 +264,17 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
         if (!body.approve) {
           return { redirectTo: clientRedirect(v.redirectUri, { error: "access_denied", state: body.state }) };
         }
+        if (!body.code_challenge) throw new OAuthError("invalid_request", "code_challenge is required");
         const code = await createAuthorizationCode(app.db, {
           clientId: v.clientId,
-          userId: req.user!.id,
+          userId: userOf(req).id,
           siteId: body.siteId,
           redirectUri: v.redirectUri,
-          codeChallenge: body.code_challenge!,
+          codeChallenge: body.code_challenge,
           resource: v.resource,
         });
         await audit(app.db, {
-          actorUserId: req.user!.id,
+          actorUserId: userOf(req).id,
           action: "mcp.oauth.authorize",
           ip: req.ip,
           detail: { client: v.clientName, clientId: v.clientId, siteId: body.siteId },
@@ -290,15 +291,15 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
   app.get(
     "/api/v1/manage/oauth-grants",
     { preHandler: requireAuth, schema: { tags: ["oauth"], summary: "List MCP connections made through OAuth (yours; everyone's with user.manage)" } },
-    async (req) => listOAuthGrants(app.db, req.accessCtx!),
+    async (req) => listOAuthGrants(app.db, accessCtxOf(req)),
   );
   app.post(
     "/api/v1/manage/oauth-grants/:id/revoke",
     { preHandler: requireCsrf, schema: { tags: ["oauth"], summary: "Revoke an MCP connection (takes effect immediately)", params: z.object({ id: z.coerce.number().int() }) } },
     async (req) => {
       const { id } = req.params;
-      await revokeOAuthGrant(app.db, req.accessCtx!, id);
-      await audit(app.db, { actorUserId: req.user!.id, action: "mcp.oauth.revoke", ip: req.ip, detail: { grantId: id } });
+      await revokeOAuthGrant(app.db, accessCtxOf(req), id);
+      await audit(app.db, { actorUserId: userOf(req).id, action: "mcp.oauth.revoke", ip: req.ip, detail: { grantId: id } });
       return { ok: true };
     },
   );

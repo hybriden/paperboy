@@ -66,19 +66,15 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   ].filter((c) => match(c.label));
 
   const hitCount = gotos.length + themes.length + contentItems.length;
+  const hitText = search.isLoading ? "searching…" : `${hitCount} ${hitCount === 1 ? "hit" : "hits"}`;
 
   // cmdk doesn't re-select when async results replace the list (shouldFilter is
   // off), which leaves Enter dead after typing — keep the first hit armed.
-  const firstGoto = gotos[0];
-  const firstTheme = themes[0];
-  const firstContent = contentItems[0];
-  const firstValue = firstGoto
-    ? `go ${firstGoto.label}`
-    : firstTheme
-      ? `theme ${firstTheme.label}`
-      : firstContent
-        ? `content ${firstContent.documentId}`
-        : "";
+  const [firstValue = ""] = [
+    ...gotos.map((c) => `go ${c.label}`),
+    ...themes.map((c) => `theme ${c.label}`),
+    ...contentItems.map((n) => `content ${n.documentId}`),
+  ];
   // Highlight the first row whenever the result set changes, leaving arrow-key
   // selection alone in between. During render for the same reason as above.
   const resultsKey = `${debounced}\u0000${firstValue}`;
@@ -188,7 +184,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                 </span>
               </div>
               <span className="tnum font-mono text-[11px] text-muted">
-                {searching ? (search.isLoading ? "searching…" : `${hitCount} ${hitCount === 1 ? "hit" : "hits"}`) : "Paperboy index"}
+                {searching ? hitText : "Paperboy index"}
               </span>
             </div>
           </Command>

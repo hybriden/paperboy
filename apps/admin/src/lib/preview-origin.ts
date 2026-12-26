@@ -12,6 +12,7 @@
  * (which would leak draft content to whatever the iframe has navigated to — an
  * editor clicking an external link inside the preview is enough).
  */
+import { isRecord } from "./narrow.js";
 
 /**
  * Grace period on the preview token. The frontend REJECTS an expired token and
@@ -102,6 +103,5 @@ export function isFromPreviewFrame(e: InboundMessage, previewUrl: string | null 
  */
 export function isPreviewActivity(e: InboundMessage, previewUrl: string | null | undefined, frameWindow: Window | null | undefined, data: unknown): boolean {
   if (!isFromPreviewFrame(e, previewUrl, frameWindow)) return false;
-  const type = (data as { type?: unknown } | null | undefined)?.type;
-  return typeof type === "string" && type.startsWith("paperboy:");
+  return isRecord(data) && typeof data.type === "string" && data.type.startsWith("paperboy:");
 }

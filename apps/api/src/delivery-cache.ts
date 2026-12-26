@@ -1,5 +1,6 @@
 import { onDeliveryChange } from "@paperboy/db";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { deliverySiteOf } from "./security.js";
 
 /**
  * Published delivery responses, kept in memory per site and URL. A page view
@@ -50,7 +51,7 @@ export function createDeliveryCache() {
         entries.clear();
         generation = now;
       }
-      const key = `${req.deliverySiteId}\n${req.url}`;
+      const key = `${deliverySiteOf(req)}\n${req.url}`;
       const hit = entries.get(key);
       if (hit && Date.now() - hit.at < TTL_MS) {
         reply.headers(hit.headers).code(hit.status);
@@ -73,7 +74,10 @@ export function createDeliveryCache() {
       const p = pending.get(req);
       pending.delete(req);
       if (!p || p.generation !== generation || (reply.statusCode !== 200 && reply.statusCode !== 404)) return;
-      if (entries.size >= MAX_ENTRIES) entries.delete(entries.keys().next().value!);
+      if (entries.size >= MAX_ENTRIES) {
+        const oldest = entries.keys().next();
+        if (!oldest.done) entries.delete(oldest.value);
+      }
       const headers: Record<string, string> = {};
       for (const h of KEPT_HEADERS) {
         const v = reply.getHeader(h);

@@ -116,9 +116,9 @@ export async function verifySitePreviewToken(
   site: string,
   now: number = Date.now(),
 ): Promise<boolean> {
-  if (!site || !siteProof || !(await verifyPreviewToken(secret, token, now))) return false;
+  if (!site || !siteProof || !token || !(await verifyPreviewToken(secret, token, now))) return false;
   const dot = siteProof.lastIndexOf(".");
   if (dot <= 0 || siteProof.slice(0, dot) !== site) return false;
-  const exp = token!.slice(0, token!.indexOf("."));
+  const exp = token.slice(0, token.indexOf("."));
   return constantTimeEqual(await hmacHex(secret, `site.${exp}.${site}`), siteProof.slice(dot + 1));
 }

@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { type AiConfig, type AiProvider, type AiReasoningEffort, AI_REASONING_EFFORTS, DEFAULT_AI_MODELS, DEFAULT_OPENAI_BASE_URL, LocalePrefix, SeoFilesConfig, parseSeoFilesConfig, trimTrailingSlashes } from "@paperboy/shared";
+import { AI_PROVIDERS, type AiConfig, type AiProvider, type AiReasoningEffort, AI_REASONING_EFFORTS, DEFAULT_AI_MODELS, DEFAULT_OPENAI_BASE_URL, LocalePrefix, SeoFilesConfig, parseSeoFilesConfig, trimTrailingSlashes } from "@paperboy/shared";
 import type { Database } from "./client.js";
 import { Errors } from "./errors.js";
+import { isRecord, oneOf } from "./narrow.js";
 import { type AccessContext, loadAuthorized, requirePermission } from "./scope.js";
 import { contentItem, site, siteSetting } from "./schema.js";
 import { decryptSecret, encryptSecret } from "./totp.js";
@@ -21,9 +22,9 @@ const AI_PROVIDER_KEY = "aiProvider";
 const AI_BASE_URL_KEY = "aiBaseUrl";
 const AI_REASONING_KEY = "aiReasoningEffort";
 
-export async function getSetting<T>(db: Database, key: string): Promise<T | null> {
+export async function getSetting(db: Database, key: string): Promise<unknown> {
   const rows = await db.select().from(siteSetting).where(eq(siteSetting.key, key)).limit(1);
-  return rows[0] ? (rows[0].value as T) : null;
+  return rows[0]?.value ?? null;
 }
 
 export async function putSetting(db: Database, key: string, value: unknown): Promise<void> {
@@ -32,6 +33,20 @@ export async function putSetting(db: Database, key: string, value: unknown): Pro
     .values({ key, value: value, updatedAt: new Date() })
     .onConflictDoUpdate({ target: siteSetting.key, set: { value: value, updatedAt: new Date() } });
 }
+
+async function deleteSetting(db: Database, key: string): Promise<void> {
+  await db.delete(siteSetting).where(eq(siteSetting.key, key));
+}
+
+const putOrDelete = (db: Database, key: string, value: Record<string, unknown> | null): Promise<void> =>
+  value ? putSetting(db, key, value) : deleteSetting(db, key);
+
+async function getSettingField(db: Database, key: string, field: string): Promise<unknown> {
+  const value = await getSetting(db, key);
+  return isRecord(value) ? value[field] : undefined;
+}
+
+const nonEmpty = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 
 /** The documentId of the page served at "/" for a site (or null if unset). */
 export async function getStartPageId(db: Database, siteId: string): Promise<string | null> {
@@ -66,6 +81,25 @@ export async function setPreviewBaseUrl(db: Database, ctx: AccessContext, url: s
   await db.update(site).set({ previewBaseUrl: trimmed || null }).where(eq(site.id, ctx.siteId));
 }
 
+const FILE_KEYS = ["robotsExtra", "llmsSummary", "llmsOverride", "securityContact", "securityPolicyUrl", "securityLanguages"] as const;
+type SiteFilesInput = { indexNow?: boolean } & { [K in Exclude<keyof SeoFilesConfig, "indexNowKey">]?: string | null };
+
+function nextSeoFiles(current: unknown, input: SiteFilesInput): SeoFilesConfig {
+  const { indexNowKey, ...files } = parseSeoFilesConfig(current);
+  for (const k of FILE_KEYS) {
+    const v = input[k];
+    if (v !== undefined) files[k] = v?.trim() || undefined;
+  }
+  if (files.securityContact && !files.securityContact.includes("@") && !/^(mailto:|https:)/i.test(files.securityContact)) {
+    throw Errors.badRequest(
+      'security.txt Contact must be an email, a mailto: URI or an https:// URL (RFC 9116). Example: "security@example.com"',
+    );
+  }
+  // The key is ours to mint: switching on keeps an existing one, so the hosted file stays valid.
+  const key = input.indexNow === true ? (indexNowKey ?? randomBytes(16).toString("hex")) : indexNowKey;
+  return SeoFilesConfig.parse(input.indexNow === false ? files : { ...files, indexNowKey: key }); // max lengths enforced, self-teaching 422 on violation
+}
+
 /**
  * Per-site public-files config (Settings → General): the canonical PUBLIC origin
  * (absolute URLs in sitemap/robots/llms — distinct from the preview URL, which
@@ -76,7 +110,7 @@ export async function setPreviewBaseUrl(db: Database, ctx: AccessContext, url: s
 export async function setSiteFilesConfig(
   db: Database,
   ctx: AccessContext,
-  input: { canonicalBaseUrl?: string | null; localePrefix?: LocalePrefix; indexNow?: boolean } & { [K in Exclude<keyof SeoFilesConfig, "indexNowKey">]?: string | null },
+  input: { canonicalBaseUrl?: string | null; localePrefix?: LocalePrefix } & SiteFilesInput,
 ): Promise<void> {
   requirePermission(ctx, "site.manage");
   const rows = await db.select().from(site).where(eq(site.id, ctx.siteId)).limit(1);
@@ -91,26 +125,7 @@ export async function setSiteFilesConfig(
   }
   // How the frontend spells locales in URLs — sitemap/llms URLs and redirect paths follow it.
   if (input.localePrefix !== undefined) patch.localePrefix = LocalePrefix.parse(input.localePrefix);
-  const fileKeys = ["robotsExtra", "llmsSummary", "llmsOverride", "securityContact", "securityPolicyUrl", "securityLanguages"] as const;
-  if (fileKeys.some((k) => input[k] !== undefined) || input.indexNow !== undefined) {
-    const files: Record<string, string> = { ...parseSeoFilesConfig(rows[0].seoFiles) };
-    // The key is ours to mint: switching on keeps an existing one, so the hosted file stays valid.
-    if (input.indexNow === true) files.indexNowKey ??= randomBytes(16).toString("hex");
-    if (input.indexNow === false) delete files.indexNowKey;
-    for (const k of fileKeys) {
-      const v = input[k];
-      if (v === undefined) continue;
-      const trimmed = v?.trim() ?? "";
-      if (trimmed) files[k] = trimmed;
-      else delete files[k];
-    }
-    if (files.securityContact && !files.securityContact.includes("@") && !/^(mailto:|https:)/i.test(files.securityContact)) {
-      throw Errors.badRequest(
-        'security.txt Contact must be an email, a mailto: URI or an https:// URL (RFC 9116). Example: "security@example.com"',
-      );
-    }
-    patch.seoFiles = SeoFilesConfig.parse(files); // max lengths enforced, self-teaching 422 on violation
-  }
+  if (FILE_KEYS.some((k) => input[k] !== undefined) || input.indexNow !== undefined) patch.seoFiles = nextSeoFiles(rows[0].seoFiles, input);
   if (Object.keys(patch).length) {
     await db.update(site).set(patch).where(eq(site.id, ctx.siteId));
     announceDeliveryChange(db, ctx.siteId, "site-settings");
@@ -138,8 +153,7 @@ const AGENT_REVIEW_KEY = "agentReview";
 
 /** Whether agent (MCP) drafts must be human-approved before an AGENT may publish them. */
 export async function getAgentReviewRequired(db: Database): Promise<boolean> {
-  const v = await getSetting<{ required: boolean }>(db, AGENT_REVIEW_KEY);
-  return v?.required ?? false;
+  return (await getSettingField(db, AGENT_REVIEW_KEY, "required")) === true;
 }
 
 /** Toggle the agent-review publish gate (Admin only; default off). */
@@ -169,22 +183,39 @@ export interface StoredAiConfig {
  * rotated) is unusable, and the status says so rather than "not configured".
  */
 export async function getStoredAiConfig(db: Database): Promise<StoredAiConfig> {
-  const keyRow = await getSetting<{ cipher: string; provider?: AiProvider }>(db, AI_API_KEY);
+  const stored = await getSetting(db, AI_API_KEY);
+  const keyRow = isRecord(stored) ? stored : {};
+  const cipher = nonEmpty(keyRow.cipher);
   let apiKey: string | null = null;
   let undecryptable = false;
-  if (keyRow?.cipher) {
+  if (cipher) {
     try {
-      apiKey = decryptSecret(keyRow.cipher, "ai.key");
+      apiKey = decryptSecret(cipher, "ai.key");
     } catch {
       undecryptable = true;
     }
   }
-  const provider = (await getSetting<{ provider: AiProvider }>(db, AI_PROVIDER_KEY))?.provider ?? null;
-  const model = (await getSetting<{ model: string }>(db, AI_MODEL_KEY))?.model ?? null;
-  const baseUrl = (await getSetting<{ url: string }>(db, AI_BASE_URL_KEY))?.url ?? null;
-  const reasoningEffort = (await getSetting<{ effort: AiReasoningEffort }>(db, AI_REASONING_KEY))?.effort ?? null;
+  const provider = oneOf(AI_PROVIDERS, await getSettingField(db, AI_PROVIDER_KEY, "provider"));
+  const model = nonEmpty(await getSettingField(db, AI_MODEL_KEY, "model"));
+  const baseUrl = nonEmpty(await getSettingField(db, AI_BASE_URL_KEY, "url"));
+  const reasoningEffort = oneOf(AI_REASONING_EFFORTS, await getSettingField(db, AI_REASONING_KEY, "effort"));
   // Keys stored before providers existed are Anthropic keys by definition.
-  return { provider, apiKey, keyProvider: apiKey ? (keyRow?.provider ?? "anthropic") : null, model, baseUrl, reasoningEffort, undecryptable };
+  const savedUnder = keyRow.provider === undefined ? "anthropic" : oneOf(AI_PROVIDERS, keyRow.provider);
+  return { provider, apiKey, keyProvider: apiKey ? savedUnder : null, model, baseUrl, reasoningEffort, undecryptable };
+}
+
+function parseAiBaseUrl(input: string | null | undefined): string {
+  const url = trimTrailingSlashes(input?.trim() ?? "");
+  if (url && !/^https?:\/\/[^\s]+$/i.test(url)) {
+    throw Errors.badRequest('AI base URL must be a full http(s):// URL, e.g. "https://api.openai.com/v1" or "http://localhost:11434/v1"');
+  }
+  return url;
+}
+
+function assertReasoningEffort(effort: AiReasoningEffort | null | undefined): void {
+  if (effort && !AI_REASONING_EFFORTS.includes(effort)) {
+    throw Errors.badRequest(`Reasoning effort must be one of: ${AI_REASONING_EFFORTS.join(", ")} (or null for the provider default)`);
+  }
 }
 
 /**
@@ -205,46 +236,32 @@ export async function setAiConfig(
   // Validate everything BEFORE the first write. The key used to be stored and
   // the base URL refused afterwards: a 400, but the new key was already saved,
   // bound to the OLD endpoint, and the next call sent it there.
-  const url = trimTrailingSlashes(input.baseUrl?.trim() ?? "");
-  if (url && !/^https?:\/\/[^\s]+$/i.test(url)) {
-    throw Errors.badRequest('AI base URL must be a full http(s):// URL, e.g. "https://api.openai.com/v1" or "http://localhost:11434/v1"');
-  }
+  const url = parseAiBaseUrl(input.baseUrl);
   const effort = input.reasoningEffort;
-  if (effort && !AI_REASONING_EFFORTS.includes(effort)) {
-    throw Errors.badRequest(`Reasoning effort must be one of: ${AI_REASONING_EFFORTS.join(", ")} (or null for the provider default)`);
-  }
+  assertReasoningEffort(effort);
   const stored = await getStoredAiConfig(db);
   const provider = input.provider ?? stored.provider ?? "anthropic";
+  const keepsStoredKey = !!stored.apiKey && input.apiKey === undefined;
   if (input.provider !== undefined) {
     await putSetting(db, AI_PROVIDER_KEY, { provider: input.provider });
-    if (stored.apiKey && stored.keyProvider !== input.provider && input.apiKey === undefined) {
-      await db.delete(siteSetting).where(eq(siteSetting.key, AI_API_KEY));
-    }
+    if (keepsStoredKey && stored.keyProvider !== input.provider) await deleteSetting(db, AI_API_KEY);
   }
   if (input.apiKey !== undefined) {
     const key = input.apiKey?.trim();
-    if (key) await putSetting(db, AI_API_KEY, { cipher: encryptSecret(key, "ai.key"), provider });
-    else await db.delete(siteSetting).where(eq(siteSetting.key, AI_API_KEY));
+    await putOrDelete(db, AI_API_KEY, key ? { cipher: encryptSecret(key, "ai.key"), provider } : null);
   }
   if (input.model !== undefined) {
     const model = input.model?.trim();
-    if (model) await putSetting(db, AI_MODEL_KEY, { model });
-    else await db.delete(siteSetting).where(eq(siteSetting.key, AI_MODEL_KEY));
+    await putOrDelete(db, AI_MODEL_KEY, model ? { model } : null);
   }
   if (input.baseUrl !== undefined) {
     // The key is bound to its ENDPOINT as well as its provider: moving the
     // base URL without re-entering the key clears it, or the next Test / model
     // list would send the stored key to whatever host was just typed in.
-    if ((url || null) !== stored.baseUrl && stored.apiKey && input.apiKey === undefined) {
-      await db.delete(siteSetting).where(eq(siteSetting.key, AI_API_KEY));
-    }
-    if (url) await putSetting(db, AI_BASE_URL_KEY, { url });
-    else await db.delete(siteSetting).where(eq(siteSetting.key, AI_BASE_URL_KEY));
+    if ((url || null) !== stored.baseUrl && keepsStoredKey) await deleteSetting(db, AI_API_KEY);
+    await putOrDelete(db, AI_BASE_URL_KEY, url ? { url } : null);
   }
-  if (input.reasoningEffort !== undefined) {
-    if (effort) await putSetting(db, AI_REASONING_KEY, { effort });
-    else await db.delete(siteSetting).where(eq(siteSetting.key, AI_REASONING_KEY));
-  }
+  if (effort !== undefined) await putOrDelete(db, AI_REASONING_KEY, effort ? { effort } : null);
 }
 
 /** The env-side AI settings (process.env shaped — both the API and the MCP server pass theirs). */
@@ -261,6 +278,13 @@ export interface ResolvedAiConfig extends AiConfig {
   source: "db" | "env" | "none" | "undecryptable";
 }
 
+function envProviderOf(env: AiEnv): AiProvider | null {
+  const named = oneOf(AI_PROVIDERS, env.AI_PROVIDER);
+  if (named) return named;
+  if (env.ANTHROPIC_API_KEY) return "anthropic";
+  return env.OPENAI_API_KEY ? "openai" : null;
+}
+
 /**
  * Resolve the effective AI config — the ONE place the DB settings and the env
  * fallbacks combine, shared by the API routes and the MCP server.
@@ -275,14 +299,9 @@ export interface ResolvedAiConfig extends AiConfig {
  */
 export async function resolveAiRuntimeConfig(db: Database, env: AiEnv): Promise<ResolvedAiConfig> {
   const stored = await getStoredAiConfig(db);
-  const envProvider: AiProvider | null =
-    env.AI_PROVIDER === "openai" || env.AI_PROVIDER === "anthropic"
-      ? env.AI_PROVIDER
-      : env.ANTHROPIC_API_KEY
-        ? "anthropic"
-        : env.OPENAI_API_KEY
-          ? "openai"
-          : null;
+  // "" counts as unset (compose passes AI_MODEL through even when empty).
+  const modelFor = (provider: AiProvider): string => stored.model || env.AI_MODEL?.trim() || DEFAULT_AI_MODELS[provider];
+  const reasoningEffort = stored.reasoningEffort ?? undefined;
 
   if (stored.apiKey && stored.keyProvider) {
     const provider = stored.keyProvider;
@@ -290,20 +309,20 @@ export async function resolveAiRuntimeConfig(db: Database, env: AiEnv): Promise<
       provider,
       apiKey: stored.apiKey,
       baseUrl: provider === "openai" ? (stored.baseUrl ?? DEFAULT_OPENAI_BASE_URL) : undefined,
-      // "" counts as unset (compose passes AI_MODEL through even when empty).
-      model: stored.model || env.AI_MODEL?.trim() || DEFAULT_AI_MODELS[provider],
-      reasoningEffort: stored.reasoningEffort ?? undefined,
+      model: modelFor(provider),
+      reasoningEffort,
       source: "db",
     };
   }
-  const provider = stored.provider ?? envProvider ?? "anthropic";
+  const provider = stored.provider ?? envProviderOf(env) ?? "anthropic";
+  const missingKeySource = stored.undecryptable ? "undecryptable" : "none";
   const envKey = provider === "openai" ? env.OPENAI_API_KEY : env.ANTHROPIC_API_KEY;
   return {
     provider,
     apiKey: envKey || undefined,
     baseUrl: provider === "openai" ? (trimTrailingSlashes(env.OPENAI_BASE_URL?.trim() ?? "") || DEFAULT_OPENAI_BASE_URL) : undefined,
-    model: stored.model || env.AI_MODEL?.trim() || DEFAULT_AI_MODELS[provider],
-    reasoningEffort: stored.reasoningEffort ?? undefined,
-    source: envKey ? "env" : stored.undecryptable ? "undecryptable" : "none",
+    model: modelFor(provider),
+    reasoningEffort,
+    source: envKey ? "env" : missingKeySource,
   };
 }

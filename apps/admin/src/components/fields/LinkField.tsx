@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isSafeUrl } from "@paperboy/shared";
+import { isSafeUrl, type PageSummary } from "@paperboy/shared";
 import { api } from "../../lib/api.js";
 import { Icon } from "../../lib/icons.js";
 
@@ -39,6 +39,8 @@ interface LinkVal {
   title?: string;
 }
 
+const LINK_KEYS: (keyof LinkVal)[] = ["href", "documentId", "anchor", "text", "target", "title"];
+
 /** A retyped text field can still hold a bare string; treat it as the href. */
 function asLink(value: unknown): LinkVal {
   if (typeof value === "string") return value.trim() ? { href: value.trim() } : {};
@@ -59,6 +61,186 @@ function detectMode(v: LinkVal): Mode {
   return "url";
 }
 
+/** The link's text/target/title on their own; null when it has none of them. */
+function withoutDestination(v: LinkVal): LinkVal | null {
+  if (!v.text && !v.target && !v.title) return null;
+  return { ...(v.text ? { text: v.text } : {}), ...(v.target ? { target: v.target } : {}), ...(v.title ? { title: v.title } : {}) };
+}
+
+function pagePreview(v: LinkVal, selectedPage: string): string {
+  if (!v.documentId) return "";
+  return `${selectedPage || "(page)"}${v.anchor ? ` #${v.anchor.replace(/^#/, "")}` : ""}`;
+}
+
+interface DestinationProps {
+  id: string;
+  v: LinkVal;
+  disabled: boolean;
+  set: (patch: LinkVal) => void;
+}
+
+function PageDestination({ id, v, selectedPage, pages, disabled, set }: DestinationProps & { selectedPage: string; pages: PageSummary[] }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pageButtonRef = useRef<HTMLButtonElement>(null);
+  const closePicker = () => {
+    setPickerOpen(false);
+    pageButtonRef.current?.focus();
+  };
+
+  return (
+    <div className="relative mb-2">
+      {/* The field's own <label for> names this control, so a screen reader
+          says "Call to action, button". The CHOSEN page is the description,
+          otherwise the selection would be announced as the name and the
+          field it belongs to would go unsaid. */}
+      <button
+        ref={pageButtonRef}
+        type="button"
+        id={id}
+        disabled={disabled}
+        aria-expanded={pickerOpen}
+        aria-describedby={`${id}-chosen`}
+        className="field-input flex w-full items-center gap-2 text-left"
+        onClick={() => setPickerOpen((o) => !o)}
+      >
+        <Icon.File width={14} height={14} className="shrink-0 text-muted" />
+        <span id={`${id}-chosen`} className={`min-w-0 flex-1 truncate ${selectedPage ? "text-fg" : "text-muted"}`}>
+          {selectedPage || "Choose a page…"}
+        </span>
+        {v.documentId && (
+          <span className="shrink-0 rounded bg-published/15 px-1.5 py-0.5 text-[11px] text-fg">follows the page</span>
+        )}
+      </button>
+      {pickerOpen && (
+        <PagePicker
+          pages={pages}
+          onPick={(documentId) => {
+            set({ documentId, href: "" });
+            closePicker();
+          }}
+          onClose={closePicker}
+        />
+      )}
+      <label className="field-label mt-2" htmlFor={`${id}-anchor`}>
+        Section on that page (optional)
+      </label>
+      <input
+        id={`${id}-anchor`}
+        className="field-input"
+        placeholder="e.g. faq"
+        value={(v.anchor ?? "").replace(/^#/, "")}
+        disabled={disabled}
+        onChange={(e) => set({ anchor: e.target.value.replace(/^#/, "") })}
+      />
+    </div>
+  );
+}
+
+function UrlDestination({ id, v, disabled, set }: DestinationProps) {
+  const hrefSafe = !v.href || isSafeUrl(v.href);
+  return (
+    <div className="mb-2">
+      <input
+        id={id}
+        className="field-input"
+        placeholder="https://example.com"
+        inputMode="url"
+        value={v.href ?? ""}
+        disabled={disabled}
+        aria-label="Link URL"
+        aria-invalid={!hrefSafe || undefined}
+        onChange={(e) => set({ href: e.target.value, documentId: "" })}
+      />
+      {!hrefSafe && (
+        // Say it here rather than let the save fail: the write chokepoint
+        // rejects these schemes because they execute in the visitor's browser.
+        <p className="mt-1 text-xs text-danger">
+          Only http://, https://, mailto:, tel:, “/” or “#” addresses can be saved — this one would run code in the
+          visitor’s browser.
+        </p>
+      )}
+      <p className="mt-1 text-xs text-muted">
+        Linking to a page in this site? Use <strong>Page</strong> — a typed path breaks when the page moves.
+      </p>
+    </div>
+  );
+}
+
+function EmailDestination({ id, v, disabled, set }: DestinationProps) {
+  return (
+    <input
+      id={id}
+      className="field-input mb-2"
+      type="email"
+      placeholder="name@example.com"
+      value={(v.href ?? "").replace(/^mailto:/, "")}
+      disabled={disabled}
+      aria-label="Email address"
+      onChange={(e) => set({ href: e.target.value ? `mailto:${e.target.value.trim()}` : "", documentId: "" })}
+    />
+  );
+}
+
+function PhoneDestination({ id, v, disabled, set }: DestinationProps) {
+  return (
+    <input
+      id={id}
+      className="field-input mb-2"
+      type="tel"
+      placeholder="+47 123 45 678"
+      value={(v.href ?? "").replace(/^tel:/, "")}
+      disabled={disabled}
+      aria-label="Phone number"
+      onChange={(e) => set({ href: e.target.value ? `tel:${e.target.value.trim()}` : "", documentId: "" })}
+    />
+  );
+}
+
+function AnchorDestination({ id, v, disabled, set }: DestinationProps) {
+  return (
+    <input
+      id={id}
+      className="field-input mb-2"
+      placeholder="section-id"
+      value={(v.href ?? "").replace(/^#/, "")}
+      disabled={disabled}
+      aria-label="Anchor on this page"
+      onChange={(e) => set({ href: e.target.value ? `#${e.target.value.replace(/^#/, "")}` : "", documentId: "" })}
+    />
+  );
+}
+
+function TextAndTarget({ id, v, selectedPage, disabled, set }: DestinationProps & { selectedPage: string }) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <div>
+        <label className="field-label" htmlFor={`${id}-text`}>Link text</label>
+        <input
+          id={`${id}-text`}
+          className="field-input"
+          placeholder={selectedPage || "What the link says"}
+          value={v.text ?? ""}
+          disabled={disabled}
+          onChange={(e) => set({ text: e.target.value })}
+        />
+      </div>
+      <div>
+        <label className="field-label" htmlFor={`${id}-target`}>Opens in</label>
+        <select
+          id={`${id}-target`}
+          className="field-input"
+          value={v.target ?? "_self"}
+          disabled={disabled}
+          onChange={(e) => set({ target: e.target.value === "_blank" ? "_blank" : "" })}
+        >
+          <option value="_self">Same tab</option>
+          <option value="_blank">New tab</option>
+        </select>
+      </div>
+    </div>
+  );
+}
+
 export function LinkField({
   id,
   value,
@@ -72,12 +254,6 @@ export function LinkField({
 }) {
   const v = asLink(value);
   const [mode, setMode] = useState<Mode>(() => detectMode(v));
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const pageButtonRef = useRef<HTMLButtonElement>(null);
-  const closePicker = () => {
-    setPickerOpen(false);
-    pageButtonRef.current?.focus();
-  };
 
   const pages = useQuery({ queryKey: ["pages"], queryFn: ({ signal }) => api.pages(signal) });
 
@@ -101,7 +277,7 @@ export function LinkField({
   /** Write a patch, collapsing an entirely empty link back to null. */
   const set = (patch: LinkVal) => {
     const next: LinkVal = { ...v, ...patch };
-    for (const k of Object.keys(next) as (keyof LinkVal)[]) {
+    for (const k of LINK_KEYS) {
       if (next[k] === "" || next[k] === undefined) delete next[k];
     }
     onChange(next.href || next.documentId || next.anchor || next.text || next.title ? next : null);
@@ -110,22 +286,12 @@ export function LinkField({
   /** Switching mode drops the destination but keeps text/target/title. */
   const switchMode = (next: Mode) => {
     setMode(next);
-    onChange(
-      v.text || v.target || v.title
-        ? { ...(v.text ? { text: v.text } : {}), ...(v.target ? { target: v.target } : {}), ...(v.title ? { title: v.title } : {}) }
-        : null,
-    );
+    onChange(withoutDestination(v));
   };
 
-  const hrefSafe = mode !== "url" || !v.href || isSafeUrl(v.href);
   const selectedPage = v.documentId ? namePath(v.documentId) : "";
   // What the visitor will actually get, so the editor can see it before saving.
-  const preview =
-    mode === "page"
-      ? v.documentId
-        ? `${selectedPage || "(page)"}${v.anchor ? ` #${v.anchor.replace(/^#/, "")}` : ""}`
-        : ""
-      : (v.href ?? "");
+  const preview = mode === "page" ? pagePreview(v, selectedPage) : (v.href ?? "");
 
   return (
     <div className="rounded-(--radius) border border-line bg-canvas/40 p-2">
@@ -150,144 +316,14 @@ export function LinkField({
       </div>
 
       {mode === "page" && (
-        <div className="relative mb-2">
-          {/* The field's own <label for> names this control, so a screen reader
-              says "Call to action, button". The CHOSEN page is the description,
-              otherwise the selection would be announced as the name and the
-              field it belongs to would go unsaid. */}
-          <button
-            ref={pageButtonRef}
-            type="button"
-            id={id}
-            disabled={disabled}
-            aria-expanded={pickerOpen}
-            aria-describedby={`${id}-target`}
-            className="field-input flex w-full items-center gap-2 text-left"
-            onClick={() => setPickerOpen((o) => !o)}
-          >
-            <Icon.File width={14} height={14} className="shrink-0 text-muted" />
-            <span id={`${id}-target`} className={`min-w-0 flex-1 truncate ${selectedPage ? "text-fg" : "text-muted"}`}>
-              {selectedPage || "Choose a page…"}
-            </span>
-            {v.documentId && (
-              <span className="shrink-0 rounded bg-published/15 px-1.5 py-0.5 text-[11px] text-fg">follows the page</span>
-            )}
-          </button>
-          {pickerOpen && (
-            <PagePicker
-              pages={pages.data ?? []}
-              onPick={(documentId) => {
-                set({ documentId, href: "" });
-                closePicker();
-              }}
-              onClose={closePicker}
-            />
-          )}
-          <label className="field-label mt-2" htmlFor={`${id}-anchor`}>
-            Section on that page (optional)
-          </label>
-          <input
-            id={`${id}-anchor`}
-            className="field-input"
-            placeholder="e.g. faq"
-            value={(v.anchor ?? "").replace(/^#/, "")}
-            disabled={disabled}
-            onChange={(e) => set({ anchor: e.target.value.replace(/^#/, "") })}
-          />
-        </div>
+        <PageDestination id={id} v={v} selectedPage={selectedPage} pages={pages.data ?? []} disabled={disabled} set={set} />
       )}
+      {mode === "url" && <UrlDestination id={id} v={v} disabled={disabled} set={set} />}
+      {mode === "email" && <EmailDestination id={id} v={v} disabled={disabled} set={set} />}
+      {mode === "phone" && <PhoneDestination id={id} v={v} disabled={disabled} set={set} />}
+      {mode === "anchor" && <AnchorDestination id={id} v={v} disabled={disabled} set={set} />}
 
-      {mode === "url" && (
-        <div className="mb-2">
-          <input
-            id={id}
-            className="field-input"
-            placeholder="https://example.com"
-            inputMode="url"
-            value={v.href ?? ""}
-            disabled={disabled}
-            aria-label="Link URL"
-            aria-invalid={!hrefSafe || undefined}
-            onChange={(e) => set({ href: e.target.value, documentId: "" })}
-          />
-          {!hrefSafe && (
-            // Say it here rather than let the save fail: the write chokepoint
-            // rejects these schemes because they execute in the visitor's browser.
-            <p className="mt-1 text-xs text-danger">
-              Only http://, https://, mailto:, tel:, “/” or “#” addresses can be saved — this one would run code in the
-              visitor’s browser.
-            </p>
-          )}
-          <p className="mt-1 text-xs text-muted">
-            Linking to a page in this site? Use <strong>Page</strong> — a typed path breaks when the page moves.
-          </p>
-        </div>
-      )}
-
-      {mode === "email" && (
-        <input
-          id={id}
-          className="field-input mb-2"
-          type="email"
-          placeholder="name@example.com"
-          value={(v.href ?? "").replace(/^mailto:/, "")}
-          disabled={disabled}
-          aria-label="Email address"
-          onChange={(e) => set({ href: e.target.value ? `mailto:${e.target.value.trim()}` : "", documentId: "" })}
-        />
-      )}
-
-      {mode === "phone" && (
-        <input
-          id={id}
-          className="field-input mb-2"
-          type="tel"
-          placeholder="+47 123 45 678"
-          value={(v.href ?? "").replace(/^tel:/, "")}
-          disabled={disabled}
-          aria-label="Phone number"
-          onChange={(e) => set({ href: e.target.value ? `tel:${e.target.value.trim()}` : "", documentId: "" })}
-        />
-      )}
-
-      {mode === "anchor" && (
-        <input
-          id={id}
-          className="field-input mb-2"
-          placeholder="section-id"
-          value={(v.href ?? "").replace(/^#/, "")}
-          disabled={disabled}
-          aria-label="Anchor on this page"
-          onChange={(e) => set({ href: e.target.value ? `#${e.target.value.replace(/^#/, "")}` : "", documentId: "" })}
-        />
-      )}
-
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <label className="field-label" htmlFor={`${id}-text`}>Link text</label>
-          <input
-            id={`${id}-text`}
-            className="field-input"
-            placeholder={selectedPage || "What the link says"}
-            value={v.text ?? ""}
-            disabled={disabled}
-            onChange={(e) => set({ text: e.target.value })}
-          />
-        </div>
-        <div>
-          <label className="field-label" htmlFor={`${id}-target`}>Opens in</label>
-          <select
-            id={`${id}-target`}
-            className="field-input"
-            value={v.target ?? "_self"}
-            disabled={disabled}
-            onChange={(e) => set({ target: e.target.value === "_blank" ? "_blank" : "" })}
-          >
-            <option value="_self">Same tab</option>
-            <option value="_blank">New tab</option>
-          </select>
-        </div>
-      </div>
+      <TextAndTarget id={id} v={v} selectedPage={selectedPage} disabled={disabled} set={set} />
 
       <div className="mt-2 flex items-center gap-2 border-t border-line pt-2 text-xs">
         <span className="text-muted">Goes to</span>

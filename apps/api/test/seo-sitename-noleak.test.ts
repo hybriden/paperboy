@@ -35,7 +35,7 @@ describe("seo.og.siteName respects field-level delivery exposure", () => {
       headers: authHeaders(admin),
     });
     expect(got.statusCode, got.body).toBe(200);
-    const def = got.json() as { fields: { name: string; delivery: string }[] };
+    const def = got.json<{ fields: { name: string; delivery: string }[] }>();
     for (const f of def.fields) if (f.name === "siteName") f.delivery = delivery;
     const put = await s.app.inject({
       method: "PUT",

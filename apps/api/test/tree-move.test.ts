@@ -12,7 +12,7 @@ describe("Tree reorder (move endpoint)", () => {
 
   async function order(cookie: string): Promise<string[]> {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie } });
-    return (res.json() as Array<{ documentId: string }>).map((n) => n.documentId);
+    return res.json<Array<{ documentId: string }>>().map((n) => n.documentId);
   }
 
   it("reorders siblings and persists sortIndex", async () => {

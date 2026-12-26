@@ -24,7 +24,8 @@ import type { ContentTypeDef, TreeNode } from "@paperboy/shared";
 import { DRAG_MIME } from "@paperboycms/preview/protocol";
 import { api } from "../lib/api.js";
 import { Icon } from "../lib/icons.js";
-import { localeIndicator } from "../lib/locale-indicator.js";
+import { localeIndicator, type LocaleIndicator } from "../lib/locale-indicator.js";
+import { isString, parseJson } from "../lib/narrow.js";
 import { TypeIcon, useTypeIconName } from "../lib/typeIcons.js";
 import { useConfirm } from "./ui/confirm.js";
 import { Dialog, DialogContent } from "./ui/dialog.js";
@@ -92,7 +93,8 @@ interface TreeProps {
 export function Tree({ selectedId, onSelect, canCreate, canDelete, types, locale, headerActions }: TreeProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem(EXPAND_KEY) ?? "[]"));
+      const saved = parseJson(localStorage.getItem(EXPAND_KEY) ?? "[]");
+      return new Set(Array.isArray(saved) ? saved.filter(isString) : []);
     } catch {
       return new Set();
     }
@@ -331,6 +333,11 @@ interface LevelProps {
 const MAX_TREE_DEPTH = 50; // absolute backstop against runaway recursion
 const EMPTY_ANCESTORS: Set<string> = new Set();
 
+function emptyTreeText({ filter, onlyCurrentLocale, locale }: LevelProps): string {
+  if (filter) return "No matches.";
+  return onlyCurrentLocale ? `No content in ‘${locale}’.` : "No content yet.";
+}
+
 function Level(props: LevelProps) {
   const { parentId, depth, filter } = props;
   const parentKey = parentId ?? "root";
@@ -365,10 +372,9 @@ function Level(props: LevelProps) {
   // "Only current language": drop nodes with no version in the active locale.
   const nodes = props.onlyCurrentLocale ? byText.filter((n) => props.locale in n.locales) : byText;
   if (nodes.length === 0 && depth === 0) {
-    const empty = filter ? "No matches." : props.onlyCurrentLocale ? `No content in ‘${props.locale}’.` : "No content yet.";
     return (
       <div className="px-3 py-8 text-center">
-        <p className="text-sm text-muted">{empty}</p>
+        <p className="text-sm text-muted">{emptyTreeText(props)}</p>
       </div>
     );
   }
@@ -390,29 +396,9 @@ function Level(props: LevelProps) {
   );
 }
 
-function Row(props: LevelProps & { node: TreeNode }) {
-  const { node, depth, expanded, toggle, selectedId, onSelect, locale, canCreate, canDelete, onNewChild, onMove, onSortChildren } = props;
+function useRowMutations({ node, locale, onSelect }: { node: TreeNode; locale: string; onSelect: (id: string) => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const dnd = useContext(TreeDndContext);
-  // A computed rule on the parent owns this level's order — dragging to reorder
-  // would be a lie (the rule re-sorts on the next fetch), so the grip goes away.
-  const ruleSorted = props.parentChildSort !== "manual";
-  const dragEnabled = (dnd?.dragEnabled ?? false) && !ruleSorted;
-
-  // Register this row's parent so the root drop handler can build the move() call.
-  useEffect(() => {
-    const reg = dnd?.registry;
-    if (!reg) return;
-    reg.set(node.documentId, { parentId: node.parentId });
-    return () => { reg.delete(node.documentId); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [node.documentId, node.parentId]);
-
-  const overInside = dnd?.over?.id === node.documentId && dnd.over.mode === "inside" && dnd.activeId !== node.documentId;
-  const overBefore = dnd?.over?.id === node.documentId && dnd.over.mode === "before";
-  const overAfter = dnd?.over?.id === node.documentId && dnd.over.mode === "after";
-  const indent = depth * 14 + 4;
   const duplicate = useMutation({
     mutationFn: () => api.duplicate(node.documentId, locale),
     onSuccess: (created) => {
@@ -434,13 +420,6 @@ function Row(props: LevelProps & { node: TreeNode }) {
     },
     onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
-  // Delete just THIS language variant (not the whole document). Confirmed —
-  // it's permanent and not recoverable from Trash. Used to re-translate: delete
-  // the wrong variant, then the editor's "Translate from …" offer reappears.
-  const [confirmDelVariant, setConfirmDelVariant] = useState(false);
-  // Trashing a page unpublishes its whole subtree — same class of action as the
-  // variant delete above, so it gets the same kind of gate.
-  const confirm = useConfirm();
   const deleteVariant = useMutation({
     mutationFn: () => api.deleteVariant(node.documentId, locale),
     onSuccess: () => {
@@ -460,6 +439,156 @@ function Row(props: LevelProps & { node: TreeNode }) {
     },
     onError: (e) => toast.error("Couldn’t set start page", (e).message),
   });
+  return { duplicate, trash, deleteVariant, setStart };
+}
+
+/** Where on this row the drag would land; null when it isn't over it. A row is never its own nest target. */
+function dropModeOver(dnd: TreeDnd | null, documentId: string): DropMode | null {
+  if (dnd?.over?.id !== documentId) return null;
+  return dnd.over.mode === "inside" && dnd.activeId === documentId ? null : dnd.over.mode;
+}
+
+function DropLine({ mode, indent }: { mode: DropMode | null; indent: number }) {
+  if (mode !== "before" && mode !== "after") return null;
+  return <div className={`pointer-events-none absolute ${mode === "before" ? "top-0" : "bottom-0"} z-10 h-0.5 rounded-full bg-accent`} style={{ left: indent, right: 4 }} aria-hidden />;
+}
+
+function rowTone(isNestTarget: boolean, isSelected: boolean): string {
+  if (isNestTarget) return "bg-accent/15 ring-2 ring-inset ring-accent";
+  return isSelected ? "bg-line font-medium text-fg" : "text-fg hover:bg-line/50";
+}
+
+function statusLabelOf(loc: TreeNode["locales"][string] | undefined): string {
+  if (loc?.status !== "published") return "Draft";
+  return loc.hasUnpublishedChanges ? "Published · unpublished changes" : "Published";
+}
+
+/** Publish state in the active locale, or the locale an untranslated node does exist in. */
+function RowMarker({ node, locale, ind, dragEnabled }: { node: TreeNode; locale: string; ind: LocaleIndicator; dragEnabled: boolean }) {
+  if (!ind.translated) {
+    return (
+      <span
+        className={`${dragEnabled ? "" : "ml-auto"} shrink-0 rounded bg-line/60 px-1 text-[10px] font-medium uppercase leading-tight text-muted`}
+        title={`Not translated to ‘${locale}’ — exists in ${ind.availableCodes.join(", ") || "no language"}`}
+      >
+        {ind.fallbackCode ?? "—"}
+      </span>
+    );
+  }
+  const loc = node.locales[locale];
+  const statusLabel = statusLabelOf(loc);
+  if (loc?.status === "published" && !loc.hasUnpublishedChanges) return <span className="sr-only">{statusLabel}</span>;
+  return (
+    <span
+      role="img"
+      aria-label={statusLabel}
+      title={statusLabel}
+      className={`${dragEnabled ? "" : "ml-auto"} h-2 w-2 shrink-0 rounded-full bg-draft`}
+    />
+  );
+}
+
+function RowMenuItems({ node, locale, translated, isStartPage, canCreate, canDelete, onSelect, onNewChild, onMove, onSortChildren, onDuplicate, onSetStart, onDeleteVariant, onTrash }: LevelProps & {
+  node: TreeNode;
+  translated: boolean;
+  isStartPage: boolean;
+  onDuplicate: () => void;
+  onSetStart: (id: string | null) => void;
+  onDeleteVariant: () => void;
+  onTrash: () => void;
+}) {
+  const toast = useToast();
+  const isPage = node.kind === "page";
+  return (
+    <>
+      <CtxItem onSelect={() => onSelect(node.documentId)}>Open</CtxItem>
+      {canCreate && isPage && <CtxItem onSelect={() => onNewChild(node.documentId)}>New child page</CtxItem>}
+      {canCreate && isPage && <CtxItem onSelect={() => onMove(node.documentId, node.name)}>Move to…</CtxItem>}
+      {canCreate && isPage && node.hasChildren && (
+        <CtxItem onSelect={() => onSortChildren(node.documentId, node.name, node.childSort)}>Sort children…</CtxItem>
+      )}
+      {canCreate && <CtxItem onSelect={onDuplicate}>Duplicate</CtxItem>}
+      {/* Setting the start page needs publish rights; canDelete tracks the
+          same Editor/Admin roles as content.publish in the default RBAC. */}
+      {canDelete && isPage && !isStartPage && <CtxItem onSelect={() => onSetStart(node.documentId)}>Set as start page</CtxItem>}
+      {canDelete && isPage && isStartPage && <CtxItem onSelect={() => onSetStart(null)}>Unset start page</CtxItem>}
+      <CtxItem
+        onSelect={() => {
+          void navigator.clipboard?.writeText(node.documentId).then(
+            () => toast.success("Copied document ID"),
+            () => toast.error("Couldn’t copy the document ID"),
+          );
+        }}
+      >
+        Copy document ID
+      </CtxItem>
+      {/* Delete just the active-language version — only when another
+          language remains (deleting the last one is "Move to trash"). */}
+      {canDelete && translated && Object.keys(node.locales).length > 1 && (
+        <CtxItem destructive onSelect={onDeleteVariant}>Delete {locale.toUpperCase()} version</CtxItem>
+      )}
+      {canDelete && (
+        <CtxItem
+          destructive
+          onSelect={onTrash}
+        >
+          Move to trash
+        </CtxItem>
+      )}
+    </>
+  );
+}
+
+function DeleteVariantDialog({ name, locale, pending, onConfirm, onClose }: { name: string; locale: string; pending: boolean; onConfirm: () => void; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        title={`Delete ${locale.toUpperCase()} version?`}
+        description={`This permanently removes the ${locale.toUpperCase()} version of “${name}”. Its other languages are kept. This cannot be undone (it is not recoverable from Trash).`}
+        size="md"
+      >
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button
+            className="btn-danger"
+            disabled={pending}
+            onClick={onConfirm}
+          >
+            {pending ? "Deleting…" : `Delete ${locale.toUpperCase()} version`}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Row(props: LevelProps & { node: TreeNode }) {
+  const { node, depth, expanded, toggle, selectedId, onSelect, locale } = props;
+  const dnd = useContext(TreeDndContext);
+  // A computed rule on the parent owns this level's order — dragging to reorder
+  // would be a lie (the rule re-sorts on the next fetch), so the grip goes away.
+  const ruleSorted = props.parentChildSort !== "manual";
+  const dragEnabled = (dnd?.dragEnabled ?? false) && !ruleSorted;
+
+  // Register this row's parent so the root drop handler can build the move() call.
+  useEffect(() => {
+    const reg = dnd?.registry;
+    if (!reg) return;
+    reg.set(node.documentId, { parentId: node.parentId });
+    return () => { reg.delete(node.documentId); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node.documentId, node.parentId]);
+
+  const dropMode = dropModeOver(dnd, node.documentId);
+  const indent = depth * 14 + 4;
+  const { duplicate, trash, deleteVariant, setStart } = useRowMutations({ node, locale, onSelect });
+  // Delete just THIS language variant (not the whole document). Confirmed —
+  // it's permanent and not recoverable from Trash. Used to re-translate: delete
+  // the wrong variant, then the editor's "Translate from …" offer reappears.
+  const [confirmDelVariant, setConfirmDelVariant] = useState(false);
+  // Trashing a page unpublishes its whole subtree — same class of action as the
+  // variant delete above, so it gets the same kind of gate.
+  const confirm = useConfirm();
   const isStartPage = props.startPageId === node.documentId;
   const isOpen = expanded.has(node.documentId);
   const isSelected = selectedId === node.documentId;
@@ -470,8 +599,6 @@ function Row(props: LevelProps & { node: TreeNode }) {
   // italic/muted with the code it DOES exist in (Optimizely-style), instead of
   // a status dot that would be meaningless for a locale it has no version in.
   const ind = localeIndicator(node.locales, locale, props.localeOrder);
-  const loc = node.locales[locale];
-  const statusLabel = loc?.status === "published" ? (loc.hasUnpublishedChanges ? "Published · unpublished changes" : "Published") : "Draft";
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.documentId, disabled: !dragEnabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
@@ -490,15 +617,14 @@ function Row(props: LevelProps & { node: TreeNode }) {
           change row heights → dnd-kit re-measures → over flips → re-render →
           re-measure: an oscillation that can hang the tab. */}
       <div className="relative">
-        {overBefore && <div className="pointer-events-none absolute top-0 z-10 h-0.5 rounded-full bg-accent" style={{ left: indent, right: 4 }} aria-hidden />}
-        {overAfter && <div className="pointer-events-none absolute bottom-0 z-10 h-0.5 rounded-full bg-accent" style={{ left: indent, right: 4 }} aria-hidden />}
+        <DropLine mode={dropMode} indent={indent} />
       <Ctx.Root>
         <Ctx.Trigger asChild>
           <div
             role="treeitem"
             aria-selected={isSelected}
             aria-expanded={node.hasChildren ? isOpen : undefined}
-            data-nest-target={overInside ? "true" : undefined}
+            data-nest-target={dropMode === "inside" ? "true" : undefined}
             tabIndex={isSelected ? 0 : -1}
             onKeyDown={onRowKey}
             onClick={() => onSelect(node.documentId)}
@@ -508,7 +634,7 @@ function Row(props: LevelProps & { node: TreeNode }) {
             // there is suppressed so the two can't fight over the gesture.
             draggable={node.kind === "page"}
             onDragStart={(e) => {
-              if ((e.target as HTMLElement).closest('[aria-label^="Drag to reorder"]')) {
+              if (e.target instanceof Element && e.target.closest('[aria-label^="Drag to reorder"]')) {
                 e.preventDefault();
                 return;
               }
@@ -519,7 +645,7 @@ function Row(props: LevelProps & { node: TreeNode }) {
               e.dataTransfer.effectAllowed = "copy";
             }}
             className={`group flex cursor-pointer items-center gap-1 rounded-(--radius) py-1.5 pr-1.5 text-sm transition-colors ${
-              overInside ? "bg-accent/15 ring-2 ring-inset ring-accent" : isSelected ? "bg-line font-medium text-fg" : "text-fg hover:bg-line/50"
+              rowTone(dropMode === "inside", isSelected)
             }`}
             style={{ paddingLeft: indent }}
             title={`${node.name} · ${node.type}`}
@@ -554,93 +680,39 @@ function Row(props: LevelProps & { node: TreeNode }) {
                 <Icon.Grip width={14} height={14} />
               </button>
             )}
-            {ind.translated ? (
-              loc?.status === "published" && !loc.hasUnpublishedChanges ? (
-                <span className="sr-only">{statusLabel}</span>
-              ) : (
-                <span
-                  role="img"
-                  aria-label={statusLabel}
-                  title={statusLabel}
-                  className={`${dragEnabled ? "" : "ml-auto"} h-2 w-2 shrink-0 rounded-full bg-draft`}
-                />
-              )
-            ) : (
-              <span
-                className={`${dragEnabled ? "" : "ml-auto"} shrink-0 rounded bg-line/60 px-1 text-[10px] font-medium uppercase leading-tight text-muted`}
-                title={`Not translated to ‘${locale}’ — exists in ${ind.availableCodes.join(", ") || "no language"}`}
-              >
-                {ind.fallbackCode ?? "—"}
-              </span>
-            )}
+            <RowMarker node={node} locale={locale} ind={ind} dragEnabled={dragEnabled} />
           </div>
         </Ctx.Trigger>
         <Ctx.Portal>
           <Ctx.Content className="z-50 min-w-[180px] overflow-hidden rounded-lg border border-line bg-panel p-1 shadow-pop">
-            <CtxItem onSelect={() => onSelect(node.documentId)}>Open</CtxItem>
-            {canCreate && node.kind === "page" && <CtxItem onSelect={() => onNewChild(node.documentId)}>New child page</CtxItem>}
-            {canCreate && node.kind === "page" && <CtxItem onSelect={() => onMove(node.documentId, node.name)}>Move to…</CtxItem>}
-            {canCreate && node.kind === "page" && node.hasChildren && (
-              <CtxItem onSelect={() => onSortChildren(node.documentId, node.name, node.childSort)}>Sort children…</CtxItem>
-            )}
-            {canCreate && <CtxItem onSelect={() => duplicate.mutate()}>Duplicate</CtxItem>}
-            {/* Setting the start page needs publish rights; canDelete tracks the
-                same Editor/Admin roles as content.publish in the default RBAC. */}
-            {canDelete && node.kind === "page" && !isStartPage && <CtxItem onSelect={() => setStart.mutate(node.documentId)}>Set as start page</CtxItem>}
-            {canDelete && node.kind === "page" && isStartPage && <CtxItem onSelect={() => setStart.mutate(null)}>Unset start page</CtxItem>}
-            <CtxItem
-              onSelect={() => {
-                void navigator.clipboard?.writeText(node.documentId).then(
-                  () => toast.success("Copied document ID"),
-                  () => toast.error("Couldn’t copy the document ID"),
-                );
-              }}
-            >
-              Copy document ID
-            </CtxItem>
-            {/* Delete just the active-language version — only when another
-                language remains (deleting the last one is "Move to trash"). */}
-            {canDelete && ind.translated && Object.keys(node.locales).length > 1 && (
-              <CtxItem destructive onSelect={() => setConfirmDelVariant(true)}>Delete {locale.toUpperCase()} version</CtxItem>
-            )}
-            {canDelete && (
-              <CtxItem
-                destructive
-                onSelect={() =>
-                  confirm.ask({
-                    title: `Move “${node.name}” to trash?`,
-                    description:
-                      "This unpublishes the page and its whole subtree, so it disappears from the live site immediately. You can restore it from Trash.",
-                    confirmLabel: "Move to trash",
-                    onConfirm: () => trash.mutate(),
-                  })
-                }
-              >
-                Move to trash
-              </CtxItem>
-            )}
+            <RowMenuItems
+              {...props}
+              translated={ind.translated}
+              isStartPage={isStartPage}
+              onDuplicate={() => duplicate.mutate()}
+              onSetStart={(id) => setStart.mutate(id)}
+              onDeleteVariant={() => setConfirmDelVariant(true)}
+              onTrash={() =>
+                confirm.ask({
+                  title: `Move “${node.name}” to trash?`,
+                  description:
+                    "This unpublishes the page and its whole subtree, so it disappears from the live site immediately. You can restore it from Trash.",
+                  confirmLabel: "Move to trash",
+                  onConfirm: () => trash.mutate(),
+                })
+              }
+            />
           </Ctx.Content>
         </Ctx.Portal>
       </Ctx.Root>
       {confirmDelVariant && (
-        <Dialog open onOpenChange={(o) => !o && setConfirmDelVariant(false)}>
-          <DialogContent
-            title={`Delete ${locale.toUpperCase()} version?`}
-            description={`This permanently removes the ${locale.toUpperCase()} version of “${node.name}”. Its other languages are kept. This cannot be undone (it is not recoverable from Trash).`}
-            size="md"
-          >
-            <div className="flex justify-end gap-2">
-              <button className="btn-ghost" onClick={() => setConfirmDelVariant(false)}>Cancel</button>
-              <button
-                className="btn-danger"
-                disabled={deleteVariant.isPending}
-                onClick={() => { deleteVariant.mutate(); setConfirmDelVariant(false); }}
-              >
-                {deleteVariant.isPending ? "Deleting…" : `Delete ${locale.toUpperCase()} version`}
-              </button>
-            </div>
-          </DialogContent>
-        </Dialog>
+        <DeleteVariantDialog
+          name={node.name}
+          locale={locale}
+          pending={deleteVariant.isPending}
+          onConfirm={() => { deleteVariant.mutate(); setConfirmDelVariant(false); }}
+          onClose={() => setConfirmDelVariant(false)}
+        />
       )}
       {confirm.dialog}
       </div>
@@ -751,6 +823,13 @@ const SORT_KEYS: Array<{ value: string; label: string; hint?: string }> = [
   { value: "__field__", label: "A content field…" },
 ];
 
+/** [descending, ascending] in the words that fit the key. */
+function directionLabels(key: string): [string, string] {
+  if (key === "name") return ["Z–A", "A–Z"];
+  if (key === "__field__") return ["Descending (newest / highest first)", "Ascending (oldest / lowest first)"];
+  return ["Newest first", "Oldest first"];
+}
+
 /** "Sort children…" — declare how a container orders its children. The rule is
  *  data on the page: the tree AND the delivery list order both follow it. */
 function SortChildrenDialog({ node, onClose }: { node: { documentId: string; name: string; childSort: string }; onClose: () => void }) {
@@ -768,8 +847,7 @@ function SortChildrenDialog({ node, onClose }: { node: { documentId: string; nam
   const hint = SORT_KEYS.find((k) => k.value === key)?.hint;
   // Date fields of the page types, offered as suggestions (any field name still works).
   const dateFields = [...new Set((types.data ?? []).filter((t) => t.kind === "page").flatMap((t) => t.fields.filter((f) => f.type === "datetime").map((f) => f.name)))].sort();
-  const directions =
-    key === "name" ? ["Z–A", "A–Z"] : key === "__field__" ? ["Descending (newest / highest first)", "Ascending (oldest / lowest first)"] : ["Newest first", "Oldest first"];
+  const directions = directionLabels(key);
 
   const save = useMutation({
     mutationFn: () => api.setChildSort(node.documentId, rule),

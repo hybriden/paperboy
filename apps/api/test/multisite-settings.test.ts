@@ -62,7 +62,7 @@ describe("multisite — per-site settings (preview url, start page, keys)", () =
     expect(await verifyDeliveryKey(s.app.db, key)).toEqual({ type: "public", siteId: bId });
 
     // The active site's key list shows B's key, not the Default site's seeded keys.
-    const listB = (await s.app.inject({ method: "GET", url: "/api/v1/manage/delivery-keys", headers: hdr(admin, bId) })).json() as Array<{ name: string }>;
+    const listB = (await s.app.inject({ method: "GET", url: "/api/v1/manage/delivery-keys", headers: hdr(admin, bId) })).json<Array<{ name: string }>>();
     expect(listB.map((k) => k.name)).toContain("B public");
     expect(listB.map((k) => k.name)).not.toContain("Default public key");
   });

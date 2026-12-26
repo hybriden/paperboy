@@ -59,7 +59,7 @@ export async function login(
   }
   const setCookie = res.cookies.find((c) => c.name.includes("paperboy_sid"));
   if (!setCookie) throw new Error("no session cookie set");
-  const body = res.json() as { csrfToken: string };
+  const body = res.json<{ csrfToken: string }>();
   return { cookie: `${setCookie.name}=${setCookie.value}`, csrf: body.csrfToken };
 }
 

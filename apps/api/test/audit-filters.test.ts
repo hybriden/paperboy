@@ -27,14 +27,14 @@ describe("audit log filters + paging", () => {
   it("filters by action prefix", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?action=content.", headers: authHeaders(admin) });
     expect(res.statusCode).toBe(200);
-    const rows = res.json() as Array<{ action: string }>;
+    const rows = res.json<Array<{ action: string }>>();
     expect(rows.length).toBeGreaterThanOrEqual(3);
     expect(rows.every((r) => r.action.startsWith("content."))).toBe(true);
   });
 
   it("filters by documentId", async () => {
     const res = await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?documentId=${s.ids.homeId}`, headers: authHeaders(admin) });
-    const rows = res.json() as Array<{ documentId: string | null }>;
+    const rows = res.json<Array<{ documentId: string | null }>>();
     expect(rows.length).toBeGreaterThanOrEqual(3);
     expect(rows.every((r) => r.documentId === s.ids.homeId)).toBe(true);
   });
@@ -46,9 +46,9 @@ describe("audit log filters + paging", () => {
   });
 
   it("pages with the before cursor (no overlap, descending ids)", async () => {
-    const page1 = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=2", headers: authHeaders(admin) })).json() as Array<{ id: number }>;
+    const page1 = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=2", headers: authHeaders(admin) })).json<Array<{ id: number }>>();
     expect(page1).toHaveLength(2);
-    const page2 = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?limit=2&before=${page1[1].id}`, headers: authHeaders(admin) })).json() as Array<{ id: number }>;
+    const page2 = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?limit=2&before=${page1[1].id}`, headers: authHeaders(admin) })).json<Array<{ id: number }>>();
     const ids = [...page1, ...page2].map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length); // no overlap
     expect([...ids].sort((a, b) => b - a)).toEqual(ids); // newest first

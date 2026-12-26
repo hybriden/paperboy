@@ -62,7 +62,7 @@ describe("created, published and modified: one definition for the tree, delivery
     expect(res.statusCode, res.body).toBe(200);
   };
   const tree = async (parentId: string) =>
-    ((await s.app.inject({ url: `/api/v1/manage/content/tree?parentId=${parentId}`, headers: { cookie: ed.cookie } })).json() as Array<{ name: string }>).map((n) => n.name);
+    (await s.app.inject({ url: `/api/v1/manage/content/tree?parentId=${parentId}`, headers: { cookie: ed.cookie } })).json<Array<{ name: string }>>().map((n) => n.name);
   const delivered = async (parentId: string) => {
     const res = await s.app.inject({ url: `/api/v1/delivery/content?parentId=${parentId}&locale=en`, headers: pub });
     expect(res.statusCode, res.body).toBe(200);
@@ -125,7 +125,7 @@ describe("created, published and modified: one definition for the tree, delivery
     expect(ld.dateModified).toBe(lastAt.toISOString());
     expect(firstAt.getTime()).toBeLessThan(lastAt.getTime());
 
-    const { pages } = (await s.app.inject({ url: "/api/v1/delivery/pages", headers: pub })).json() as { pages: Array<{ documentId: string; lastmod: string }> };
+    const { pages } = (await s.app.inject({ url: "/api/v1/delivery/pages", headers: pub })).json<{ pages: Array<{ documentId: string; lastmod: string }> }>();
     const entry = pages.find((p) => p.documentId === ids.A);
     expect(entry?.lastmod).toBe(lastAt.toISOString());
   });

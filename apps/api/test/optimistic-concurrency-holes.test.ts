@@ -49,7 +49,7 @@ describe("revision is enforced on every draft-writing path", () => {
       headers: authHeaders(admin),
     });
     expect(r.statusCode, r.body).toBe(200);
-    return r.json() as { revision: number; data: Record<string, unknown>; name: string };
+    return r.json<{ revision: number; data: Record<string, unknown>; name: string }>();
   };
 
   const write = (documentId: string, payload: Record<string, unknown>) =>
@@ -86,7 +86,7 @@ describe("revision is enforced on every draft-writing path", () => {
       headers: authHeaders(admin),
     });
     expect(versions.statusCode, versions.body).toBe(200);
-    const list = versions.json() as { id: number; versionNumber: number }[];
+    const list = versions.json<{ id: number; versionNumber: number }[]>();
     const target = [...list].sort((x, y) => x.versionNumber - y.versionNumber)[0];
     const restored = await s.app.inject({
       method: "POST",

@@ -135,7 +135,7 @@ describe("asset-pane folders", () => {
     const created = await s.app.inject({ method: "POST", url: "/api/v1/manage/folders", headers: authHeaders(admin), payload: { kind: "media", name: "Via HTTP" } });
     expect(created.statusCode).toBe(200);
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/folders?kind=media", headers: { cookie: admin.cookie } });
-    expect((list.json() as Array<{ documentId: string }>).map((f) => f.documentId)).toContain(created.json().documentId);
+    expect(list.json<Array<{ documentId: string }>>().map((f) => f.documentId)).toContain(created.json().documentId);
   });
 
   it("HTTP: a shared block can be trashed straight from the pane (the content DELETE)", async () => {
@@ -148,9 +148,9 @@ describe("asset-pane folders", () => {
 
     // Gone from the pane's block list…
     const blocksList = await s.app.inject({ method: "GET", url: "/api/v1/manage/blocks", headers: { cookie: admin.cookie } });
-    expect((blocksList.json() as Array<{ documentId: string }>).map((b) => b.documentId)).not.toContain(id);
+    expect(blocksList.json<Array<{ documentId: string }>>().map((b) => b.documentId)).not.toContain(id);
     // …and recoverable from trash.
     const trash = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/trash", headers: { cookie: admin.cookie } });
-    expect((trash.json() as Array<{ documentId: string }>).map((t) => t.documentId)).toContain(id);
+    expect(trash.json<Array<{ documentId: string }>>().map((t) => t.documentId)).toContain(id);
   });
 });

@@ -63,9 +63,7 @@ describe("concurrent createContent does not exhaust the connection pool", () => 
       setTimeout(() => reject(new Error("createContent deadlocked the pool (no progress in 25s)")), 25_000),
     );
 
-    const created = (await Promise.race([Promise.all(creates), deadline])) as Awaited<
-      ReturnType<typeof createContent>
-    >[];
+    const created = await Promise.race([Promise.all(creates), deadline]);
     expect(created).toHaveLength(CONCURRENT);
 
     const typeCount = await Promise.race([unrelatedRead, deadline]);

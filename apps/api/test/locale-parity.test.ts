@@ -38,7 +38,7 @@ describe("locale parity: management URL vs delivery + non-localized field sharin
       payload: { type, locale: "en", name, ...(parentId ? { parentId } : {}) },
     });
     expect(r.statusCode).toBe(200);
-    return r.json() as { documentId: string; slug: string };
+    return r.json<{ documentId: string; slug: string }>();
   }
   async function put(documentId: string, locale: string, payload: Record<string, unknown>) {
     const r = await s.app.inject({
@@ -48,7 +48,7 @@ describe("locale parity: management URL vs delivery + non-localized field sharin
       payload,
     });
     expect(r.statusCode, r.body).toBe(200);
-    return r.json() as Record<string, unknown>;
+    return r.json<Record<string, unknown>>();
   }
   async function publish(documentId: string, locale: string) {
     const r = await s.app.inject({
@@ -77,7 +77,7 @@ describe("locale parity: management URL vs delivery + non-localized field sharin
       headers: { "x-api-key": PUBLIC_KEY },
     });
     expect(delivered.statusCode).toBe(200);
-    expect((delivered.json() as { urlPath: string }).urlPath).toBe("/docs-section/veiledning");
+    expect(delivered.json<{ urlPath: string }>().urlPath).toBe("/docs-section/veiledning");
 
     // …and the EDITOR's read must agree — not claim "No URL yet".
     const managed = await s.app.inject({
@@ -86,7 +86,7 @@ describe("locale parity: management URL vs delivery + non-localized field sharin
       headers: authHeaders(ed),
     });
     expect(managed.statusCode).toBe(200);
-    expect((managed.json() as { urlPath: string | null }).urlPath).toBe("/docs-section/veiledning");
+    expect(managed.json<{ urlPath: string | null }>().urlPath).toBe("/docs-section/veiledning");
   });
 
   it("A2: the AI-translate seed payload (translated name + SOURCE slug + data) yields a working URL", async () => {
@@ -127,7 +127,7 @@ describe("locale parity: management URL vs delivery + non-localized field sharin
       headers: { "x-api-key": PUBLIC_KEY },
     });
     expect(nb.statusCode).toBe(200);
-    const data = (nb.json() as { data: Record<string, unknown> }).data;
+    const data = nb.json<{ data: Record<string, unknown> }>().data;
     expect(data.title).toBe("Delte felter"); // localized → nb's own
     expect(data.author).toBe("Hans Christian"); // non-localized → shared from en
     expect(data.publishDate).toBe("2026-06-07T09:00:00.000Z");
@@ -178,7 +178,7 @@ describe("locale parity: management URL vs delivery + non-localized field sharin
       headers: { "x-api-key": PUBLIC_KEY },
     });
     expect(nb.statusCode).toBe(200);
-    const data = (nb.json() as { data: Record<string, unknown> }).data;
+    const data = nb.json<{ data: Record<string, unknown> }>().data;
     expect(data.author).toBeUndefined(); // the draft value must NOT leak
   });
 });

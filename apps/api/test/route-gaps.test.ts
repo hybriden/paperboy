@@ -37,7 +37,7 @@ describe("Route gaps — admin CRUD edges", () => {
     expect(typeof create.json().key).toBe("string");
 
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/delivery-keys", headers: { cookie: admin.cookie } });
-    const row = (list.json() as Array<{ id: number; name: string; revokedAt: string | null }>).find((r) => r.name === "gap key")!;
+    const row = list.json<Array<{ id: number; name: string; revokedAt: string | null }>>().find((r) => r.name === "gap key")!;
     expect(row).toBeTruthy();
 
     // DELETE is not a registered method on this resource.
@@ -50,7 +50,7 @@ describe("Route gaps — admin CRUD edges", () => {
     expect(revoke.json()).toEqual({ ok: true });
 
     const list2 = await s.app.inject({ method: "GET", url: "/api/v1/manage/delivery-keys", headers: { cookie: admin.cookie } });
-    const row2 = (list2.json() as Array<{ id: number; revokedAt: string | null }>).find((r) => r.id === row.id)!;
+    const row2 = list2.json<Array<{ id: number; revokedAt: string | null }>>().find((r) => r.id === row.id)!;
     expect(row2.revokedAt).not.toBeNull();
   });
 
@@ -95,7 +95,7 @@ describe("Route gaps — admin CRUD edges", () => {
   it("GET /manage/users returns the four seeded roles; there is NO get-single-user route (404)", async () => {
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } });
     expect(list.statusCode).toBe(200);
-    const users = list.json() as Array<{ id: string; email: string; roles: string[] }>;
+    const users = list.json<Array<{ id: string; email: string; roles: string[] }>>();
     const emails = users.map((u) => u.email).sort();
     expect(emails).toEqual(
       ["admin@paperboy.test", "author@paperboy.test", "editor@paperboy.test", "viewer@paperboy.test"].sort(),
@@ -145,7 +145,7 @@ describe("Route gaps — admin CRUD edges", () => {
 
     // Sanity: zz really points at xx.
     const before = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: admin.cookie } });
-    const zzBefore = (before.json() as Array<{ code: string; fallbackLocaleCode: string | null }>).find((l) => l.code === "zz")!;
+    const zzBefore = before.json<Array<{ code: string; fallbackLocaleCode: string | null }>>().find((l) => l.code === "zz")!;
     expect(zzBefore.fallbackLocaleCode).toBe("xx");
 
     // xx has no content → deletable. Deleting it must NOT block on zz's dependency.
@@ -155,7 +155,7 @@ describe("Route gaps — admin CRUD edges", () => {
 
     // REAL behavior: zz's dangling fallback pointer is set to NULL (orphaned).
     const after = await s.app.inject({ method: "GET", url: "/api/v1/manage/locales/all", headers: { cookie: admin.cookie } });
-    const all = after.json() as Array<{ code: string; fallbackLocaleCode: string | null }>;
+    const all = after.json<Array<{ code: string; fallbackLocaleCode: string | null }>>();
     expect(all.find((l) => l.code === "xx")).toBeUndefined();
     const zzAfter = all.find((l) => l.code === "zz")!;
     expect(zzAfter.fallbackLocaleCode).toBeNull();

@@ -92,7 +92,7 @@ describe("A content-area teaser pointing at a draft page", () => {
     // the same shape /manage/blocks already reports for shared blocks.
     const pages = await s.app.inject({ method: "GET", url: "/api/v1/manage/pages", headers: authHeaders(admin) });
     expect(pages.statusCode).toBe(200);
-    const byId = new Map((pages.json() as { documentId: string; locales: Record<string, { status: string }> }[]).map((p) => [p.documentId, p]));
+    const byId = new Map(pages.json<{ documentId: string; locales: Record<string, { status: string }> }[]>().map((p) => [p.documentId, p]));
     expect(byId.get(target)?.locales).toEqual({ en: { status: "draft", hasUnpublishedChanges: true } });
     expect(byId.get(host)?.locales.en.status).toBe("published");
   });

@@ -7,13 +7,15 @@ import {
   type RedirectInput,
   type RedirectRule,
   type RedirectStatus,
+  type RedirectTarget,
   type RedirectTestResult,
 } from "../../lib/api.js";
 import { Icon } from "../../lib/icons.js";
+import { errorMessage, oneOf } from "../../lib/narrow.js";
 import { relativeTime } from "../../lib/relative-time.js";
 import { useUser } from "../../lib/user.js";
 import { PagePicker } from "../fields/LinkField.js";
-import { Badge } from "../ui/badge.js";
+import { Badge, type BadgeTone } from "../ui/badge.js";
 import { Callout } from "../ui/callout.js";
 import { useConfirm } from "../ui/confirm.js";
 import { Dialog, DialogContent } from "../ui/dialog.js";
@@ -39,6 +41,7 @@ const STATUS_LABEL: Record<RedirectStatus, string> = {
   307: "307 Temporary",
   410: "410 Gone",
 };
+const STATUS_TONE: Record<RedirectStatus, BadgeTone> = { 301: "primary", 308: "primary", 302: "caution", 307: "caution", 410: "default" };
 const ORIGIN_LABEL = { manual: "manual", auto: "automatic", import: "imported" } as const;
 const YEAR_MS = 365 * 24 * 3600 * 1000;
 
@@ -65,6 +68,21 @@ function TargetCell({ rule }: { rule: RedirectRule }) {
   );
 }
 
+type StepResult = RedirectTestResult["steps"][number]["result"];
+
+/** What the last step of a tested URL means for a visitor. */
+function verdictOf(result: StepResult, hops: number): { tone: BadgeTone; text: string } {
+  if (result === "page" && hops === 0) return { tone: "positive", text: "A published page answers this URL — no redirect needed." };
+  if (result === "page" || result === "external") {
+    return hops > 1
+      ? { tone: "caution", text: `Ends on a page, but in ${hops} hops — point the first rule straight at the final URL.` }
+      : { tone: "positive", text: "Ends on a page in one hop." };
+  }
+  if (result === "gone") return { tone: "default", text: "Answers 410 Gone." };
+  if (result === "loop") return { tone: "critical", text: "Redirect loop — the URL comes back to itself." };
+  return { tone: "critical", text: hops ? "Redirects to a URL nothing answers (404)." : "Nothing answers this URL — visitors get a 404." };
+}
+
 function TestBox() {
   const [url, setUrl] = useState("");
   const [result, setResult] = useState<{ url: string; data: RedirectTestResult } | null>(null);
@@ -73,17 +91,7 @@ function TestBox() {
     onSuccess: (data, u) => setResult({ url: u, data }),
   });
   const last = result?.data.steps.at(-1);
-  const verdict = !result || !last
-    ? null
-    : last.result === "page" && result.data.hops === 0
-      ? { tone: "positive" as const, text: "A published page answers this URL — no redirect needed." }
-      : last.result === "page" || last.result === "external"
-        ? { tone: result.data.hops > 1 ? ("caution" as const) : ("positive" as const), text: result.data.hops > 1 ? `Ends on a page, but in ${result.data.hops} hops — point the first rule straight at the final URL.` : "Ends on a page in one hop." }
-        : last.result === "gone"
-          ? { tone: "default" as const, text: "Answers 410 Gone." }
-          : last.result === "loop"
-            ? { tone: "critical" as const, text: "Redirect loop — the URL comes back to itself." }
-            : { tone: "critical" as const, text: result.data.hops ? "Redirects to a URL nothing answers (404)." : "Nothing answers this URL — visitors get a 404." };
+  const verdict = result && last ? verdictOf(last.result, result.data.hops) : null;
   return (
     <div className="flex flex-col gap-2 border-b border-line p-3">
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (url.trim()) run.mutate(url.trim()); }}>
@@ -113,34 +121,131 @@ function TestBox() {
   );
 }
 
+const EDITABLE_STATUSES = [301, 308, 302, 307] as const;
+
+interface RuleDraft {
+  source: string;
+  mode: "page" | "path" | "gone";
+  documentId: string;
+  targetLocale: string;
+  path: string;
+  status: RedirectStatus;
+  keepQuery: boolean;
+  note: string;
+}
+
+const BLANK_RULE: RuleDraft = { source: "", mode: "page", documentId: "", targetLocale: "", path: "", status: 301, keepQuery: true, note: "" };
+
+function targetDraftOf(target: RedirectTarget): Pick<RuleDraft, "mode"> & Partial<RuleDraft> {
+  switch (target.kind) {
+    case "page":
+      return { mode: "page", documentId: target.documentId, targetLocale: target.locale };
+    case "path":
+      return { mode: "path", path: target.path };
+    case "url":
+      return { mode: "path", path: target.url };
+    case "gone":
+      return { mode: "gone" };
+  }
+}
+
+function draftOf(rule: RedirectRule | null, initialSource?: string): RuleDraft {
+  if (!rule) return { ...BLANK_RULE, source: initialSource ?? "" };
+  return {
+    ...BLANK_RULE,
+    ...targetDraftOf(rule.target),
+    source: rule.source,
+    status: rule.status === 410 ? 301 : rule.status,
+    keepQuery: rule.keepQuery,
+    note: rule.note ?? "",
+  };
+}
+
+function targetInput({ mode, documentId, targetLocale, path }: RuleDraft): Pick<RedirectInput, "target" | "targetDocumentId" | "targetLocale"> {
+  if (mode === "page") return { targetDocumentId: documentId, targetLocale: targetLocale || null, target: null };
+  return { target: mode === "path" ? path.trim() : null, targetDocumentId: null };
+}
+
+function redirectInput(draft: RuleDraft): RedirectInput {
+  return {
+    source: draft.source.trim(),
+    status: draft.mode === "gone" ? 410 : draft.status,
+    keepQuery: draft.keepQuery,
+    note: draft.note.trim() || null,
+    ...targetInput(draft),
+  };
+}
+
+function isComplete({ source, mode, documentId, path }: RuleDraft): boolean {
+  if (!source.trim()) return false;
+  if (mode === "gone") return true;
+  return mode === "page" ? documentId !== "" : path.trim() !== "";
+}
+
+function PageTarget({ rule, draft, onChange }: { rule: RedirectRule | null; draft: RuleDraft; onChange: (p: Partial<RuleDraft>) => void }) {
+  const pages = useQuery({ queryKey: ["pages"], queryFn: ({ signal }) => api.pages(signal) });
+  const locales = useQuery({ queryKey: ["locales", "enabled"], queryFn: ({ signal }) => api.locales(signal) }).data ?? [];
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickRef = useRef<HTMLButtonElement>(null);
+  const savedName = rule?.target.kind === "page" ? rule.target.name : null;
+  const pageName = pages.data?.find((p) => p.documentId === draft.documentId)?.name ?? savedName;
+  return (
+    <div className="relative flex flex-wrap items-center gap-2">
+      <button ref={pickRef} type="button" className="field-input flex min-w-60 flex-1 items-center justify-between text-left" onClick={() => setPickerOpen(true)}>
+        <span className={pageName ? "text-fg" : "text-muted"}>{pageName ?? "Choose a page…"}</span>
+        <span className="shrink-0 rounded bg-published/15 px-1.5 py-0.5 text-[11px] text-fg">follows the page</span>
+      </button>
+      {locales.length > 1 && (
+        <select aria-label="Language version" className="field-input w-auto" value={draft.targetLocale} onChange={(e) => onChange({ targetLocale: e.target.value })}>
+          <option value="">site default language</option>
+          {locales.map((l) => <option key={l.code} value={l.code}>{l.displayName}</option>)}
+        </select>
+      )}
+      {pickerOpen && (
+        <PagePicker
+          pages={pages.data ?? []}
+          onPick={(id) => { onChange({ documentId: id }); setPickerOpen(false); pickRef.current?.focus(); }}
+          onClose={() => { setPickerOpen(false); pickRef.current?.focus(); }}
+        />
+      )}
+      <span className="block w-full text-xs text-muted">Recommended: if the page moves later, the redirect follows it — no chains.</span>
+    </div>
+  );
+}
+
+function TargetFields({ rule, draft, onChange }: { rule: RedirectRule | null; draft: RuleDraft; onChange: (p: Partial<RuleDraft>) => void }) {
+  const { mode } = draft;
+  return (
+    <fieldset className="text-sm">
+      <legend className="field-label">To</legend>
+      <div className="mb-2 flex gap-1" role="radiogroup" aria-label="Target kind">
+        {([["page", "A page"], ["path", "Path or URL"], ["gone", "Gone (410)"]] as const).map(([k, label]) => (
+          <button key={k} type="button" role="radio" aria-checked={mode === k} className={`rounded-full px-3 py-1 text-xs ${mode === k ? "bg-accent text-white" : "bg-line/60 text-fg hover:bg-line"}`} onClick={() => onChange({ mode: k })}>{label}</button>
+        ))}
+      </div>
+      {mode === "page" && <PageTarget rule={rule} draft={draft} onChange={onChange} />}
+      {mode === "path" && (
+        <>
+          <input aria-label="Target path or URL" className="field-input font-mono text-xs" value={draft.path} placeholder="/new-page   or   https://other-site.com/page" onChange={(e) => onChange({ path: e.target.value })} />
+          <span className="mt-1 block text-xs text-muted">A path that a published page answers is saved as that page.</span>
+        </>
+      )}
+      {mode === "gone" && <p className="text-xs text-muted">Tells search engines the page is gone for good and won’t come back. Prefer a redirect to the closest page if there is one — that keeps the link value.</p>}
+    </fieldset>
+  );
+}
+
 function RuleDialog({ rule, initialSource, onClose }: { rule: RedirectRule | null; initialSource?: string; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const pages = useQuery({ queryKey: ["pages"], queryFn: ({ signal }) => api.pages(signal) });
-  const locales = useQuery({ queryKey: ["locales", "enabled"], queryFn: ({ signal }) => api.locales(signal) });
-  const t = rule?.target;
-  const [source, setSource] = useState(rule?.source ?? initialSource ?? "");
-  const [mode, setMode] = useState<"page" | "path" | "gone">(t?.kind === "page" || !t ? "page" : t.kind === "gone" ? "gone" : "path");
-  const [documentId, setDocumentId] = useState(t?.kind === "page" ? t.documentId : "");
-  const [targetLocale, setTargetLocale] = useState(t?.kind === "page" ? t.locale : "");
-  const [path, setPath] = useState(t?.kind === "path" ? t.path : t?.kind === "url" ? t.url : "");
-  const [status, setStatus] = useState<RedirectStatus>(rule?.status && rule.status !== 410 ? rule.status : 301);
-  const [keepQuery, setKeepQuery] = useState(rule?.keepQuery ?? true);
-  const [note, setNote] = useState(rule?.note ?? "");
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [draft, setDraft] = useState(() => draftOf(rule, initialSource));
+  const patch = (p: Partial<RuleDraft>) => setDraft((old) => ({ ...old, ...p }));
   const [error, setError] = useState("");
-  const pickRef = useRef<HTMLButtonElement>(null);
-  const pageName = pages.data?.find((p) => p.documentId === documentId)?.name ?? (t?.kind === "page" ? t.name : null);
+  const { mode, status } = draft;
 
   const save = useMutation({
     mutationFn: () => {
-      const body: RedirectInput = {
-        source: source.trim(),
-        status: mode === "gone" ? 410 : status,
-        keepQuery,
-        note: note.trim() || null,
-        ...(mode === "page" ? { targetDocumentId: documentId, targetLocale: targetLocale || null, target: null } : mode === "path" ? { target: path.trim(), targetDocumentId: null } : { target: null, targetDocumentId: null }),
-      };
+      const body = redirectInput(draft);
       return rule ? api.updateRedirect(rule.id, body) : api.createRedirect(body);
     },
     onSuccess: (r) => {
@@ -152,7 +257,7 @@ function RuleDialog({ rule, initialSource, onClose }: { rule: RedirectRule | nul
     },
     onError: (e) => setError((e).message),
   });
-  const valid = source.trim() && (mode === "gone" || (mode === "page" ? !!documentId : !!path.trim()));
+  const valid = isComplete(draft);
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -160,53 +265,17 @@ function RuleDialog({ rule, initialSource, onClose }: { rule: RedirectRule | nul
         <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (valid) save.mutate(); }}>
           <label className="text-sm">
             <span className="field-label">From</span>
-            <input className="field-input font-mono text-xs" value={source} placeholder="/old-page   or   /old-section/*   or   https://old-site.com/page" onChange={(e) => setSource(e.target.value)} />
+            <input className="field-input font-mono text-xs" value={draft.source} placeholder="/old-page   or   /old-section/*   or   https://old-site.com/page" onChange={(e) => patch({ source: e.target.value })} />
             <span className="mt-1 block text-xs text-muted">Case and a trailing slash don’t matter. End with <code>/*</code> to redirect everything under a path — the rest of the path is carried over.</span>
           </label>
 
-          <fieldset className="text-sm">
-            <legend className="field-label">To</legend>
-            <div className="mb-2 flex gap-1" role="radiogroup" aria-label="Target kind">
-              {([["page", "A page"], ["path", "Path or URL"], ["gone", "Gone (410)"]] as const).map(([k, label]) => (
-                <button key={k} type="button" role="radio" aria-checked={mode === k} className={`rounded-full px-3 py-1 text-xs ${mode === k ? "bg-accent text-white" : "bg-line/60 text-fg hover:bg-line"}`} onClick={() => setMode(k)}>{label}</button>
-              ))}
-            </div>
-            {mode === "page" && (
-              <div className="relative flex flex-wrap items-center gap-2">
-                <button ref={pickRef} type="button" className="field-input flex min-w-60 flex-1 items-center justify-between text-left" onClick={() => setPickerOpen(true)}>
-                  <span className={pageName ? "text-fg" : "text-muted"}>{pageName ?? "Choose a page…"}</span>
-                  <span className="shrink-0 rounded bg-published/15 px-1.5 py-0.5 text-[11px] text-fg">follows the page</span>
-                </button>
-                {(locales.data?.length ?? 0) > 1 && (
-                  <select aria-label="Language version" className="field-input w-auto" value={targetLocale} onChange={(e) => setTargetLocale(e.target.value)}>
-                    <option value="">site default language</option>
-                    {locales.data!.map((l) => <option key={l.code} value={l.code}>{l.displayName}</option>)}
-                  </select>
-                )}
-                {pickerOpen && (
-                  <PagePicker
-                    pages={pages.data ?? []}
-                    onPick={(id) => { setDocumentId(id); setPickerOpen(false); pickRef.current?.focus(); }}
-                    onClose={() => { setPickerOpen(false); pickRef.current?.focus(); }}
-                  />
-                )}
-                <span className="block w-full text-xs text-muted">Recommended: if the page moves later, the redirect follows it — no chains.</span>
-              </div>
-            )}
-            {mode === "path" && (
-              <>
-                <input aria-label="Target path or URL" className="field-input font-mono text-xs" value={path} placeholder="/new-page   or   https://other-site.com/page" onChange={(e) => setPath(e.target.value)} />
-                <span className="mt-1 block text-xs text-muted">A path that a published page answers is saved as that page.</span>
-              </>
-            )}
-            {mode === "gone" && <p className="text-xs text-muted">Tells search engines the page is gone for good and won’t come back. Prefer a redirect to the closest page if there is one — that keeps the link value.</p>}
-          </fieldset>
+          <TargetFields rule={rule} draft={draft} onChange={patch} />
 
           {mode !== "gone" && (
             <div className="flex flex-wrap items-end gap-4">
               <label className="text-sm">
                 <span className="field-label">Type</span>
-                <select className="field-input" value={status} onChange={(e) => setStatus(Number(e.target.value) as RedirectStatus)}>
+                <select className="field-input" value={status} onChange={(e) => patch({ status: oneOf(EDITABLE_STATUSES, Number(e.target.value)) })}>
                   <option value={301}>301 Permanent (recommended)</option>
                   <option value={308}>308 Permanent, keeps method</option>
                   <option value={302}>302 Temporary</option>
@@ -214,7 +283,7 @@ function RuleDialog({ rule, initialSource, onClose }: { rule: RedirectRule | nul
                 </select>
               </label>
               <div className="pb-2">
-                <Switch checked={keepQuery} onCheckedChange={setKeepQuery} label="Keep query string (?utm_… carried along)" />
+                <Switch checked={draft.keepQuery} onCheckedChange={(keepQuery) => patch({ keepQuery })} label="Keep query string (?utm_… carried along)" />
               </div>
             </div>
           )}
@@ -224,7 +293,7 @@ function RuleDialog({ rule, initialSource, onClose }: { rule: RedirectRule | nul
 
           <label className="text-sm">
             <span className="field-label">Note <span className="text-muted">(optional)</span></span>
-            <input className="field-input" value={note} placeholder="Why this redirect exists" onChange={(e) => setNote(e.target.value)} />
+            <input className="field-input" value={draft.note} placeholder="Why this redirect exists" onChange={(e) => patch({ note: e.target.value })} />
           </label>
 
           {error && <p className="text-xs text-danger" role="alert">{error}</p>}
@@ -237,6 +306,13 @@ function RuleDialog({ rule, initialSource, onClose }: { rule: RedirectRule | nul
     </Dialog>
   );
 }
+
+const IMPORT_TONE: Record<RedirectImportResult["rows"][number]["action"], BadgeTone> = {
+  error: "critical",
+  create: "positive",
+  update: "primary",
+  unchanged: "default",
+};
 
 function ImportDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -279,7 +355,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
                       <td className="px-2 py-1 font-mono">{r.source}</td>
                       <td className="px-2 py-1 font-mono">{r.target || "—"}</td>
                       <td className="px-2 py-1">
-                        <Badge tone={r.action === "error" ? "critical" : r.action === "create" ? "positive" : r.action === "update" ? "primary" : "default"}>{r.action}</Badge>
+                        <Badge tone={IMPORT_TONE[r.action]}>{r.action}</Badge>
                         {r.message && <span className="ml-1 text-danger">{r.message}</span>}
                       </td>
                     </tr>
@@ -348,6 +424,25 @@ function NotFoundList({ canWrite, onCreate }: { canWrite: boolean; onCreate: (pa
   );
 }
 
+/** The target as the search box sees it. */
+function targetText(t: RedirectTarget): string {
+  switch (t.kind) {
+    case "page":
+      return `${t.name ?? ""} ${t.url ?? ""}`;
+    case "path":
+      return t.path;
+    case "url":
+      return t.url;
+    case "gone":
+      return "gone";
+  }
+}
+
+function filterTone(key: Filter, active: boolean): string {
+  if (!active) return "bg-line/60 text-fg hover:bg-line";
+  return key === "problems" ? "bg-danger text-white" : "bg-accent text-white";
+}
+
 export function RedirectsPanel() {
   const { user } = useUser();
   const canWrite = user.permissions.includes("content.publish");
@@ -377,7 +472,7 @@ export function RedirectsPanel() {
       a.click();
       URL.revokeObjectURL(a.href);
     } catch (e) {
-      toast.error("Couldn’t export", (e as Error).message);
+      toast.error("Couldn’t export", errorMessage(e));
     }
   };
 
@@ -399,8 +494,7 @@ export function RedirectsPanel() {
       if ((filter === "auto" || filter === "manual" || filter === "import") && r.origin !== filter) return false;
       if (filter === "unused" && !isUnused(r, now)) return false;
       if (!needle) return true;
-      const t = r.target;
-      const hay = [r.source, r.note ?? "", t.kind === "page" ? `${t.name ?? ""} ${t.url ?? ""}` : t.kind === "path" ? t.path : t.kind === "url" ? t.url : "gone"].join(" ").toLowerCase();
+      const hay = [r.source, r.note ?? "", targetText(r.target)].join(" ").toLowerCase();
       return hay.includes(needle);
     });
   }, [all, q, filter, now]);
@@ -443,7 +537,7 @@ export function RedirectsPanel() {
               </label>
               <div className="flex flex-wrap gap-1">
                 {FILTERS.filter(([k]) => k === "all" || counts[k] > 0).map(([k, label]) => (
-                  <button key={k} aria-pressed={filter === k} className={`rounded-full px-2.5 py-0.5 text-xs ${filter === k ? (k === "problems" ? "bg-danger text-white" : "bg-accent text-white") : "bg-line/60 text-fg hover:bg-line"}`} onClick={() => setFilter(k)}>
+                  <button key={k} aria-pressed={filter === k} className={`rounded-full px-2.5 py-0.5 text-xs ${filterTone(k, filter === k)}`} onClick={() => setFilter(k)}>
                     {label} <span className="tnum opacity-75">{counts[k]}</span>
                   </button>
                 ))}
@@ -496,7 +590,7 @@ export function RedirectsPanel() {
                             <p key={p.code} className="mt-1 text-[11px] text-danger">⚠ {p.message}</p>
                           ))}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2"><Badge tone={r.status === 410 ? "default" : r.status === 302 || r.status === 307 ? "caution" : "primary"}>{STATUS_LABEL[r.status]}</Badge></td>
+                        <td className="whitespace-nowrap px-3 py-2"><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
                         <td className="whitespace-nowrap px-3 py-2 text-xs text-muted">
                           {r.hits > 0 ? <><span className="tnum text-fg">{r.hits}</span> · {r.lastHitAt ? relativeTime(r.lastHitAt) : ""}</> : "never"}
                         </td>

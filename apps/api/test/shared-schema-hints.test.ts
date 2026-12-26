@@ -5,7 +5,7 @@ import { type ContentTypeDef, type FieldDef, type FieldType, dataSchemaFor, fiel
  * `dataSchemaFor` (draft vs strict-publish validation) and `fieldFormatHint`
  * (the valueFormat/valueExample contract surfaced to agents).
  *
- * The hint shape mirrors `withFieldFormats` in apps/mcp/src/server.ts:
+ * The hint shape mirrors `withFieldFormats` in apps/mcp/src/tools/content-types.ts:
  *   const { format, example } = fieldFormatHint(f);
  *   return { ...f, valueFormat: format, valueExample: example };
  * i.e. list_content_types {name} returns each field with `valueFormat` + `valueExample`.

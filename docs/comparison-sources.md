@@ -63,7 +63,7 @@ Each claim maps to a test or a module in this repo:
 - Forms validated server-side against the published form: `submitForm` in `packages/db/src/forms.ts`, `forms-submit.test.ts`.
 - SEO + JSON-LD on every page: `delivery-seo-contract.test.ts`, `delivery-structured-data.test.ts`.
 - Automatic 301 on rename or move: `trackUrlChanges` in `packages/db/src/redirects.ts`, `redirects.test.ts`.
-- MCP acts as the calling user, REST parity test-enforced: `apps/mcp/src/server.ts`, `mcp-parity.test.ts`, `mcp-http-transport.test.ts`, `mcp-oauth.test.ts`.
+- MCP acts as the calling user, REST parity test-enforced: `apps/mcp/src/session.ts`, `mcp-parity.test.ts`, `mcp-http-transport.test.ts`, `mcp-oauth.test.ts`.
 - Multisite enforced in the query layer: `mcp-site-selection.test.ts` and the chokepoints described in `CLAUDE.md` → Multisite.
 - Visual click-to-edit: `@paperboycms/preview`, `apps/admin`.
 - No GraphQL: the source contains no GraphQL layer. No hosted option is offered.

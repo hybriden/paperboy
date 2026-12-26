@@ -14,6 +14,8 @@
  * key sees drafts (use it server-side only — e.g. Next.js Draft Mode).
  */
 
+import { visitorAddressHeader } from "./client-address.js";
+
 /**
  * A delivered content item — the Delivery API's resolved output shape.
  * Mirrors @paperboy/shared's DeliveryContent (compile-time parity-checked in
@@ -125,11 +127,22 @@ export function assignArm(experimentId: number | string, visitorKey: string | nu
   if (!visitorKey || total <= 0) return control;
   const bucket = (fnv1a(`${experimentId}:${visitorKey}`) % 10_000) / 10_000;
   let edge = 0;
+  let last = control;
   for (const a of arms) {
     edge += Math.max(0, a.weight) / total;
     if (bucket < edge) return a.key;
+    last = a.key;
   }
-  return arms[arms.length - 1]!.key;
+  return last;
+}
+
+function forcedArms(force: string): Map<string, string> {
+  const forced = new Map<string, string>();
+  for (const pair of force.split(",")) {
+    const [id, arm] = pair.trim().split(":");
+    if (id && arm) forced.set(id, arm);
+  }
+  return forced;
 }
 
 /**
@@ -145,7 +158,7 @@ export function assignArm(experimentId: number | string, visitorKey: string | nu
  */
 export function applyExperiments<T extends DeliveryContent>(item: T, opts: { visitorKey?: string | null; force?: string | null } = {}): { item: T; exposures: ExperimentExposure[] } {
   if (!item.experiments?.length) return { item, exposures: [] };
-  const forced = new Map((opts.force ?? "").split(",").map((p) => p.trim().split(":") as [string, string]).filter(([id, arm]) => id && arm));
+  const forced = forcedArms(opts.force ?? "");
   const data = { ...item.data };
   const exposures: ExperimentExposure[] = [];
   for (const e of item.experiments) {
@@ -228,6 +241,28 @@ export function formTimer(): { elapsed: () => number } {
   return { elapsed: () => Date.now() - started };
 }
 
+const INPUT_TYPES: ReadonlyMap<FormField["kind"], string> = new Map<FormField["kind"], string>([
+  ["email", "email"],
+  ["number", "number"],
+  ["date", "date"],
+  ["checkbox", "checkbox"],
+  ["consent", "checkbox"],
+  ["text", "text"],
+]);
+
+function constraintAttrs(field: FormField): Record<string, string | number> {
+  const attrs: Record<string, string | number> = {};
+  const type = INPUT_TYPES.get(field.kind);
+  if (type) attrs.type = type;
+  if (field.minLength != null) attrs.minLength = field.minLength;
+  if (field.maxLength != null) attrs.maxLength = field.maxLength;
+  if (field.min != null) attrs.min = field.min;
+  if (field.max != null) attrs.max = field.max;
+  if (field.pattern) attrs.pattern = field.pattern;
+  if (field.kind === "textarea" && field.rows) attrs.rows = field.rows;
+  return attrs;
+}
+
 /**
  * Field attributes for accessible markup, derived from the spec.
  *
@@ -262,18 +297,8 @@ export function fieldAttrs(
     "aria-invalid": opts.error ? true : undefined,
     "aria-describedby": described || undefined,
     placeholder: field.placeholder,
+    ...constraintAttrs(field),
   };
-  if (field.kind === "email") input.type = "email";
-  else if (field.kind === "number") input.type = "number";
-  else if (field.kind === "date") input.type = "date";
-  else if (field.kind === "checkbox" || field.kind === "consent") input.type = "checkbox";
-  else if (field.kind === "text") input.type = "text";
-  if (field.minLength != null) input.minLength = field.minLength;
-  if (field.maxLength != null) input.maxLength = field.maxLength;
-  if (field.min != null) input.min = field.min;
-  if (field.max != null) input.max = field.max;
-  if (field.pattern) input.pattern = field.pattern;
-  if (field.kind === "textarea" && field.rows) input.rows = field.rows;
   return { id, name: field.name, required: field.required, describedBy: described || undefined, helpId, errorId, input };
 }
 
@@ -312,12 +337,16 @@ export function formToolAttrs(spec: FormSpec): { toolname: string; tooldescripti
   return { toolname, tooldescription: intro ? `${title}: ${intro}` : `Fill in the "${title}" form` };
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 /** The text of a TipTap doc, blocks separated by a space. */
 function rtPlainText(v: unknown): string {
-  const node = v as RtNode | null;
-  if (!node || typeof node !== "object") return "";
-  if (typeof node.text === "string") return node.text;
-  return (node.content ?? []).map(rtPlainText).filter(Boolean).join(node.type === "paragraph" ? "" : " ");
+  if (!isObject(v)) return "";
+  if (typeof v.text === "string") return v.text;
+  const children: unknown[] = Array.isArray(v.content) ? v.content : [];
+  return children.map(rtPlainText).filter(Boolean).join(v.type === "paragraph" ? "" : " ");
 }
 
 export interface PaperboyClientOptions {
@@ -415,6 +444,37 @@ function mergeHeaders(extra: RequestInit["headers"], own: Record<string, string>
   return { ...Object.fromEntries(new Headers(extra)), ...own };
 }
 
+function isDelivered<T>(body: unknown): body is T | null {
+  return typeof body === "object";
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isObject(value) && Object.values(value).every((entry) => typeof entry === "string");
+}
+
+function isFormReceipt(body: unknown): body is { submissionId: string; confirmation: FormConfirmation } {
+  return isObject(body);
+}
+
+function deliveredBody<T>(status: number, body: unknown): T | null {
+  if (!isDelivered<T>(body)) throw new PaperboyError(status, `Delivery API ${status} did not answer with a JSON object`, body);
+  return body;
+}
+
+async function deliveryError(res: Response): Promise<PaperboyError> {
+  let message = `Delivery API ${res.status}`;
+  let body: unknown = null;
+  try {
+    body = await res.json();
+    const said = isObject(body) ? (body.message ?? body.error) : undefined;
+    if (typeof said === "string") message = said;
+  } catch {
+    /* non-JSON error body */
+  }
+  if (res.status === 401) message = `${message} — check the delivery key (pk_live_… for published, prv_… for preview)`;
+  return new PaperboyError(res.status, message, body);
+}
+
 export function createClient(options: PaperboyClientOptions) {
   const base = trimTrailingSlashes(options.baseUrl);
   const doFetch = options.fetch ?? globalThis.fetch;
@@ -441,23 +501,11 @@ export function createClient(options: PaperboyClientOptions) {
 
     const res = await doFetch(url, { ...options.fetchInit, headers: mergeHeaders(options.fetchInit?.headers, headers) });
 
-    if (res.status === 304 && cached) return { status: 200, body: cached.body as T };
+    if (res.status === 304 && cached) return { status: 200, body: deliveredBody<T>(200, cached.body) };
     if (res.status === 404) return { status: 404, body: null };
-    if (!res.ok) {
-      let message = `Delivery API ${res.status}`;
-      let body: unknown = null;
-      try {
-        body = await res.json();
-        const m = (body as { message?: string; error?: string }) ?? {};
-        message = m.message ?? m.error ?? message;
-      } catch {
-        /* non-JSON error body */
-      }
-      if (res.status === 401) message = `${message} — check the delivery key (pk_live_… for published, prv_… for preview)`;
-      throw new PaperboyError(res.status, message, body);
-    }
+    if (!res.ok) throw await deliveryError(res);
 
-    const body = (await res.json()) as T;
+    const body = deliveredBody<T>(res.status, await res.json());
     const etag = res.headers.get("etag");
     if (etags && etag) {
       // Bounded LRU: cap the cache so a long-lived consumer browsing an unbounded
@@ -465,7 +513,8 @@ export function createClient(options: PaperboyClientOptions) {
       // the oldest when over the cap, and refresh recency by re-inserting on write.
       etags.delete(url);
       etags.set(url, { etag, body });
-      if (etags.size > ETAG_CACHE_MAX) etags.delete(etags.keys().next().value as string);
+      const oldest = etags.keys().next();
+      if (etags.size > ETAG_CACHE_MAX && !oldest.done) etags.delete(oldest.value);
     }
     return { status: res.status, body };
   }
@@ -564,9 +613,9 @@ export function createClient(options: PaperboyClientOptions) {
       const headers: Record<string, string> = {
         authorization: `Bearer ${options.key}`,
         "content-type": "application/json",
+        ...visitorAddressHeader(input.visitorIp),
       };
       if (input.idempotencyKey) headers["idempotency-key"] = input.idempotencyKey;
-      if (input.visitorIp && /^[0-9a-f.:]{2,45}$/i.test(input.visitorIp)) headers["x-forwarded-for"] = input.visitorIp;
       const res = await doFetch(url, {
         ...options.fetchInit,
         method: "POST",
@@ -583,11 +632,14 @@ export function createClient(options: PaperboyClientOptions) {
       if (!res.ok) {
         // One parse for both branches: a 422 is the per-field result ONLY when
         // it carries JSON — a proxy's HTML 422 is an error like any other.
-        const body = (await res.json().catch(() => null)) as { fields?: Record<string, string>; message?: string } | null;
-        if (res.status === 422 && body) return { ok: false, fields: body.fields ?? { _form: "The form could not be submitted." } };
-        throw new PaperboyError(res.status, body?.message || `Form submission failed (${res.status})`, body);
+        const body: unknown = await res.json().catch(() => null);
+        const answer = isObject(body) ? body : {};
+        if (res.status === 422 && body) return { ok: false, fields: isStringRecord(answer.fields) ? answer.fields : { _form: "The form could not be submitted." } };
+        const said = typeof answer.message === "string" ? answer.message : "";
+        throw new PaperboyError(res.status, said || `Form submission failed (${res.status})`, body);
       }
-      const body = (await res.json()) as { submissionId: string; confirmation: FormConfirmation };
+      const body: unknown = await res.json();
+      if (!isFormReceipt(body)) throw new PaperboyError(res.status, `Form submission answered ${res.status} without a receipt`, body);
       return { ok: true, submissionId: body.submissionId, confirmation: body.confirmation };
     },
 
@@ -687,44 +739,40 @@ function trimTrailingSlashes(s: string): string {
   return s.slice(0, end);
 }
 
+function findRule(rules: RedirectManifestRule[], path: string): { rule: RedirectManifestRule; suffix: string } | null {
+  const exact = rules.find((rule) => rule.match === "exact" && rule.from === path);
+  if (exact) return { rule: exact, suffix: "" };
+  let hit: { rule: RedirectManifestRule; suffix: string } | null = null;
+  for (const rule of rules) {
+    if (rule.match !== "prefix") continue;
+    const base = rule.from === "/" ? "" : rule.from;
+    const matches = path === rule.from || path.startsWith(`${base}/`);
+    if (matches && (!hit || rule.from.length > hit.rule.from.length)) hit = { rule, suffix: path.slice(base.length) };
+  }
+  return hit;
+}
+
 export function matchRedirect(manifest: RedirectManifest, requestPath: string): RedirectMatch | null {
   const [rawPath = "", ...q] = requestPath.split("?");
   const query = q.join("?").split("#")[0] ?? "";
   const path = normalizeRedirectPath(rawPath);
-  let hit: RedirectManifestRule | undefined;
-  let suffix = "";
-  for (const rule of manifest.rules) {
-    if (rule.match === "exact" && rule.from === path) {
-      hit = rule;
-      suffix = "";
-      break;
-    }
-  }
-  if (!hit) {
-    for (const rule of manifest.rules) {
-      if (rule.match !== "prefix") continue;
-      const base = rule.from === "/" ? "" : rule.from;
-      if ((path === rule.from || path.startsWith(`${base}/`)) && (!hit || rule.from.length > hit.from.length)) {
-        hit = rule;
-        suffix = path.slice(base.length);
-      }
-    }
-  }
+  const hit = findRule(manifest.rules, path);
   if (!hit) return null;
-  if (hit.to === null) return { rule: hit, status: hit.status, location: null };
-  let location = suffix && suffix !== "/" ? `${trimTrailingSlashes(hit.to)}${suffix}` : hit.to;
+  const { rule, suffix } = hit;
+  if (rule.to === null) return { rule, status: rule.status, location: null };
+  let location = suffix && suffix !== "/" ? `${trimTrailingSlashes(rule.to)}${suffix}` : rule.to;
   // The suffix is decoded visitor input. Onto a root target it IS the location,
   // and "/\evil.example" or "/<tab>/evil.example" resolve to another host in a
   // browser. A relative location starts with exactly one slash.
   if (!/^[a-z][a-z0-9+.-]*:/i.test(location)) location = `/${location.replace(/^[/\\\s]+/, "")}`;
-  if (hit.keepQuery && query) location += `${location.includes("?") ? "&" : "?"}${query}`;
-  return { rule: hit, status: hit.status, location };
+  if (rule.keepQuery && query) location += `${location.includes("?") ? "&" : "?"}${query}`;
+  return { rule, status: rule.status, location };
 }
 
 /* =========================================================================
  * Delivery-consumption render helpers — pure, DOM-free transforms for content
  * the Delivery API returns. Inlined here (not a separate module) so the package
- * stays single-file: no internal import to resolve, which keeps it consumable
+ * stays single-file (client-address.ts apart): no other internal import to resolve, which keeps it consumable
  * from source (bundlers) AND as published ESM (Node) without extension hazards.
  * ========================================================================= */
 
@@ -781,37 +829,39 @@ function rtApplyMarks(text: string, marks?: { type: string; attrs?: Record<strin
   return out;
 }
 
+const RT_WRAPPERS: ReadonlyMap<string | undefined, string> = new Map([
+  ["paragraph", "p"],
+  ["bulletList", "ul"],
+  ["orderedList", "ol"],
+  ["listItem", "li"],
+  ["blockquote", "blockquote"],
+]);
+
+function rtHeadingTag(node: RtNode): string {
+  const n = Math.round(Number(node.attrs?.level));
+  const lvl = Number.isFinite(n) ? Math.min(Math.max(n, 1), 6) : 2; // non-numeric level → h2, never <hNaN>
+  return `h${lvl}`;
+}
+
+function rtImage(node: RtNode): string {
+  const src = rtScalar(node.attrs?.src).trim();
+  if (!/^(https?:|\/(?!\/))/i.test(src)) return "";
+  const alt = rtEsc(rtScalar(node.attrs?.alt));
+  const width = Number(node.attrs?.width);
+  const style = Number.isFinite(width) && width >= 10 && width <= 100 ? ` style="width:${Math.round(width)}%"` : "";
+  return `<img src="${rtEsc(src)}" alt="${alt}" loading="lazy"${style}/>`;
+}
+
 function rtRenderNode(node: RtNode): string {
   if (node.type === "text") return rtApplyMarks(node.text ?? "", node.marks);
   const inner = (node.content ?? []).map(rtRenderNode).join("");
+  const tag = node.type === "heading" ? rtHeadingTag(node) : RT_WRAPPERS.get(node.type);
+  if (tag) return `<${tag}>${inner}</${tag}>`;
   switch (node.type) {
-    case "doc":
-      return inner;
-    case "paragraph":
-      return `<p>${inner}</p>`;
-    case "heading": {
-      const n = Math.round(Number(node.attrs?.level));
-      const lvl = Number.isFinite(n) ? Math.min(Math.max(n, 1), 6) : 2; // non-numeric level → h2, never <hNaN>
-      return `<h${lvl}>${inner}</h${lvl}>`;
-    }
-    case "bulletList":
-      return `<ul>${inner}</ul>`;
-    case "orderedList":
-      return `<ol>${inner}</ol>`;
-    case "listItem":
-      return `<li>${inner}</li>`;
-    case "blockquote":
-      return `<blockquote>${inner}</blockquote>`;
     case "codeBlock":
       return `<pre><code>${inner}</code></pre>`;
-    case "image": {
-      const src = rtScalar(node.attrs?.src).trim();
-      if (!/^(https?:|\/(?!\/))/i.test(src)) return "";
-      const alt = rtEsc(rtScalar(node.attrs?.alt));
-      const width = Number(node.attrs?.width);
-      const style = Number.isFinite(width) && width >= 10 && width <= 100 ? ` style="width:${Math.round(width)}%"` : "";
-      return `<img src="${rtEsc(src)}" alt="${alt}" loading="lazy"${style}/>`;
-    }
+    case "image":
+      return rtImage(node);
     case "horizontalRule":
       return "<hr/>";
     case "hardBreak":
@@ -834,7 +884,7 @@ export function renderRichText(doc: unknown): string {
 
 /** True if a value looks like a richtext document (vs a plain string/markdown). */
 export function isRichTextDoc(v: unknown): boolean {
-  return !!v && typeof v === "object" && ((v as RtNode).type === "doc" || Array.isArray((v as RtNode).content));
+  return isObject(v) && (v.type === "doc" || Array.isArray(v.content));
 }
 
 /** A block as the Delivery API serializes it inside a content area. */
@@ -887,8 +937,10 @@ export function renderKind(fieldType: string | undefined): FieldRenderKind {
   }
 }
 
-const looksLikeBlocks = (v: unknown): v is AreaBlock[] =>
-  Array.isArray(v) && v.length > 0 && v.every((b) => b != null && typeof b === "object" && "blockType" in (b as object));
+const isAreaValue = (v: unknown): v is AreaBlock[] => Array.isArray(v);
+
+const looksLikeArea = (field: string, blocks: AreaBlock[]): boolean =>
+  blocks.length > 0 ? blocks.every((b) => isObject(b) && "blockType" in b) : /area$/i.test(field);
 
 /**
  * Every content-area field on a delivered item's `data`, keyed by field name.
@@ -908,14 +960,12 @@ export function contentAreas(
   data: Record<string, unknown>,
   fieldTypes?: Record<string, string>,
 ): { field: string; blocks: AreaBlock[] }[] {
-  if (fieldTypes) {
-    return Object.entries(data)
-      .filter(([field, v]) => fieldTypes[field] === "contentArea" && Array.isArray(v))
-      .map(([field, v]) => ({ field, blocks: v as AreaBlock[] }));
+  const areas: { field: string; blocks: AreaBlock[] }[] = [];
+  for (const [field, value] of Object.entries(data)) {
+    if (!isAreaValue(value)) continue;
+    if (fieldTypes ? fieldTypes[field] === "contentArea" : looksLikeArea(field, value)) areas.push({ field, blocks: value });
   }
-  return Object.entries(data)
-    .filter(([field, v]) => looksLikeBlocks(v) || (Array.isArray(v) && v.length === 0 && /area$/i.test(field)))
-    .map(([field, v]) => ({ field, blocks: v as AreaBlock[] }));
+  return areas;
 }
 
 /**

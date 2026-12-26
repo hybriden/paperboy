@@ -55,7 +55,7 @@ describe("MCP agent journeys (real production sequences)", () => {
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     const adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "journey-suite", userId: adminId } });
     const token = minted.json().token as string;
@@ -125,7 +125,7 @@ describe("MCP agent journeys (real production sequences)", () => {
 
       const res = await deliveryBySlug("gpu-prices-climb-again-what-it-means", "en");
       expect(res.statusCode).toBe(200);
-      const body = res.json() as { name: string; data: Record<string, unknown> };
+      const body = res.json<{ name: string; data: Record<string, unknown> }>();
       expect(body.name).toBe("GPU prices climb again — what it means");
       // The contract that broke in the original TipTap-flattening incident:
       // what the agent sent is EXACTLY what delivery serves.
@@ -181,7 +181,7 @@ describe("MCP agent journeys (real production sequences)", () => {
     it("the nb post is live at the inherited slug through delivery", async () => {
       const res = await deliveryBySlug("japansk-interior-en-historie", "nb");
       expect(res.statusCode).toBe(200);
-      expect((res.json() as { locale: string }).locale).toBe("nb");
+      expect(res.json<{ locale: string }>().locale).toBe("nb");
     });
 
     // J3 — the 2026-06-07 follow-up: translate and publish the OTHER locale.
@@ -199,10 +199,10 @@ describe("MCP agent journeys (real production sequences)", () => {
 
       const en = await deliveryBySlug("japansk-interior-en-historie", "en");
       expect(en.statusCode).toBe(200);
-      expect((en.json() as { data: { title: string } }).data.title).toBe("Japanese Interior: A History");
+      expect(en.json<{ data: { title: string } }>().data.title).toBe("Japanese Interior: A History");
       // nb must be untouched by the en publish.
       const nb = await deliveryBySlug("japansk-interior-en-historie", "nb");
-      expect((nb.json() as { data: { title: string } }).data.title).toBe("Japansk interiør: en historie");
+      expect(nb.json<{ data: { title: string } }>().data.title).toBe("Japansk interiør: en historie");
     });
   });
 
@@ -598,7 +598,7 @@ describe("MCP agent journeys (real production sequences)", () => {
         headers: authHeaders(admin),
       });
       expect(res.statusCode).toBe(200);
-      const all = res.json() as Array<{ action: string; detail: { fields?: Array<{ field: string; inputKind: string; input: string }> } }>;
+      const all = res.json<Array<{ action: string; detail: { fields?: Array<{ field: string; inputKind: string; input: string }> } }>>();
       const rows = all.filter((r) => r.action === "content.richtext_coerced");
       expect(rows.length).toBeGreaterThanOrEqual(1);
       const trail = rows[0].detail.fields!.find((f) => f.field === "intro");

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } from "./helpers.js";
+import { SCRIPT_URL } from "./script-url.js";
 
 /**
  * The delivered SEO + schema.org contract (2026-06-08). Every PAGE item carries
@@ -94,7 +95,7 @@ describe("delivery seo contract", () => {
     // into <link rel="canonical"> — so a javascript: URL or a stray word became
     // the page's canonical.
     const bad = await create("ArticlePage", "Bad Canonical");
-    await put(bad, { heading: "Bad Canonical", canonicalUrl: "javascript:alert(1)" });
+    await put(bad, { heading: "Bad Canonical", canonicalUrl: SCRIPT_URL });
     await publish(bad);
     const badBody = (await deliver(bad)).json();
     expect(badBody.seo.canonicalPath).toBe(badBody.urlPath);

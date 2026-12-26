@@ -66,7 +66,7 @@ describe("OpenAPI surface — stable digest snapshot", () => {
   it("serves the OpenAPI JSON over HTTP (/api/docs/json)", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/docs/json" });
     expect(res.statusCode).toBe(200);
-    const doc = res.json() as JsonObj;
+    const doc = res.json<JsonObj>();
     expect(doc.openapi).toBe("3.1.0");
     expect(asObj(doc.paths)).toBeTruthy();
   });

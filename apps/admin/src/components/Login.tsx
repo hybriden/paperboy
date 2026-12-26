@@ -49,7 +49,7 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
 
   // Step 1 — email only. 2FA accounts go straight to the code (passwordless);
   // everyone else is asked for a password.
-  async function submitEmail(e: React.FormEvent) {
+  async function submitEmail(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
@@ -66,7 +66,7 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
   }
 
   // Step 2a — password (non-2FA accounts).
-  async function submitPassword(e: React.FormEvent) {
+  async function submitPassword(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
@@ -83,7 +83,7 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
   }
 
   // Step 2b — TOTP / backup code.
-  async function submitMfa(e: React.FormEvent) {
+  async function submitMfa(e: React.SubmitEvent) {
     e.preventDefault();
     if (!mfaToken) return;
     setBusy(true);

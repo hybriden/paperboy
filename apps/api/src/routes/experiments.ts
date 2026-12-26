@@ -14,7 +14,7 @@ import { EXPERIMENT_ARMS, EXPERIMENT_MODES, EXPERIMENT_STATUSES } from "@paperbo
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { requireAuth, requireCsrf, requirePermission } from "../security.js";
+import { accessCtxOf, requireAuth, requireCsrf, requirePermission, userOf } from "../security.js";
 
 /**
  * A/B experiments (#125) for the ACTIVE site. Reading needs content.read,
@@ -76,7 +76,7 @@ export async function registerExperimentRoutes(appBase: FastifyInstance): Promis
   const app = appBase.withTypeProvider<ZodTypeProvider>();
   app.addHook("preHandler", requireAuth);
   const log = (req: FastifyRequest, action: string, e: { id: number; documentId: string; locale: string; name?: string }, detail: Record<string, unknown> = {}) =>
-    audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: req.user!.id, action, documentId: e.documentId, locale: e.locale, ip: req.ip, detail: { id: e.id, name: e.name, ...detail } });
+    audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: userOf(req).id, action, documentId: e.documentId, locale: e.locale, ip: req.ip, detail: { id: e.id, name: e.name, ...detail } });
 
   app.get(
     "/experiments",
@@ -89,13 +89,13 @@ export async function registerExperimentRoutes(appBase: FastifyInstance): Promis
         response: { 200: z.array(ExperimentOut) },
       },
     },
-    async (req) => listExperiments(app.db, req.accessCtx!, req.query),
+    async (req) => listExperiments(app.db, accessCtxOf(req), req.query),
   );
 
   app.get(
     "/experiments/settings",
     { preHandler: [requirePermission("content.read")], schema: { tags: ["manage"], summary: "A/B privacy mode and run-length warning (active site)", response: { 200: Settings } } },
-    async (req) => getExperimentSettings(app.db, req.accessCtx!),
+    async (req) => getExperimentSettings(app.db, accessCtxOf(req)),
   );
 
   app.put(
@@ -105,8 +105,8 @@ export async function registerExperimentRoutes(appBase: FastifyInstance): Promis
       schema: { tags: ["manage"], summary: "Set the A/B privacy mode and run-length warning", body: z.object({ mode: z.enum(EXPERIMENT_MODES).optional(), warnDays: z.number().int().optional() }), response: { 200: Settings } },
     },
     async (req) => {
-      const out = await setExperimentSettings(app.db, req.accessCtx!, req.body);
-      await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: req.user!.id, action: "experiment.settings", ip: req.ip, detail: req.body });
+      const out = await setExperimentSettings(app.db, accessCtxOf(req), req.body);
+      await audit(app.db, { siteId: req.accessCtx?.siteId, actorUserId: userOf(req).id, action: "experiment.settings", ip: req.ip, detail: req.body });
       return out;
     },
   );
@@ -114,14 +114,14 @@ export async function registerExperimentRoutes(appBase: FastifyInstance): Promis
   app.get(
     "/experiments/:id",
     { preHandler: [requirePermission("content.read")], schema: { tags: ["manage"], summary: "One experiment with its results", params: IdParams, response: { 200: ExperimentDetail } } },
-    async (req) => getExperiment(app.db, req.accessCtx!, req.params.id),
+    async (req) => getExperiment(app.db, accessCtxOf(req), req.params.id),
   );
 
   app.post(
     "/experiments",
     { preHandler: [requireCsrf, requirePermission("content.update")], schema: { tags: ["manage"], summary: "Create an experiment (draft) on a page's content area", body: CreateBody, response: { 200: ExperimentOut } } },
     async (req) => {
-      const out = await createExperiment(app.db, req.accessCtx!, req.body);
+      const out = await createExperiment(app.db, accessCtxOf(req), req.body);
       await log(req, "experiment.create", out, { area: out.area, versions: out.arms.length });
       return out;
     },
@@ -131,7 +131,7 @@ export async function registerExperimentRoutes(appBase: FastifyInstance): Promis
     "/experiments/:id",
     { preHandler: [requireCsrf, requirePermission("content.update")], schema: { tags: ["manage"], summary: "Edit a draft or paused experiment", params: IdParams, body: UpdateBody, response: { 200: ExperimentOut } } },
     async (req) => {
-      const out = await updateExperiment(app.db, req.accessCtx!, req.params.id, req.body);
+      const out = await updateExperiment(app.db, accessCtxOf(req), req.params.id, req.body);
       await log(req, "experiment.update", out);
       return out;
     },
@@ -141,7 +141,7 @@ export async function registerExperimentRoutes(appBase: FastifyInstance): Promis
     "/experiments/:id/start",
     { preHandler: [requireCsrf, requirePermission("content.publish")], schema: { tags: ["manage"], summary: "Start (or resume) an experiment", params: IdParams, response: { 200: ExperimentOut } } },
     async (req) => {
-      const out = await startExperiment(app.db, req.accessCtx!, req.params.id);
+      const out = await startExperiment(app.db, accessCtxOf(req), req.params.id);
       await log(req, "experiment.start", out);
       return out;
     },
@@ -151,7 +151,7 @@ export async function registerExperimentRoutes(appBase: FastifyInstance): Promis
     "/experiments/:id/pause",
     { preHandler: [requireCsrf, requirePermission("content.publish")], schema: { tags: ["manage"], summary: "Pause a running experiment (visitors see version A)", params: IdParams, response: { 200: ExperimentOut } } },
     async (req) => {
-      const out = await pauseExperiment(app.db, req.accessCtx!, req.params.id);
+      const out = await pauseExperiment(app.db, accessCtxOf(req), req.params.id);
       await log(req, "experiment.pause", out);
       return out;
     },
@@ -170,7 +170,7 @@ export async function registerExperimentRoutes(appBase: FastifyInstance): Promis
       },
     },
     async (req) => {
-      const out = await endExperiment(app.db, req.accessCtx!, req.params.id, req.body);
+      const out = await endExperiment(app.db, accessCtxOf(req), req.params.id, req.body);
       await log(req, "experiment.end", out.experiment, { winner: out.experiment.winner, applied: out.applied });
       return out;
     },

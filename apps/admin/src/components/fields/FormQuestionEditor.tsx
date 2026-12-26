@@ -113,36 +113,47 @@ export function FormQuestionEditor({ type, block, disabled, onUpdate, renderFiel
  * value it mirrors is editable right below.
  */
 function QuestionPreview({ spec }: { spec: FormFieldSpec }) {
-  const boxKinds = new Set(["checkbox", "consent"]);
   return (
     <div data-testid="question-preview" className="rounded-(--radius) border border-line bg-canvas/60 px-3 pb-3 pt-2">
       <p className="eyebrow mb-2">As the visitor sees it</p>
       <div aria-hidden>
-        {spec.kind === "static" ? (
-          <>
-            {spec.heading && <p className="text-sm font-semibold text-fg">{spec.heading}</p>}
-            <p className="text-xs italic text-muted">Text between questions — collects no answer.</p>
-          </>
-        ) : boxKinds.has(spec.kind) ? (
-          <span className="flex items-start gap-2 text-sm text-fg">
-            <span className="mt-0.5 h-4 w-4 shrink-0 rounded border border-line bg-panel" />
-            <span>
-              {spec.label || "…"}
-              {spec.required && <span className="text-danger"> *</span>}
-            </span>
-          </span>
-        ) : (
-          <>
-            <p className="text-sm font-medium text-fg">
-              {spec.label || "…"}
-              {spec.required && <span className="text-danger"> *</span>}
-            </p>
-            <PreviewControl spec={spec} />
-          </>
-        )}
+        <PreviewBody spec={spec} />
         {spec.helpText && <p className="mt-1 text-xs text-muted">{spec.helpText}</p>}
       </div>
     </div>
+  );
+}
+
+const BOX_KINDS = new Set(["checkbox", "consent"]);
+
+function PreviewBody({ spec }: { spec: FormFieldSpec }) {
+  if (spec.kind === "static") {
+    return (
+      <>
+        {spec.heading && <p className="text-sm font-semibold text-fg">{spec.heading}</p>}
+        <p className="text-xs italic text-muted">Text between questions — collects no answer.</p>
+      </>
+    );
+  }
+  const label = (
+    <>
+      {spec.label || "…"}
+      {spec.required && <span className="text-danger"> *</span>}
+    </>
+  );
+  if (BOX_KINDS.has(spec.kind)) {
+    return (
+      <span className="flex items-start gap-2 text-sm text-fg">
+        <span className="mt-0.5 h-4 w-4 shrink-0 rounded border border-line bg-panel" />
+        <span>{label}</span>
+      </span>
+    );
+  }
+  return (
+    <>
+      <p className="text-sm font-medium text-fg">{label}</p>
+      <PreviewControl spec={spec} />
+    </>
   );
 }
 

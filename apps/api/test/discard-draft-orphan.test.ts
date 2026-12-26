@@ -89,7 +89,7 @@ describe("discard-draft cannot orphan a never-published page", () => {
     });
     // The live symptom: a node whose name is its own documentId and whose
     // per-locale status map is empty, because no version remains.
-    for (const node of tree.json() as Array<{ documentId: string; name: string; locales: object }>) {
+    for (const node of tree.json<Array<{ documentId: string; name: string; locales: object }>>()) {
       expect(node.name).not.toBe(node.documentId);
       expect(Object.keys(node.locales).length).toBeGreaterThan(0);
     }

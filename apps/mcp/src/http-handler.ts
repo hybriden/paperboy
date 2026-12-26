@@ -48,6 +48,25 @@ export function makeMcpHttpHandler(deps: McpHttpDeps) {
   // Which user opened each session. A session id is not a credential: another
   // user's valid token must not be able to drive it.
   const owners = new Map<string, string>();
+  async function continueSession(sid: string, principal: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const existing = deps.sessions.get(sid);
+    if (!existing) {
+      // A session id we don't know: the process restarted, or the idle reaper
+      // closed it. The spec requires 404 here — it is the signal a client
+      // acts on to start a new session. Handing the request to a fresh
+      // transport instead answered 400 "Server not initialized", and clients
+      // (Claude among them) never recovered until the connector was re-added.
+      owners.delete(sid);
+      json(res, 404, { jsonrpc: "2.0", error: { code: -32001, message: "Session not found — initialize a new session" }, id: null });
+      return;
+    }
+    if (owners.get(sid) !== principal) {
+      json(res, 403, { error: "This session belongs to another user — initialize a new one" });
+      return;
+    }
+    deps.lastSeen.set(sid, Date.now());
+    await existing.handleRequest(req, res);
+  }
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = (req.url ?? "/").split("?")[0];
     if (path === "/health") {
@@ -69,24 +88,8 @@ export function makeMcpHttpHandler(deps: McpHttpDeps) {
         return;
       }
       const sid = req.headers["mcp-session-id"];
-      const existing = typeof sid === "string" ? deps.sessions.get(sid) : undefined;
-      if (typeof sid === "string" && !existing) {
-        // A session id we don't know: the process restarted, or the idle reaper
-        // closed it. The spec requires 404 here — it is the signal a client
-        // acts on to start a new session. Handing the request to a fresh
-        // transport instead answered 400 "Server not initialized", and clients
-        // (Claude among them) never recovered until the connector was re-added.
-        owners.delete(sid);
-        json(res, 404, { jsonrpc: "2.0", error: { code: -32001, message: "Session not found — initialize a new session" }, id: null });
-        return;
-      }
-      if (existing && owners.get(sid as string) !== principal) {
-        json(res, 403, { error: "This session belongs to another user — initialize a new one" });
-        return;
-      }
-      if (existing) {
-        deps.lastSeen.set(sid as string, Date.now());
-        await existing.handleRequest(req, res);
+      if (typeof sid === "string") {
+        await continueSession(sid, principal, req, res);
         return;
       }
       // No known session → start a new one (the request must be `initialize`;

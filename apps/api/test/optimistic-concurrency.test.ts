@@ -50,7 +50,7 @@ describe("optimistic concurrency on the working draft", () => {
       headers: authHeaders(admin),
     });
     expect(r.statusCode, r.body).toBe(200);
-    return r.json() as { revision: number; data: Record<string, unknown> };
+    return r.json<{ revision: number; data: Record<string, unknown> }>();
   };
 
   const write = (documentId: string, payload: Record<string, unknown>) =>

@@ -1,4 +1,5 @@
 import type { BlockInstance, ContentTypeDef } from "@paperboy/shared";
+import { isRecord } from "./narrow.js";
 
 /**
  * Where the properties pane currently is inside a document's block tree.
@@ -26,10 +27,21 @@ export interface BlockPathStep {
 
 export type BlockPath = BlockPathStep[];
 
+function isBlockList(value: unknown[]): value is BlockInstance[] {
+  return value.every(isRecord);
+}
+
+/** A stored content-area value as its blocks; an unset area holds none. */
+export function blocksOf(value: unknown): BlockInstance[] {
+  if (!Array.isArray(value)) return [];
+  const items: unknown[] = value;
+  if (!isBlockList(items)) throw new Error("A content area holds something that is not a block");
+  return items;
+}
+
 /** The blocks held by one content-area field of a data object. */
 function areaOf(data: Record<string, unknown>, field: string): BlockInstance[] {
-  const v = data[field];
-  return Array.isArray(v) ? (v as BlockInstance[]) : [];
+  return blocksOf(data[field]);
 }
 
 /**

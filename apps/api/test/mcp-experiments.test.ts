@@ -18,7 +18,7 @@ describe("MCP experiments toolset", () => {
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    const users = (await manage("GET", "/users")).json() as Array<{ id: string; email: string }>;
+    const users = (await manage("GET", "/users")).json<Array<{ id: string; email: string }>>();
     const minted = await manage("POST", "/mcp-tokens", { name: "ab-suite", userId: users.find((u) => u.email === "admin@paperboy.test")!.id });
     mcp = new McpClient({ DATABASE_URL: TEST_DB, MCP_TOKEN: minted.json().token as string, MCP_HTTP_PORT: "" });
     await mcp.initialize();
@@ -60,7 +60,7 @@ describe("MCP experiments toolset", () => {
     expect(ended.isError, ended.text).toBe(false);
     expect(ended.json).toMatchObject({ applied: "draft", experiment: { status: "ended", winner: "b" } });
 
-    const entries = (await manage("GET", "/audit?limit=50")).json() as Array<{ action: string; ip: string | null }>;
+    const entries = (await manage("GET", "/audit?limit=50")).json<Array<{ action: string; ip: string | null }>>();
     expect(entries.filter((e) => e.action.startsWith("experiment.") && e.ip === "mcp").map((e) => e.action)).toEqual(expect.arrayContaining(["experiment.create", "experiment.pause", "experiment.end"]));
     await manage("POST", "/site/agent-review", { required: false });
   });

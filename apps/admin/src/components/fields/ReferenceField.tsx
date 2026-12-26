@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api } from "../../lib/api.js";
+import { isRecord, isString } from "../../lib/narrow.js";
 
 /**
  * Picker for a `reference` field. Stores { documentId, type } — the delivery
@@ -35,7 +36,7 @@ export function ReferenceField({
   const pages = useQuery({ queryKey: ["pages"], queryFn: ({ signal }) => api.pages(signal) });
   const blocks = useQuery({ queryKey: ["blocks"], queryFn: ({ signal }) => api.blocks(signal) });
   const types = useQuery({ queryKey: ["content-types"], queryFn: ({ signal }) => api.contentTypes(signal) });
-  const v = (value as { documentId?: string } | null) ?? null;
+  const selectedId = isRecord(value) && isString(value.documentId) ? value.documentId : "";
 
   const accepts = useMemo(() => {
     const allow = new Set(allowedTypes);
@@ -82,8 +83,8 @@ export function ReferenceField({
   // Name what is being chosen. "choose a page" was wrong whenever the field
   // pointed at anything else.
   const placeholder = useMemo(() => {
-    if (allowedTypes.length !== 1) return "— choose —";
-    const only = allowedTypes[0]!;
+    const [only, ...others] = allowedTypes;
+    if (only === undefined || others.length > 0) return "— choose —";
     const display = (types.data ?? []).find((t) => t.name === only)?.displayName ?? only;
     return `— choose a ${display} —`;
   }, [allowedTypes, types.data]);
@@ -92,7 +93,7 @@ export function ReferenceField({
     <select
       id={id}
       className="field-input"
-      value={v?.documentId ?? ""}
+      value={selectedId}
       disabled={disabled}
       onChange={(e) => {
         const picked = rows.find((r) => r.documentId === e.target.value);

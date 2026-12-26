@@ -80,15 +80,24 @@ function unsplashError(action: string, status: number): Error {
   return new Error(`Unsplash ${action} failed (${status}) — try again; if it persists, check https://status.unsplash.com.`);
 }
 
-interface UnsplashPhoto {
-  id: string;
-  description?: string | null;
-  alt_description?: string | null;
-  width: number;
-  height: number;
-  urls: { regular: string; small: string };
-  links: { html: string; download_location: string };
-  user: { name: string; links: { html: string } };
+const UnsplashPhoto = z.object({
+  id: z.string(),
+  description: z.string().nullish(),
+  alt_description: z.string().nullish(),
+  width: z.number(),
+  height: z.number(),
+  urls: z.object({ regular: z.string(), small: z.string() }),
+  links: z.object({ html: z.string(), download_location: z.string() }),
+  user: z.object({ name: z.string(), links: z.object({ html: z.string() }) }),
+});
+type UnsplashPhoto = z.infer<typeof UnsplashPhoto>;
+const UnsplashSearch = z.object({ results: z.array(UnsplashPhoto).nullish() });
+
+async function readUnsplash<T>(res: Response, schema: z.ZodType<T>, action: string): Promise<T> {
+  const parsed = schema.safeParse(await res.json());
+  if (parsed.success) return parsed.data;
+  const where = parsed.error.issues.map((issue) => issue.path.join(".")).join(", ");
+  throw new Error(`Unsplash ${action} returned an unexpected response (at ${where || "the top level"}) — try again; if it persists, check https://status.unsplash.com.`);
 }
 
 function unsplashHeaders(apiKey: string): Record<string, string> {
@@ -117,10 +126,10 @@ const unsplash: StockProvider = {
       per_page: String(perPage),
       content_filter: "high",
     });
-    const res = await fetchWithTimeout(`https://api.unsplash.com/search/photos?${qs}`, { headers: unsplashHeaders(apiKey) });
+    const res = await fetchWithTimeout(`https://api.unsplash.com/search/photos?${qs.toString()}`, { headers: unsplashHeaders(apiKey) });
     if (!res.ok) throw unsplashError("search", res.status);
-    const data = (await res.json()) as { results?: UnsplashPhoto[] };
-    return (data.results ?? []).map((p) => {
+    const { results } = await readUnsplash(res, UnsplashSearch, "search");
+    return (results ?? []).map((p) => {
       const meta = photoMeta(p);
       return {
         id: p.id,
@@ -138,7 +147,7 @@ const unsplash: StockProvider = {
   async resolve(id, { apiKey }) {
     const res = await fetchWithTimeout(`https://api.unsplash.com/photos/${encodeURIComponent(id)}`, { headers: unsplashHeaders(apiKey) });
     if (!res.ok) throw unsplashError("photo lookup", res.status);
-    const p = (await res.json()) as UnsplashPhoto;
+    const p = await readUnsplash(res, UnsplashPhoto, "photo lookup");
     // Mandatory per Unsplash API terms: trigger download tracking on import.
     // Best-effort — a tracking hiccup must not fail the import itself.
     void fetchWithTimeout(p.links.download_location, { headers: unsplashHeaders(apiKey) }).catch(() => undefined);

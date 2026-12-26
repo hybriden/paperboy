@@ -26,7 +26,7 @@ export type Locale = z.infer<typeof Locale>;
  * the same sequence.
  */
 export const ChildSort = z.string().regex(/^(manual|-?(name|createdAt|publishedAt|modifiedAt|data\.[A-Za-z][A-Za-z0-9_]*))$/, {
-  message:
+  error:
     'childSort must be "manual", "name", "createdAt" (made in the CMS), "publishedAt" (first published), "modifiedAt" (last published change) or "data.<field>" — prefix "-" for descending, e.g. "-publishedAt" (newest first) or "-data.publishDate" (by that field)',
 });
 export type ChildSort = z.infer<typeof ChildSort>;

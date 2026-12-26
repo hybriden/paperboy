@@ -67,12 +67,12 @@ export async function generateMetadata({
     openGraph: {
       title: seo.og.title,
       description: seo.og.description ?? undefined,
-      type: seo.og.type as "website" | "article",
+      type: seo.og.type === "article" ? "article" : "website",
       siteName: seo.og.siteName ?? undefined,
       images: ogImages,
     },
     twitter: {
-      card: seo.twitter.card as "summary" | "summary_large_image",
+      card: seo.twitter.card === "summary_large_image" ? "summary_large_image" : "summary",
       title: seo.og.title,
       description: seo.og.description ?? undefined,
       images: ogImages,
@@ -92,8 +92,10 @@ function JsonLd({ seo, origin }: { seo: NonNullable<Awaited<ReturnType<typeof re
   if (!seo) return null;
   // An editor-entered absolute canonical URL stands on its own; a relative path
   // needs the origin, and without one the value is left out.
-  const abs = (p: string): string | undefined =>
-    p.startsWith("http") ? p : origin ? `${origin}${p.startsWith("/") ? "" : "/"}${p}` : undefined;
+  const abs = (p: string): string | undefined => {
+    if (p.startsWith("http")) return p;
+    return origin ? `${origin}${p.startsWith("/") ? "" : "/"}${p}` : undefined;
+  };
   const id = seo.canonicalPath ? abs(seo.canonicalPath) : undefined;
   const graph: Record<string, unknown>[] = [{ ...seo.jsonLd, ...(id ? { "@id": id, url: id } : {}) }];
   const trail = seo.breadcrumb.filter((b) => b.urlPath);
@@ -101,7 +103,7 @@ function JsonLd({ seo, origin }: { seo: NonNullable<Awaited<ReturnType<typeof re
     graph.push({
       "@type": "BreadcrumbList",
       itemListElement: trail.map((b, i) => {
-        const item = abs(b.urlPath!);
+        const item = b.urlPath ? abs(b.urlPath) : undefined;
         return { "@type": "ListItem", position: i + 1, name: b.name, ...(item ? { item } : {}) };
       }),
     });
@@ -110,6 +112,7 @@ function JsonLd({ seo, origin }: { seo: NonNullable<Awaited<ReturnType<typeof re
     <script
       type="application/ld+json"
       // Serialised server-side from server-computed, post-sanitize data.
+      // oxlint-disable-next-line react/no-danger -- JSON.stringify output with every "<" escaped, so no value can close the script element
       dangerouslySetInnerHTML={{
         __html: JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c"),
       }}

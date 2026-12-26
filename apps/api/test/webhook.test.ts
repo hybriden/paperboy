@@ -105,7 +105,7 @@ describe("Webhooks (HMAC-signed publish events)", () => {
   it("lists webhooks without exposing the secret", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/webhooks", headers: authHeaders(admin) });
     expect(res.statusCode).toBe(200);
-    const rows = res.json() as Array<Record<string, unknown>>;
+    const rows = res.json<Array<Record<string, unknown>>>();
     expect(rows.length).toBeGreaterThan(0);
     expect(rows[0]).not.toHaveProperty("secret");
   });

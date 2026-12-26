@@ -22,7 +22,9 @@ import { duplicateFieldKeys, fieldKeyFromLabel, isFormFieldType, partTypeNames }
 import { DRAG_MIME } from "@paperboycms/preview/protocol";
 import { allowedBlockTypesFor } from "../../lib/area-add.js";
 import { newBlock } from "../../lib/block-drop.js";
-import { blockSummary, type BlockPath } from "../../lib/block-path.js";
+import { blocksOf, blockSummary, type BlockPath } from "../../lib/block-path.js";
+import { parseDragPayload } from "../../lib/drag-payload.js";
+import { errorMessage } from "../../lib/narrow.js";
 import { referenceBadge } from "../../lib/reference-badge.js";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/menu.js";
 import type { BlockDisplayOption, BlockInstance, BlockSummary, ContentTypeDef, FieldDef, PageSummary } from "@paperboy/shared";
@@ -73,6 +75,16 @@ const OPEN_HEADER_PX = 36;
  *  ref is a shared block. One home — the rows and the per-area notes must agree. */
 function isTeaserRef(block: BlockInstance, types: ContentTypeDef[]): boolean {
   return block.ref !== null && types.find((t) => t.name === block.blockType)?.kind === "page";
+}
+
+function emptyAreaText({ dropOver, disabled, isQuestionArea }: { dropOver: boolean; disabled: boolean; isQuestionArea: boolean }): string {
+  if (dropOver) return "Drop it here";
+  // The palette is hidden when read-only, so don't tell the user to
+  // "click a block above" — there is nothing above.
+  if (disabled) return "You don\u2019t have permission to edit this area.";
+  // The palette used to sit above this text; adding is now the
+  // button below it, so "above" would point at nothing.
+  return isQuestionArea ? "No questions yet." : "Nothing here yet.";
 }
 
 /** Row tools (drag handle, display, actions) show on hover or focus within the
@@ -150,8 +162,8 @@ export function ContentArea({ field, value, onChange, types, sharedBlocks, disab
   }
 
   /** Insertion index from the drop's Y position over the block rows. */
-  function dropIndex(e: React.DragEvent): number {
-    const rows = (e.currentTarget as HTMLElement).querySelectorAll(":scope > ul > li");
+  function dropIndex(e: React.DragEvent<HTMLElement>): number {
+    const rows = e.currentTarget.querySelectorAll(":scope > ul > li");
     let index = blocks.length;
     rows.forEach((row, i) => {
       const r = row.getBoundingClientRect();
@@ -170,12 +182,13 @@ export function ContentArea({ field, value, onChange, types, sharedBlocks, disab
   }
 
   function dropImage(documentId: string, index: number, at: { x: number; y: number }) {
-    if (imageCandidates.length === 0) {
+    const [first, ...others] = imageCandidates;
+    if (!first) {
       toast.error("Can’t drop an image here", "No block allowed in this area has an image field.");
       return;
     }
-    if (imageCandidates.length === 1) {
-      insertImageBlock(imageCandidates[0]!.name, documentId, index);
+    if (others.length === 0) {
+      insertImageBlock(first.name, documentId, index);
       return;
     }
     setImagePicker({ ...at, documentId, index });
@@ -192,7 +205,7 @@ export function ContentArea({ field, value, onChange, types, sharedBlocks, disab
       void qc.invalidateQueries({ queryKey: ["assets"] });
       dropImage(asset.documentId, index, at);
     } catch (err) {
-      toast.error("Upload failed", (err as Error).message);
+      toast.error("Upload failed", errorMessage(err));
     }
   }
 
@@ -200,7 +213,7 @@ export function ContentArea({ field, value, onChange, types, sharedBlocks, disab
   // teaser), a media asset (becomes a block with its image field set), or an
   // OS image file (uploaded, then the same image-block flow).
   const [dropOver, setDropOver] = useState(false);
-  function onDrop(e: React.DragEvent) {
+  function onDrop(e: React.DragEvent<HTMLElement>) {
     setDropOver(false);
     const at = { x: e.clientX, y: e.clientY };
     const index = dropIndex(e);
@@ -213,48 +226,47 @@ export function ContentArea({ field, value, onChange, types, sharedBlocks, disab
     if (raw) {
       e.preventDefault();
       e.stopPropagation();
-      try {
-        const p = JSON.parse(raw) as { kind?: string; documentId?: string; blockType?: string; url?: string };
-        if (p.kind === "media" && p.documentId) {
-          if (p.url?.endsWith(".pdf")) {
-            toast.error("Can’t drop a PDF here", "Content-area image drops take images.");
-            return;
-          }
-          dropImage(p.documentId, index, at);
+      const p = parseDragPayload(raw);
+      if (p?.kind === "media" && p.documentId) {
+        if (p.url?.endsWith(".pdf")) {
+          toast.error("Can’t drop a PDF here", "Content-area image drops take images.");
           return;
         }
-        if (!p.documentId || !p.blockType) return;
-        if (p.kind === "block") {
-          // Mirror the write rule exactly (assertAllowedTypes): allowedBlocks
-          // constrains which BLOCK types land here, and an area with no
-          // allow-list takes any GENERAL block — not a part. Say why instead of
-          // silently swallowing the drop, which read as a broken drag.
-          const named = field.allowedBlocks.includes(p.blockType);
-          if (field.allowedBlocks.length && !named) {
-            toast.error("Can’t drop that block here", `This area doesn’t allow ${p.blockType}.`);
-            return;
-          }
-          if (!field.allowedBlocks.length && nestedOnlyTypes.has(p.blockType)) {
-            toast.error(
-              "Can’t drop that block here",
-              `${p.blockType} is a part — it belongs inside the type that lists it, not loose in a page.`,
-            );
-            return;
-          }
-          addShared(p.documentId, p.blockType);
-        } else if (p.kind === "page") {
-          // Pages are always placeable (rendered as teasers, not as blocks).
-          addShared(p.documentId, p.blockType);
+        dropImage(p.documentId, index, at);
+        return;
+      }
+      if (!p?.documentId || !p.blockType) return;
+      if (p.kind === "block") {
+        // Mirror the write rule exactly (assertAllowedTypes): allowedBlocks
+        // constrains which BLOCK types land here, and an area with no
+        // allow-list takes any GENERAL block — not a part. Say why instead of
+        // silently swallowing the drop, which read as a broken drag.
+        const named = field.allowedBlocks.includes(p.blockType);
+        if (field.allowedBlocks.length && !named) {
+          toast.error("Can’t drop that block here", `This area doesn’t allow ${p.blockType}.`);
+          return;
         }
-      } catch { /* ignore */ }
+        if (!field.allowedBlocks.length && nestedOnlyTypes.has(p.blockType)) {
+          toast.error(
+            "Can’t drop that block here",
+            `${p.blockType} is a part — it belongs inside the type that lists it, not loose in a page.`,
+          );
+          return;
+        }
+        addShared(p.documentId, p.blockType);
+      } else if (p.kind === "page") {
+        // Pages are always placeable (rendered as teasers, not as blocks).
+        addShared(p.documentId, p.blockType);
+      }
       return;
     }
 
     // No payload → a genuine OS file drop from the desktop: upload it.
-    if (e.dataTransfer.files.length > 0) {
+    const file = e.dataTransfer.files[0];
+    if (file) {
       e.preventDefault();
       e.stopPropagation(); // content areas can nest (contentArea block fields)
-      void dropFile(e.dataTransfer.files[0]!, index, at);
+      void dropFile(file, index, at);
     }
   }
   function updateBlock(key: string, patch: Partial<BlockInstance>) {
@@ -299,15 +311,7 @@ export function ContentArea({ field, value, onChange, types, sharedBlocks, disab
       >
         {blocks.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm text-muted">
-            {dropOver
-              ? "Drop it here"
-              : disabled
-                // The palette is hidden when read-only, so don't tell the user to
-                // "click a block above" — there is nothing above.
-                ? "You don\u2019t have permission to edit this area."
-                // The palette used to sit above this text; adding is now the
-                // button below it, so "above" would point at nothing.
-                : isQuestionArea ? "No questions yet." : "Nothing here yet."}
+            {emptyAreaText({ dropOver, disabled, isQuestionArea })}
           </p>
         ) : (
           <SortableContext items={blocks.map((b) => b.key)} strategy={verticalListSortingStrategy}>
@@ -500,6 +504,252 @@ function withDerivedKey(block: BlockInstance, fieldName: string, value: unknown)
   return derived ? { ...inline, name: derived } : inline;
 }
 
+/** What a row says about its block, and where a reference row leads. */
+function describeRow({ block, type, types, refTarget, lang, duplicateKeys }: {
+  block: BlockInstance;
+  type?: ContentTypeDef;
+  types: ContentTypeDef[];
+  refTarget?: BlockSummary | PageSummary;
+  lang: string | null;
+  duplicateKeys: Set<string>;
+}) {
+  const isShared = block.ref !== null;
+  // A referenced PAGE renders as a teaser on the site (not as a block).
+  const isTeaser = isTeaserRef(block, types);
+  const isFormField = !isShared && isFormFieldType(block.blockType);
+  const typeName = type?.displayName ?? block.blockType;
+
+  // What the row SAYS. A row reading only "Hero" makes you open it to find out
+  // which hero it is; the block's own most-identifying value is more use than
+  // its type name repeated down the list. For a reference row that value is the
+  // TARGET's name, so it leads and the type demotes to the summary — otherwise
+  // three teasers all read "Section page" and the list carries no information.
+  const rowName = isShared ? (refTarget?.name ?? typeName) : typeName;
+  const summary = isShared ? referenceSummary(type, isTeaser) : blockSummary(block, type);
+
+  // Where a reference's content actually lives. The area's note has always said
+  // "edit it from the tree" — an instruction where a link belongs, and the only
+  // route to a shared block placed on a page you did not author. `lang` is
+  // carried over VERBATIM (absent = the configured default locale), so the
+  // target opens in the language being edited. Only offered for a target the
+  // editor can see: navigating a section-scoped editor to a document their own
+  // page list omits would just 404 at them.
+  const refHref = refTarget ? `/edit/${block.ref}${lang ? `?lang=${encodeURIComponent(lang)}` : ""}` : null;
+
+  return { isTeaser, isFormField, clashingKey: isFormField ? clashingKeyOf(block, duplicateKeys) : "", rowName, summary, refHref };
+}
+
+function referenceSummary(type: ContentTypeDef | undefined, isTeaser: boolean): string {
+  return isTeaser ? `${type?.displayName ?? "page"} · teaser` : `${type?.displayName ?? "block"} · shared`;
+}
+
+/** The form field's own key when another field in the area uses it too. */
+function clashingKeyOf(block: BlockInstance, duplicateKeys: Set<string>): string {
+  const storedKey = (block.inline ?? {}).name;
+  const ownKey = typeof storedKey === "string" ? storedKey.trim() : "";
+  return ownKey && duplicateKeys.has(ownKey) ? ownKey : "";
+}
+
+function RowTitle({ type, isTeaser, rowName, summary, canOpen, isOpen, onToggle, toggleRef }: {
+  type?: ContentTypeDef;
+  isTeaser: boolean;
+  rowName: string;
+  summary: string;
+  canOpen: boolean;
+  isOpen: boolean;
+  onToggle?: () => void;
+  toggleRef: React.RefObject<HTMLButtonElement | null>;
+}) {
+  if (!canOpen) {
+    // Reference rows are COMPACT (py-1): they hold nothing to edit here, so
+    // they must not impersonate the full rows an editor can open.
+    return (
+      <span className="flex min-w-0 flex-1 items-center gap-2 py-1 pl-[18px]">
+        <TypeIcon name={type?.icon} fallback={isTeaser ? "file" : "blocks"} width={15} height={15} className="shrink-0 text-muted" />
+        <span className="shrink-0 text-[13px] font-medium text-fg">{rowName}</span>
+        {summary && <span className="min-w-0 flex-1 truncate text-xs text-muted">{summary}</span>}
+      </span>
+    );
+  }
+  // The row IS the affordance: one click opens the block's fields right
+  // here, so the rest of the area stays where it was. The overflow menu
+  // carries Edit too, because that is where an editor arriving from
+  // another CMS will look for it.
+  return (
+    <button
+      ref={toggleRef}
+      type="button"
+      onClick={onToggle}
+      aria-expanded={isOpen}
+      className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
+    >
+      <Icon.Chevron
+        width={14}
+        height={14}
+        className={`shrink-0 transition-transform ${isOpen ? "rotate-90 text-fg" : "text-muted"}`}
+      />
+      <TypeIcon name={type?.icon} fallback={isTeaser ? "file" : "blocks"} width={15} height={15} className="shrink-0 text-muted" />
+      <span className="shrink-0 text-[13px] font-medium text-fg">{rowName}</span>
+      {!isOpen && summary && <span className="min-w-0 flex-1 truncate text-xs text-muted">{summary}</span>}
+    </button>
+  );
+}
+
+function RowBadges({ refBadge, rowName, isTeaser, clashingKey, display, isOpen }: {
+  refBadge: ReturnType<typeof referenceBadge>;
+  rowName: string;
+  isTeaser: boolean;
+  clashingKey: string;
+  display: BlockDisplayOption;
+  isOpen: boolean;
+}) {
+  return (
+    <>
+      {/* A reference to something that has never been published. The block is
+          here and it renders in preview, but delivery drops it from the live
+          page — without this the only way to find that out is to look at the
+          published site and notice something missing. */}
+      {refBadge === "draft" && (
+        <span
+          className="shrink-0 rounded bg-draft/15 px-1.5 py-0.5 text-[11px] font-medium text-draft"
+          title={`"${rowName}" has never been published, so this block is missing from the live site. It still shows here and in preview. Open it from the tree${isTeaser ? "" : " or the Assets pane"} and publish it.`}
+        >
+          Draft
+        </span>
+      )}
+
+      {/* A duplicate form-field key used to be explained inside the block's
+          body. On the row it is better: you can see WHICH rows clash without
+          opening either of them. */}
+      {clashingKey && (
+        <span
+          className="shrink-0 rounded bg-draft/15 px-1.5 py-0.5 text-[11px] font-medium text-draft"
+          title={`Another field already uses the key "${clashingKey}", so only the first one reaches the form. Give this field a key of its own.`}
+        >
+          duplicate key
+        </span>
+      )}
+
+      {display !== "automatic" && (
+        <span className={`${isOpen ? "" : ONDEMAND} shrink-0 text-xs text-muted`}>{display}</span>
+      )}
+    </>
+  );
+}
+
+function RowMenu({ rowName, display, isTeaser, refHref, canOpen, isOpen, disabled, onToggle, onMove, onUpdate, onRemove }: {
+  rowName: string;
+  display: BlockDisplayOption;
+  isTeaser: boolean;
+  refHref: string | null;
+  canOpen: boolean;
+  isOpen: boolean;
+  disabled: boolean;
+  onToggle?: () => void;
+  onMove: (d: -1 | 1) => void;
+  onUpdate: (patch: Partial<BlockInstance>) => void;
+  onRemove: () => void;
+}) {
+  const navigate = useNavigate();
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          type="button"
+          className={`${isOpen ? "" : ONDEMAND} shrink-0 rounded p-1 text-muted hover:bg-line`}
+          // rowName, not the type: on a reference row the menu now offers
+          // "Edit page", and "Actions for Landing Page" does not say WHICH.
+          // Identical to the old label for an inline block.
+          aria-label={`Actions for ${rowName}`}
+        >
+          <Icon.Dots width={16} height={16} />
+        </button>
+      </MenuTrigger>
+      <MenuContent>
+        {canOpen && <MenuItem onSelect={onToggle}>{isOpen ? "Close" : "Edit"}</MenuItem>}
+        {/* A reference has nothing to edit HERE, which used to mean the menu
+            offered no way to edit it at all. Same first slot as an inline
+            block's "Edit": whatever the row is, the first item opens it. */}
+        {refHref && (
+          <MenuItem onSelect={() => void navigate(refHref)}>
+            {isTeaser ? "Edit page" : "Edit block"}
+          </MenuItem>
+        )}
+        <MenuItem onSelect={() => onMove(-1)} disabled={disabled}>Move up</MenuItem>
+        <MenuItem onSelect={() => onMove(1)} disabled={disabled}>Move down</MenuItem>
+        <MenuSeparator />
+        <MenuLabel>Display</MenuLabel>
+        {DISPLAY_OPTIONS.map((d) => (
+          <MenuItem key={d} onSelect={() => onUpdate({ display: d })} disabled={disabled}>
+            {display === d ? `\u2713 ${d}` : d}
+          </MenuItem>
+        ))}
+        <MenuSeparator />
+        <MenuItem onSelect={onRemove} destructive disabled={disabled}>Remove block</MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+/**
+ * The fields, in place. Only ONE row is open per level (the open path has
+ * one step per depth), so however many blocks an area holds there is only
+ * ever one form on screen and the field rhythm survives.
+ *
+ * leafField is the ONE home for a block field's editor wiring:
+ * - data-pb-prop(-block): focusing a field here highlights the SAME
+ *   field inside this block in the preview (paperboy:focus w/ block
+ *   scope). Top-level blocks only — the frontend indexes per area.
+ * - onCommit: only the one field that can derive something gets a commit
+ *   handler — otherwise tabbing through any text field would fire an
+ *   identical update and mark the document dirty.
+ * A form field block renders the same leaves ARRANGED by the question
+ * editor (essentials first, rules behind a disclosure, visitor-eye
+ * preview) — presentation only, same BlockInstance underneath.
+ */
+function OpenBlockFields({ block, index, type, isFormField, onUpdate, openPath, onOpenPath, disabled, types, sharedBlocks, depth }: {
+  block: BlockInstance;
+  index: number;
+  type: ContentTypeDef;
+  isFormField: boolean;
+  onUpdate: (patch: Partial<BlockInstance>) => void;
+  openPath?: BlockPath;
+  onOpenPath?: (next: BlockPath) => void;
+  disabled: boolean;
+  types: ContentTypeDef[];
+  sharedBlocks: BlockSummary[];
+  depth: number;
+}) {
+  // Field ORDER for a form field block lives in FormQuestionEditor's
+  // essentials/rules partition now — the generic path renders declared order.
+  const leafField = (f: FieldDef, custom?: React.ReactNode) => (
+    <div key={f.name} className={fieldWidthClass(f)} {...(depth === 0 ? { "data-pb-prop": f.name, "data-pb-prop-block": index } : {})}>
+      {custom ?? (
+        <BlockField field={f} fieldId={`bf-${block.key}-${f.name}`} value={(block.inline ?? {})[f.name]}
+          disabled={disabled}
+          types={types}
+          sharedBlocks={sharedBlocks}
+          depth={depth}
+          openPath={openPath}
+          onOpenPath={onOpenPath}
+          onChange={(v) => onUpdate({ inline: { ...block.inline, [f.name]: v } })}
+          onCommit={isFormField && f.name === "label"
+            ? (v) => onUpdate({ inline: { ...withDerivedKey(block, f.name, v), [f.name]: v } })
+            : undefined} />
+      )}
+    </div>
+  );
+  return (
+    <div className="space-y-5 px-2.5 pb-3 pt-2.5">
+      {isFormField
+        ? <FormQuestionEditor type={type} block={block} disabled={disabled} onUpdate={onUpdate} renderField={leafField} />
+        // (f) => …, not point-free: map's second argument would land in
+        // leafField's `custom` slot and render the index.
+        : type.fields.map((f) => leafField(f))}
+    </div>
+  );
+}
+
 function SortableBlock({
   block,
   index,
@@ -541,46 +791,16 @@ function SortableBlock({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: block.key, disabled });
   // Own ref alongside dnd-kit's, so opening a row can bring it into view.
   const rowRef = useRef<HTMLLIElement | null>(null);
-  const navigate = useNavigate();
   // The editor's locale IS the URL's ?lang (EditView reads it there), so the row
   // can carry it to the target without threading a prop through every nesting.
   const lang = useSearchParams()[0].get("lang");
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const style = { transform: CSS.Transform.toString(transform), transition };
-  const isShared = block.ref !== null;
-  // A referenced PAGE renders as a teaser on the site (not as a block).
-  const isTeaser = isTeaserRef(block, types);
-  const isFormField = !isShared && isFormFieldType(block.blockType);
-  const storedKey = (block.inline ?? {}).name;
-  const ownKey = isFormField && typeof storedKey === "string" ? storedKey.trim() : "";
-  const clashingKey = ownKey && duplicateKeys.has(ownKey) ? ownKey : "";
-  // Field ORDER for a form field block lives in FormQuestionEditor's
-  // essentials/rules partition now — the generic path renders declared order.
-  const fields = type?.fields ?? [];
-
-  // What the row SAYS. A row reading only "Hero" makes you open it to find out
-  // which hero it is; the block's own most-identifying value is more use than
-  // its type name repeated down the list. For a reference row that value is the
-  // TARGET's name, so it leads and the type demotes to the summary — otherwise
-  // three teasers all read "Section page" and the list carries no information.
-  const rowName = isShared ? (refTarget?.name ?? type?.displayName ?? block.blockType) : (type?.displayName ?? block.blockType);
-  const summary = isShared
-    ? `${type?.displayName ?? (isTeaser ? "page" : "block")} · ${isTeaser ? "teaser" : "shared"}`
-    : blockSummary(block, type);
-  const refBadge = referenceBadge(refTarget);
-
-  // Where a reference's content actually lives. The area's note has always said
-  // "edit it from the tree" — an instruction where a link belongs, and the only
-  // route to a shared block placed on a page you did not author. `lang` is
-  // carried over VERBATIM (absent = the configured default locale), so the
-  // target opens in the language being edited. Only offered for a target the
-  // editor can see: navigating a section-scoped editor to a document their own
-  // page list omits would just 404 at them.
-  const refHref = refTarget ? `/edit/${block.ref}${lang ? `?lang=${encodeURIComponent(lang)}` : ""}` : null;
+  const { isTeaser, isFormField, clashingKey, rowName, summary, refHref } = describeRow({ block, type, types, refTarget, lang, duplicateKeys });
 
   // A shared block's fields live on its own document, and a page dropped in an
   // area renders as a teaser — neither has anything to open here.
-  const canOpen = Boolean(onToggle) && !isShared && Boolean(type);
+  const canOpen = Boolean(onToggle) && block.ref === null && Boolean(type);
   const isOpen = open && canOpen;
 
   /**
@@ -635,146 +855,40 @@ function SortableBlock({
           <Icon.Grip width={16} height={16} />
         </button>
 
-        {/* The row IS the affordance: one click opens the block's fields right
-            here, so the rest of the area stays where it was. The overflow menu
-            carries Edit too, because that is where an editor arriving from
-            another CMS will look for it. */}
-        {canOpen ? (
-          <button
-            ref={toggleRef}
-            type="button"
-            onClick={onToggle}
-            aria-expanded={isOpen}
-            className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
-          >
-            <Icon.Chevron
-              width={14}
-              height={14}
-              className={`shrink-0 transition-transform ${isOpen ? "rotate-90 text-fg" : "text-muted"}`}
-            />
-<TypeIcon name={type?.icon} fallback={isTeaser ? "file" : "blocks"} width={15} height={15} className="shrink-0 text-muted" />
-            <span className="shrink-0 text-[13px] font-medium text-fg">{rowName}</span>
-            {!isOpen && summary && <span className="min-w-0 flex-1 truncate text-xs text-muted">{summary}</span>}
-          </button>
-        ) : (
-          // Reference rows are COMPACT (py-1): they hold nothing to edit here, so
-          // they must not impersonate the full rows an editor can open.
-          <span className="flex min-w-0 flex-1 items-center gap-2 py-1 pl-[18px]">
-            <TypeIcon name={type?.icon} fallback={isTeaser ? "file" : "blocks"} width={15} height={15} className="shrink-0 text-muted" />
-            <span className="shrink-0 text-[13px] font-medium text-fg">{rowName}</span>
-            {summary && <span className="min-w-0 flex-1 truncate text-xs text-muted">{summary}</span>}
-          </span>
-        )}
+        <RowTitle type={type} isTeaser={isTeaser} rowName={rowName} summary={summary} canOpen={canOpen} isOpen={isOpen} onToggle={onToggle} toggleRef={toggleRef} />
 
-        {/* A reference to something that has never been published. The block is
-            here and it renders in preview, but delivery drops it from the live
-            page — without this the only way to find that out is to look at the
-            published site and notice something missing. */}
-        {refBadge === "draft" && (
-          <span
-            className="shrink-0 rounded bg-draft/15 px-1.5 py-0.5 text-[11px] font-medium text-draft"
-            title={`"${rowName}" has never been published, so this block is missing from the live site. It still shows here and in preview. Open it from the tree${isTeaser ? "" : " or the Assets pane"} and publish it.`}
-          >
-            Draft
-          </span>
-        )}
+        <RowBadges refBadge={referenceBadge(refTarget)} rowName={rowName} isTeaser={isTeaser} clashingKey={clashingKey} display={block.display} isOpen={isOpen} />
 
-        {/* A duplicate form-field key used to be explained inside the block's
-            body. On the row it is better: you can see WHICH rows clash without
-            opening either of them. */}
-        {clashingKey && (
-          <span
-            className="shrink-0 rounded bg-draft/15 px-1.5 py-0.5 text-[11px] font-medium text-draft"
-            title={`Another field already uses the key "${clashingKey}", so only the first one reaches the form. Give this field a key of its own.`}
-          >
-            duplicate key
-          </span>
-        )}
-
-        {block.display !== "automatic" && (
-          <span className={`${isOpen ? "" : ONDEMAND} shrink-0 text-xs text-muted`}>{block.display}</span>
-        )}
-
-        <Menu>
-          <MenuTrigger asChild>
-            <button
-              type="button"
-              className={`${isOpen ? "" : ONDEMAND} shrink-0 rounded p-1 text-muted hover:bg-line`}
-              // rowName, not the type: on a reference row the menu now offers
-              // "Edit page", and "Actions for Landing Page" does not say WHICH.
-              // Identical to the old label for an inline block.
-              aria-label={`Actions for ${rowName}`}
-            >
-              <Icon.Dots width={16} height={16} />
-            </button>
-          </MenuTrigger>
-          <MenuContent>
-            {canOpen && <MenuItem onSelect={onToggle}>{isOpen ? "Close" : "Edit"}</MenuItem>}
-            {/* A reference has nothing to edit HERE, which used to mean the menu
-                offered no way to edit it at all. Same first slot as an inline
-                block's "Edit": whatever the row is, the first item opens it. */}
-            {refHref && (
-              <MenuItem onSelect={() => void navigate(refHref)}>
-                {isTeaser ? "Edit page" : "Edit block"}
-              </MenuItem>
-            )}
-            <MenuItem onSelect={() => onMove(-1)} disabled={disabled}>Move up</MenuItem>
-            <MenuItem onSelect={() => onMove(1)} disabled={disabled}>Move down</MenuItem>
-            <MenuSeparator />
-            <MenuLabel>Display</MenuLabel>
-            {DISPLAY_OPTIONS.map((d) => (
-              <MenuItem key={d} onSelect={() => onUpdate({ display: d })} disabled={disabled}>
-                {block.display === d ? `\u2713 ${d}` : d}
-              </MenuItem>
-            ))}
-            <MenuSeparator />
-            <MenuItem onSelect={onRemove} destructive disabled={disabled}>Remove block</MenuItem>
-          </MenuContent>
-        </Menu>
+        <RowMenu
+          rowName={rowName}
+          display={block.display}
+          isTeaser={isTeaser}
+          refHref={refHref}
+          canOpen={canOpen}
+          isOpen={isOpen}
+          disabled={disabled}
+          onToggle={onToggle}
+          onMove={onMove}
+          onUpdate={onUpdate}
+          onRemove={onRemove}
+        />
       </div>
 
-      {/* The fields, in place. Only ONE row is open per level (the open path has
-          one step per depth), so however many blocks an area holds there is only
-          ever one form on screen and the field rhythm survives.
-
-          leafField is the ONE home for a block field's editor wiring:
-          - data-pb-prop(-block): focusing a field here highlights the SAME
-            field inside this block in the preview (paperboy:focus w/ block
-            scope). Top-level blocks only — the frontend indexes per area.
-          - onCommit: only the one field that can derive something gets a commit
-            handler — otherwise tabbing through any text field would fire an
-            identical update and mark the document dirty.
-          A form field block renders the same leaves ARRANGED by the question
-          editor (essentials first, rules behind a disclosure, visitor-eye
-          preview) — presentation only, same BlockInstance underneath. */}
-      {isOpen && type && (() => {
-        const leafField = (f: FieldDef, custom?: React.ReactNode) => (
-          <div key={f.name} className={fieldWidthClass(f)} {...(depth === 0 ? { "data-pb-prop": f.name, "data-pb-prop-block": index } : {})}>
-            {custom ?? (
-              <BlockField field={f} fieldId={`bf-${block.key}-${f.name}`} value={(block.inline ?? {})[f.name]}
-                disabled={disabled}
-                types={types}
-                sharedBlocks={sharedBlocks}
-                depth={depth}
-                openPath={openPath}
-                onOpenPath={onOpenPath}
-                onChange={(v) => onUpdate({ inline: { ...block.inline, [f.name]: v } })}
-                onCommit={isFormField && f.name === "label"
-                  ? (v) => onUpdate({ inline: { ...withDerivedKey(block, f.name, v), [f.name]: v } })
-                  : undefined} />
-            )}
-          </div>
-        );
-        return (
-          <div className="space-y-5 px-2.5 pb-3 pt-2.5">
-            {isFormField
-              ? <FormQuestionEditor type={type} block={block} disabled={disabled} onUpdate={onUpdate} renderField={leafField} />
-              // (f) => …, not point-free: map's second argument would land in
-              // leafField's `custom` slot and render the index.
-              : fields.map((f) => leafField(f))}
-          </div>
-        );
-      })()}
+      {isOpen && type && (
+        <OpenBlockFields
+          block={block}
+          index={index}
+          type={type}
+          isFormField={isFormField}
+          onUpdate={onUpdate}
+          openPath={openPath}
+          onOpenPath={onOpenPath}
+          disabled={disabled}
+          types={types}
+          sharedBlocks={sharedBlocks}
+          depth={depth}
+        />
+      )}
 
       {/* The end cap closes the envelope: after a long block you are at its
           BOTTOM, and the only collapse control used to be the header you had
@@ -829,7 +943,7 @@ function BlockField({ field, fieldId, value, onChange, onCommit, disabled = fals
         ) : (
           <ContentArea
             field={field}
-            value={(value as BlockInstance[]) ?? []}
+            value={blocksOf(value)}
             onChange={onChange}
             types={types}
             sharedBlocks={sharedBlocks}

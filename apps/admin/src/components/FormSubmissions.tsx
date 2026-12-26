@@ -137,6 +137,7 @@ export function FormSubmissions({ formId, canManage }: { formId: string; canMana
 
   const rows = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
+  const noRows = !list.isLoading && rows.length === 0;
 
   return (
     <div className="space-y-4">
@@ -156,13 +157,13 @@ export function FormSubmissions({ formId, canManage }: { formId: string; canMana
       </div>
 
       <Surface elevation={1} className="overflow-hidden">
-        {list.isLoading ? (
-          <SkeletonRows rows={4} />
-        ) : rows.length === 0 ? (
+        {list.isLoading && <SkeletonRows rows={4} />}
+        {noRows && (
           <EmptyState title="No submissions yet">
             Answers appear here as soon as someone sends the published form.
           </EmptyState>
-        ) : (
+        )}
+        {rows.length > 0 && (
           <ul className="divide-y divide-line" aria-label="Submissions, newest first">
             {rows.map((row) => {
               const summary = summarise(row);

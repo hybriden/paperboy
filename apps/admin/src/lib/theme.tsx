@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { isOneOf } from "./narrow.js";
 
-export type ThemeChoice = "light" | "dark" | "system";
+const THEME_CHOICES = ["light", "dark", "system"] as const;
+export type ThemeChoice = (typeof THEME_CHOICES)[number];
 type Resolved = "light" | "dark";
 
 interface ThemeCtx {
@@ -16,21 +18,25 @@ function systemPrefersDark(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
+function storedChoice(): ThemeChoice {
+  const stored = localStorage.getItem(KEY);
+  return isOneOf(THEME_CHOICES, stored) ? stored : "system";
+}
+
 function apply(resolved: Resolved) {
   document.documentElement.setAttribute("data-theme", resolved);
   document.documentElement.style.colorScheme = resolved;
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [choice, setChoiceState] = useState<ThemeChoice>(
-    () => (localStorage.getItem(KEY) as ThemeChoice) || "system",
-  );
+  const [choice, setChoiceState] = useState<ThemeChoice>(storedChoice);
   // The OS preference is the only genuinely external input, so THAT is the
   // state and the resolved theme is derived from it. The old shape recomputed
   // the same value inside an effect and setResolved() it — a render whose only
   // job was to start another render.
   const [systemDark, setSystemDark] = useState(systemPrefersDark);
-  const resolved: Resolved = choice === "system" ? (systemDark ? "dark" : "light") : choice;
+  const systemTheme: Resolved = systemDark ? "dark" : "light";
+  const resolved: Resolved = choice === "system" ? systemTheme : choice;
 
   // Painting the attribute IS a side effect, so it stays one.
   useEffect(() => {

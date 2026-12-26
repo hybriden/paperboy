@@ -73,7 +73,7 @@ describe("AI content agent (build from brief)", () => {
   describe("abort signal", () => {
     const editorCtx = async () => {
       const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-      const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+      const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
       return { ...(await getAccessContext(s.app.db, users.find((u) => u.email === "editor@paperboy.test")!.id)), via: "agent" as const };
     };
     const cfg = { provider: "anthropic" as const, apiKey: "sk-test", model: "claude-test" };
@@ -88,7 +88,7 @@ describe("AI content agent (build from brief)", () => {
       return () => calls;
     };
     const draftExists = async (name: string) => {
-      const pages = (await s.app.inject({ method: "GET", url: "/api/v1/manage/pages", headers: authHeaders(ed) })).json() as Array<{ name: string }>;
+      const pages = (await s.app.inject({ method: "GET", url: "/api/v1/manage/pages", headers: authHeaders(ed) })).json<Array<{ name: string }>>();
       return pages.some((p) => p.name === name);
     };
 
@@ -138,7 +138,7 @@ describe("AI content agent (build from brief)", () => {
       await runContentAgent({ db: s.app.db, ctx: await editorCtx(), cfg, emit: (e) => events.push(e) }, "Create one article page called Audited agent draft.", { parentId: null, locale: "en" });
       const id = events.at(-1)!.created!.find((c) => c.name === "Audited agent draft")!.documentId;
       const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-      const rows = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?documentId=${id}`, headers: { cookie: admin.cookie } })).json() as { items?: Array<{ action: string; ip: string | null }> } | Array<{ action: string; ip: string | null }>;
+      const rows = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?documentId=${id}`, headers: { cookie: admin.cookie } })).json<{ items?: Array<{ action: string; ip: string | null }> } | Array<{ action: string; ip: string | null }>>();
       const items = Array.isArray(rows) ? rows : (rows.items ?? []);
       expect(items.some((r) => r.action === "content.create" && r.ip === "agent")).toBe(true);
     });

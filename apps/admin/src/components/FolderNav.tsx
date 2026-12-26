@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Folder, FolderKind } from "@paperboy/shared";
 import { DRAG_MIME } from "@paperboycms/preview/protocol";
 import { api } from "../lib/api.js";
+import { parseDragPayload } from "../lib/drag-payload.js";
 import { Icon } from "../lib/icons.js";
 import { useToast } from "./ui/toast.js";
 
@@ -69,11 +70,8 @@ export function FolderNav({
   const parsePaperboy = (e: React.DragEvent): { documentId: string } | null => {
     const raw = e.dataTransfer.getData(DRAG_MIME);
     if (!raw) return null;
-    try {
-      const p = JSON.parse(raw) as { kind?: string; documentId?: string };
-      if (p.kind === itemKind && p.documentId) return { documentId: p.documentId };
-    } catch { /* ignore */ }
-    return null;
+    const p = parseDragPayload(raw);
+    return p?.kind === itemKind && p.documentId ? { documentId: p.documentId } : null;
   };
   const dropProps = (folderId: string | null) => ({
     onDragOver: (e: React.DragEvent) => {

@@ -20,7 +20,8 @@ import {
   trimTrailingSlashes,
 } from "@paperboy/shared";
 import type { Database } from "./client.js";
-import { publishedPagePaths } from "./delivery.js";
+import { must } from "./narrow.js";
+import { publishedPagePaths } from "./delivery-pages.js";
 import { Errors } from "./errors.js";
 import { queueIndexNow } from "./indexnow.js";
 import { type AccessContext, requirePermission } from "./scope.js";
@@ -105,7 +106,7 @@ function manifestRule(r: RedirectRow, urls: SiteUrls): RedirectManifestRule | nu
     if (to === null) return null; // target not published: the rule is reported, not served
   } else if (r.targetPath) to = r.targetPath;
   else if (r.statusCode !== 410) return null;
-  return { id: r.id, from: r.sourcePath, match: r.matchType === "prefix" ? "prefix" : "exact", to, status: r.statusCode as RedirectStatus, keepQuery: r.keepQuery };
+  return { id: r.id, from: r.sourcePath, match: r.matchType === "prefix" ? "prefix" : "exact", to, status: r.statusCode, keepQuery: r.keepQuery };
 }
 
 /**
@@ -180,51 +181,63 @@ function loopsInsideOwnPrefix(sourcePath: string, target: string | null | undefi
   return sourcePath === "/" || path === sourcePath || path.startsWith(`${sourcePath}/`);
 }
 
-function viewOf(
-  r: RedirectRow,
-  urls: SiteUrls,
-  names: Map<string, { name: string; trashed: boolean; siteId: string }>,
-  manifest: RedirectManifest,
-): RedirectView {
-  const problems: RedirectProblem[] = [];
-  let target: RedirectTargetView;
+type PageNames = Map<string, { name: string; trashed: boolean; siteId: string }>;
+
+function targetViewOf(r: RedirectRow, urls: SiteUrls, names: PageNames): { target: RedirectTargetView; problem: RedirectProblem | null } {
   if (r.targetDocumentId) {
     const loc = r.targetLocale ?? urls.scheme.defaultLocale;
     const page = names.get(r.targetDocumentId);
     const url = urls.byDoc.get(`${r.targetDocumentId}|${loc}`) ?? null;
-    target = { kind: "page", documentId: r.targetDocumentId, locale: loc, name: page?.name ?? null, url };
+    const target: RedirectTargetView = { kind: "page", documentId: r.targetDocumentId, locale: loc, name: page?.name ?? null, url };
     if (!page || page.trashed || page.siteId !== r.siteId) {
-      problems.push({ code: "target-missing", message: "The target page is deleted or in the trash. The rule is not served — pick a new target." });
-    } else if (!url) {
-      problems.push({ code: "target-unpublished", message: `The target page has no published "${loc}" version, so the rule is not served until it is published.` });
+      return { target, problem: { code: "target-missing", message: "The target page is deleted or in the trash. The rule is not served — pick a new target." } };
     }
-  } else if (r.targetPath) {
-    target = /^https?:\/\//i.test(r.targetPath) ? { kind: "url", url: r.targetPath } : { kind: "path", path: r.targetPath };
-  } else target = { kind: "gone" };
+    return {
+      target,
+      problem: url ? null : { code: "target-unpublished", message: `The target page has no published "${loc}" version, so the rule is not served until it is published.` },
+    };
+  }
+  if (!r.targetPath) return { target: { kind: "gone" }, problem: null };
+  return { target: /^https?:\/\//i.test(r.targetPath) ? { kind: "url", url: r.targetPath } : { kind: "path", path: r.targetPath }, problem: null };
+}
 
-  const targetUrl = target.kind === "page" ? target.url : target.kind === "path" ? target.path : null;
-  if (r.matchType === "prefix" && loopsInsideOwnPrefix(r.sourcePath, targetUrl)) {
+function pathTargetProblem(r: RedirectRow, path: string, urls: SiteUrls, manifest: RedirectManifest): RedirectProblem | null {
+  if (normalizePath(path) === r.sourcePath) return { code: "loop", message: "The target is the source itself." };
+  const next = matchRedirect({ version: 1, rules: manifest.rules.filter((m) => m.id !== r.id) }, path);
+  if (!next || urls.byPath.has(normalizePath(path))) return null;
+  return { code: "chain", message: `The target ${path} is itself redirected (to ${next.location ?? "410 Gone"}). Point straight at the final URL.` };
+}
+
+function siteUrlOf(target: RedirectTargetView): string | null {
+  if (target.kind === "page") return target.url;
+  return target.kind === "path" ? target.path : null;
+}
+
+function problemsOf(r: RedirectRow, target: RedirectTargetView, urls: SiteUrls, manifest: RedirectManifest): RedirectProblem[] {
+  const problems: RedirectProblem[] = [];
+  if (r.matchType === "prefix" && loopsInsideOwnPrefix(r.sourcePath, siteUrlOf(target))) {
     problems.push({ code: "loop", message: `The target is inside ${r.sourcePath}/, which this rule redirects, so it never ends. Point it outside ${r.sourcePath}/, or make it an exact rule.` });
   }
   if (r.matchType === "exact" && urls.byPath.has(r.sourcePath)) {
     problems.push({ code: "shadowed", message: `A published page answers ${r.sourcePath}, so this rule never fires. Delete the rule, or unpublish that page.` });
   }
-  if (target.kind === "path") {
-    const next = matchRedirect({ version: 1, rules: manifest.rules.filter((m) => m.id !== r.id) }, target.path);
-    if (normalizePath(target.path) === r.sourcePath) problems.push({ code: "loop", message: "The target is the source itself." });
-    else if (next && !urls.byPath.has(normalizePath(target.path))) {
-      problems.push({ code: "chain", message: `The target ${target.path} is itself redirected (to ${next.location ?? "410 Gone"}). Point straight at the final URL.` });
-    }
-  }
+  const pathProblem = target.kind === "path" ? pathTargetProblem(r, target.path, urls, manifest) : null;
+  if (pathProblem) problems.push(pathProblem);
+  return problems;
+}
+
+function viewOf(r: RedirectRow, urls: SiteUrls, names: PageNames, manifest: RedirectManifest): RedirectView {
+  const { target, problem } = targetViewOf(r, urls, names);
+  const problems = [...(problem ? [problem] : []), ...problemsOf(r, target, urls, manifest)];
   return {
     id: r.id,
     source: formatRedirectSource(r.sourcePath, r.matchType === "prefix" ? "prefix" : "exact"),
     sourcePath: r.sourcePath,
     match: r.matchType === "prefix" ? "prefix" : "exact",
     target,
-    status: r.statusCode as RedirectStatus,
+    status: r.statusCode,
     keepQuery: r.keepQuery,
-    origin: (r.origin as RedirectOrigin) ?? "manual",
+    origin: r.origin ?? "manual",
     note: r.note,
     hits: r.hits,
     lastHitAt: r.lastHitAt?.toISOString() ?? null,
@@ -264,7 +277,65 @@ export interface RedirectInput {
   note?: string | null;
 }
 
+type RuleInput = Omit<RedirectInput, "status"> & { status?: number };
 type ResolvedTarget = { targetDocumentId: string | null; targetLocale: string | null; targetPath: string | null };
+
+const servedUrlOf = (target: ResolvedTarget, urls: SiteUrls): string | undefined =>
+  target.targetDocumentId ? urls.byDoc.get(`${target.targetDocumentId}|${target.targetLocale ?? urls.scheme.defaultLocale}`) : undefined;
+
+async function resolveTargetInput(db: Database, siteId: string, input: RuleInput, urls: SiteUrls): Promise<ResolvedTarget> {
+  if (input.targetDocumentId) {
+    const page = (await pageNames(db, [input.targetDocumentId])).get(input.targetDocumentId);
+    if (!page || page.trashed || page.siteId !== siteId) {
+      throw Errors.validation(`Target page "${input.targetDocumentId}" is not a page in this site (it may be in the trash).`, ["targetDocumentId"]);
+    }
+    const loc = input.targetLocale?.trim() || urls.scheme.defaultLocale;
+    if (!urls.locales.includes(loc)) throw Errors.validation(`Unknown or disabled locale "${loc}". Enabled: ${urls.locales.join(", ")}.`, ["targetLocale"]);
+    return { targetDocumentId: input.targetDocumentId, targetLocale: loc, targetPath: null };
+  }
+  const parsed = parseRedirectTarget(input.target ?? "");
+  if ("error" in parsed) throw Errors.validation(parsed.error, ["target"]);
+  if ("url" in parsed) return { targetDocumentId: null, targetLocale: null, targetPath: parsed.url };
+  const page = urls.byPath.get(normalizePath(parsed.path));
+  return page && !parsed.path.includes("?")
+    ? { targetDocumentId: page.documentId, targetLocale: page.locale, targetPath: null }
+    : { targetDocumentId: null, targetLocale: null, targetPath: parsed.path };
+}
+
+function collapseChain(sourcePath: string, source: string, first: ResolvedTarget, urls: SiteUrls, others: RedirectRow[]): { target: ResolvedTarget; collapsed: boolean } {
+  // Collapse a path target past rules it would chain through, and refuse loops.
+  let target = first;
+  let collapsed = false;
+  const manifest: RedirectManifest = { version: 1, rules: others.map((r) => manifestRule(r, urls)).filter((r): r is RedirectManifestRule => r !== null) };
+  const seen = new Set<string>([sourcePath]);
+  for (let hop = 0; hop < MAX_HOPS && target.targetPath && !/^https?:\/\//i.test(target.targetPath); hop++) {
+    const path = normalizePath(target.targetPath);
+    if (seen.has(path)) {
+      throw Errors.validation(
+        hop === 0
+          ? `The target ${target.targetPath} is the source itself — a rule can't redirect to itself.`
+          : `This rule would loop: following ${target.targetPath} leads back to ${source}. Point it at a page or a URL that is not redirected.`,
+        ["target"],
+      );
+    }
+    seen.add(path);
+    if (urls.byPath.has(path)) break; // a live page answers: final
+    const next = matchRedirect(manifest, target.targetPath);
+    if (!next) break;
+    const via = must(others.find((o) => o.id === next.rule.id), `redirect rule ${next.rule.id}`);
+    if (next.status === 410 || next.location === null) {
+      throw Errors.validation(`The target ${target.targetPath} is marked 410 Gone by another rule. Pick a live target, or make this rule a 410 too.`, ["target"]);
+    }
+    collapsed = true;
+    target =
+      via.targetDocumentId && next.rule.match === "exact"
+        ? { targetDocumentId: via.targetDocumentId, targetLocale: via.targetLocale, targetPath: null }
+        : { targetDocumentId: null, targetLocale: null, targetPath: next.location };
+    const served = servedUrlOf(target, urls);
+    if (served && normalizePath(served) === sourcePath) throw Errors.validation(`This rule would loop: ${target.targetPath ?? served} leads back to ${source}.`, ["target"]);
+  }
+  return { target, collapsed };
+}
 
 /**
  * Validate a rule and resolve its target to what gets stored: a page, a path
@@ -274,14 +345,14 @@ type ResolvedTarget = { targetDocumentId: string | null; targetLocale: string | 
 async function resolveRule(
   db: Database,
   siteId: string,
-  input: RedirectInput,
+  input: RuleInput,
   urls: SiteUrls,
   others: RedirectRow[],
 ): Promise<{ sourcePath: string; matchType: "exact" | "prefix"; statusCode: RedirectStatus; keepQuery: boolean; note: string | null; collapsed: boolean } & ResolvedTarget> {
   const source = parseRedirectSource(input.source);
   if ("error" in source) throw Errors.validation(source.error, ["source"]);
-  const statusCode = input.status ?? 301;
-  if (!(REDIRECT_STATUSES as readonly number[]).includes(statusCode)) {
+  const statusCode = REDIRECT_STATUSES.find((s) => s === (input.status ?? 301));
+  if (statusCode === undefined) {
     throw Errors.validation(`Status must be one of ${REDIRECT_STATUSES.join(", ")} — 301 for a permanent move (the one that passes link equity), 410 for gone for good.`, ["status"]);
   }
   const note = input.note?.trim() ? input.note.trim().slice(0, 500) : null;
@@ -292,76 +363,18 @@ async function resolveRule(
     return { ...base, targetDocumentId: null, targetLocale: null, targetPath: null };
   }
 
-  let target: ResolvedTarget;
-  if (input.targetDocumentId) {
-    const page = (await pageNames(db, [input.targetDocumentId])).get(input.targetDocumentId);
-    if (!page || page.trashed || page.siteId !== siteId) {
-      throw Errors.validation(`Target page "${input.targetDocumentId}" is not a page in this site (it may be in the trash).`, ["targetDocumentId"]);
-    }
-    const loc = input.targetLocale?.trim() || urls.scheme.defaultLocale;
-    if (!urls.locales.includes(loc)) throw Errors.validation(`Unknown or disabled locale "${loc}". Enabled: ${urls.locales.join(", ")}.`, ["targetLocale"]);
-    target = { targetDocumentId: input.targetDocumentId, targetLocale: loc, targetPath: null };
-  } else {
-    const parsed = parseRedirectTarget(input.target ?? "");
-    if ("error" in parsed) throw Errors.validation(parsed.error, ["target"]);
-    if ("url" in parsed) target = { targetDocumentId: null, targetLocale: null, targetPath: parsed.url };
-    else {
-      const page = urls.byPath.get(normalizePath(parsed.path));
-      target = page && !parsed.path.includes("?")
-        ? { targetDocumentId: page.documentId, targetLocale: page.locale, targetPath: null }
-        : { targetDocumentId: null, targetLocale: null, targetPath: parsed.path };
-    }
+  const { target, collapsed } = collapseChain(source.path, input.source, await resolveTargetInput(db, siteId, input, urls), urls, others);
+  const served = servedUrlOf(target, urls);
+  if (served && normalizePath(served) === source.path && source.match === "exact") {
+    throw Errors.validation(`The target page is published at ${served}, which is the source itself — a rule can't redirect to itself.`, ["target"]);
   }
-
-  // Collapse a path target past rules it would chain through, and refuse loops.
-  let collapsed = false;
-  const manifest: RedirectManifest = { version: 1, rules: others.map((r) => manifestRule(r, urls)).filter((r): r is RedirectManifestRule => r !== null) };
-  const seen = new Set<string>([source.path]);
-  for (let hop = 0; hop < MAX_HOPS && target.targetPath && !/^https?:\/\//i.test(target.targetPath); hop++) {
-    const path = normalizePath(target.targetPath);
-    if (seen.has(path)) {
-      throw Errors.validation(
-        hop === 0
-          ? `The target ${target.targetPath} is the source itself — a rule can't redirect to itself.`
-          : `This rule would loop: following ${target.targetPath} leads back to ${input.source}. Point it at a page or a URL that is not redirected.`,
-        ["target"],
-      );
-    }
-    seen.add(path);
-    if (urls.byPath.has(path)) break; // a live page answers: final
-    const next = matchRedirect(manifest, target.targetPath);
-    if (!next) break;
-    const via = others.find((o) => o.id === next.rule.id)!;
-    if (next.status === 410 || next.location === null) {
-      throw Errors.validation(`The target ${target.targetPath} is marked 410 Gone by another rule. Pick a live target, or make this rule a 410 too.`, ["target"]);
-    }
-    collapsed = true;
-    target =
-      via.targetDocumentId && next.rule.match === "exact"
-        ? { targetDocumentId: via.targetDocumentId, targetLocale: via.targetLocale, targetPath: null }
-        : { targetDocumentId: null, targetLocale: null, targetPath: next.location };
-    if (target.targetDocumentId) {
-      const served = urls.byDoc.get(`${target.targetDocumentId}|${target.targetLocale ?? urls.scheme.defaultLocale}`);
-      if (served && normalizePath(served) === source.path) throw Errors.validation(`This rule would loop: ${target.targetPath ?? served} leads back to ${input.source}.`, ["target"]);
-    }
-  }
-  if (target.targetDocumentId) {
-    const served = urls.byDoc.get(`${target.targetDocumentId}|${target.targetLocale ?? urls.scheme.defaultLocale}`);
-    if (served && normalizePath(served) === source.path && source.match === "exact") {
-      throw Errors.validation(`The target page is published at ${served}, which is the source itself — a rule can't redirect to itself.`, ["target"]);
-    }
-  }
-  if (source.match === "prefix") {
-    const finalPath = target.targetDocumentId
-      ? urls.byDoc.get(`${target.targetDocumentId}|${target.targetLocale ?? urls.scheme.defaultLocale}`)
-      : target.targetPath;
-    if (loopsInsideOwnPrefix(source.path, finalPath)) {
-      throw Errors.validation(
-        `The target ${finalPath} is inside ${source.path}/, which this rule redirects, so ${source.path}/x would go to ${trimTrailingSlashes(finalPath ?? "")}/x and on forever. ` +
-          `Point it outside ${source.path}/ (e.g. "/new-docs"), or make the rule exact ("${source.path}") and add the pages you need one by one.`,
-        ["target"],
-      );
-    }
+  const finalPath = target.targetDocumentId ? served : target.targetPath;
+  if (source.match === "prefix" && loopsInsideOwnPrefix(source.path, finalPath)) {
+    throw Errors.validation(
+      `The target ${finalPath} is inside ${source.path}/, which this rule redirects, so ${source.path}/x would go to ${trimTrailingSlashes(finalPath ?? "")}/x and on forever. ` +
+        `Point it outside ${source.path}/ (e.g. "/new-docs"), or make the rule exact ("${source.path}") and add the pages you need one by one.`,
+      ["target"],
+    );
   }
   return { ...base, ...target, collapsed };
 }
@@ -399,13 +412,14 @@ export async function createRedirect(
   const others = await siteRules(db, ctx.siteId);
   const r = await resolveRule(db, ctx.siteId, input, urls, others);
   const clash = others.find((o) => o.sourcePath === r.sourcePath);
-  if (clash) throw Errors.conflict(`A rule for ${formatRedirectSource(clash.sourcePath, clash.matchType as "exact" | "prefix")} already exists (id ${clash.id}) — edit that rule instead.`);
+  if (clash) throw Errors.conflict(`A rule for ${formatRedirectSource(clash.sourcePath, clash.matchType)} already exists (id ${clash.id}) — edit that rule instead.`);
   const { collapsed, ...values } = r;
-  const [row] = await db.insert(redirect).values({ ...values, siteId: ctx.siteId, origin, createdBy: ctx.userId }).returning();
-  const repointed = await repointChainsInto(db, ctx.siteId, row!);
-  const [view] = await viewsFor(db, ctx.siteId, [row!.id]);
+  const [inserted] = await db.insert(redirect).values({ ...values, siteId: ctx.siteId, origin, createdBy: ctx.userId }).returning();
+  const row = must(inserted, "the new redirect");
+  const repointed = await repointChainsInto(db, ctx.siteId, row);
+  const [view] = await viewsFor(db, ctx.siteId, [row.id]);
   announceDeliveryChange(db, ctx.siteId, "redirects");
-  return { redirect: view!, collapsed, repointed };
+  return { redirect: must(view, "the saved redirect's view"), collapsed, repointed };
 }
 
 export async function updateRedirect(
@@ -423,9 +437,9 @@ export async function updateRedirect(
       ? { target: patch.target ?? null, targetDocumentId: patch.targetDocumentId ?? null, targetLocale: patch.targetLocale ?? null }
       : { target: existing.targetPath, targetDocumentId: existing.targetDocumentId, targetLocale: patch.targetLocale ?? existing.targetLocale };
   const merged: RedirectInput = {
-    source: patch.source ?? formatRedirectSource(existing.sourcePath, existing.matchType as "exact" | "prefix"),
+    source: patch.source ?? formatRedirectSource(existing.sourcePath, existing.matchType),
     ...currentTarget,
-    status: patch.status ?? (existing.statusCode as RedirectStatus),
+    status: patch.status ?? existing.statusCode,
     keepQuery: patch.keepQuery ?? existing.keepQuery,
     note: patch.note !== undefined ? patch.note : existing.note,
   };
@@ -435,10 +449,10 @@ export async function updateRedirect(
   if (clash) throw Errors.conflict(`A rule for ${clash.sourcePath} already exists (id ${clash.id}).`);
   const { collapsed, ...values } = r;
   const [row] = await db.update(redirect).set({ ...values, origin: existing.origin === "auto" ? "manual" : existing.origin, updatedAt: new Date() }).where(eq(redirect.id, id)).returning();
-  const repointed = await repointChainsInto(db, ctx.siteId, row!);
+  const repointed = await repointChainsInto(db, ctx.siteId, must(row, "the updated redirect"));
   const [view] = await viewsFor(db, ctx.siteId, [id]);
   announceDeliveryChange(db, ctx.siteId, "redirects");
-  return { redirect: view!, collapsed, repointed };
+  return { redirect: must(view, "the saved redirect's view"), collapsed, repointed };
 }
 
 export async function deleteRedirects(db: Database, ctx: AccessContext, ids: number[]): Promise<number> {
@@ -558,8 +572,8 @@ export async function trackUrlChanges<T>(db: Database, siteId: string, documentI
     for (const [key, oldPath] of before.byDoc) {
       const newPath = after.byDoc.get(key);
       if (!newPath || normalizePath(newPath) === normalizePath(oldPath)) continue;
-      const [doc, loc] = key.split("|") as [string, string];
-      await recordMovedUrl(db, siteId, normalizePath(oldPath), normalizePath(newPath), doc, loc);
+      const separator = key.indexOf("|");
+      await recordMovedUrl(db, siteId, normalizePath(oldPath), normalizePath(newPath), key.slice(0, separator), key.slice(separator + 1));
     }
   } catch (err) {
     console.error(`[paperboy] redirect tracking (after) failed for ${documentId}:`, err);
@@ -692,12 +706,16 @@ export async function runRedirectRetention(db: Database, now: Date = new Date())
 
 /* ------------------------------ CSV import / export ------------------------------ */
 
+function csvTarget(t: RedirectTargetView): string {
+  if (t.kind === "path") return t.path;
+  return t.kind === "gone" ? "" : (t.url ?? "");
+}
+
 export async function exportRedirectsCsv(db: Database, ctx: AccessContext): Promise<string> {
   const rows = await listRedirects(db, ctx);
-  const target = (t: RedirectTargetView) => (t.kind === "page" ? (t.url ?? "") : t.kind === "path" ? t.path : t.kind === "url" ? t.url : "");
   return toCsv([
     [...REDIRECT_CSV_COLUMNS, "origin", "hits", "lastHitAt"],
-    ...rows.map((r) => [r.source, target(r.target), r.status, r.keepQuery, r.note, r.origin, r.hits, r.lastHitAt]),
+    ...rows.map((r) => [r.source, csvTarget(r.target), r.status, r.keepQuery, r.note, r.origin, r.hits, r.lastHitAt]),
   ]);
 }
 
@@ -717,6 +735,58 @@ const HEADER_ALIASES: Record<(typeof REDIRECT_CSV_COLUMNS)[number], string[]> = 
   note: ["note", "comment", "notat"],
 };
 
+interface ImportRow {
+  line: number;
+  targetRaw: string;
+  input: RuleInput;
+}
+
+function importRowsOf(table: string[][]): ImportRow[] {
+  const head = (table[0] ?? []).map((h) => h.trim().toLowerCase());
+  const hasHeader = head.some((h) => HEADER_ALIASES.source.includes(h));
+  const col = (name: keyof typeof HEADER_ALIASES, fallback: number) => (hasHeader ? head.findIndex((h) => HEADER_ALIASES[name].includes(h)) : fallback);
+  const idx = { source: col("source", 0), target: col("target", 1), status: col("status", 2), keepQuery: col("keepQuery", 3), note: col("note", 4) };
+  return (hasHeader ? table.slice(1) : table).map((cells, i) => {
+    const cell = (j: number) => (j >= 0 ? (cells[j] ?? "").trim() : "");
+    const targetRaw = cell(idx.target);
+    const statusRaw = cell(idx.status);
+    const defaultStatus = targetRaw ? 301 : 410;
+    const status = statusRaw ? Number(statusRaw.replace(/[^0-9]/g, "")) : defaultStatus;
+    const keepRaw = cell(idx.keepQuery).toLowerCase();
+    return {
+      line: i + (hasHeader ? 2 : 1),
+      targetRaw,
+      input: {
+        source: cell(idx.source),
+        target: status === 410 ? null : targetRaw,
+        status,
+        keepQuery: keepRaw ? !["false", "0", "no", "nei"].includes(keepRaw) : true,
+        note: cell(idx.note) || null,
+      },
+    };
+  });
+}
+
+type RuleValues = Omit<Awaited<ReturnType<typeof resolveRule>>, "collapsed">;
+
+function importAction(existing: RedirectRow | undefined, values: RuleValues): "create" | "update" | "unchanged" {
+  if (!existing) return "create";
+  const same =
+    existing.matchType === values.matchType &&
+    existing.targetDocumentId === values.targetDocumentId &&
+    existing.targetPath === values.targetPath &&
+    existing.statusCode === values.statusCode &&
+    existing.keepQuery === values.keepQuery;
+  return same ? "unchanged" : "update";
+}
+
+async function saveImported(db: Database, ctx: AccessContext, existing: RedirectRow | undefined, values: RuleValues): Promise<RedirectRow> {
+  const [row] = existing
+    ? await db.update(redirect).set({ ...values, updatedAt: new Date() }).where(eq(redirect.id, existing.id)).returning()
+    : await db.insert(redirect).values({ ...values, siteId: ctx.siteId, origin: "import", createdBy: ctx.userId }).returning();
+  return must(row, "the imported redirect");
+}
+
 /**
  * Import rules from CSV (source,target[,status,keepQuery,note]; a header row is
  * optional). With `dryRun`, nothing is written and every row reports what it
@@ -728,15 +798,6 @@ export async function importRedirects(db: Database, ctx: AccessContext, csv: str
   requirePermission(ctx, "content.publish");
   const table = parseCsv(csv);
   if (table.length > MAX_IMPORT_ROWS + 1) throw Errors.validation(`At most ${MAX_IMPORT_ROWS} rows per import — split the file.`);
-  const head = (table[0] ?? []).map((h) => h.trim().toLowerCase());
-  const hasHeader = head.some((h) => HEADER_ALIASES.source.includes(h));
-  const col = (name: keyof typeof HEADER_ALIASES, fallback: number) => {
-    if (!hasHeader) return fallback;
-    const i = head.findIndex((h) => HEADER_ALIASES[name].includes(h));
-    return i;
-  };
-  const idx = { source: col("source", 0), target: col("target", 1), status: col("status", 2), keepQuery: col("keepQuery", 3), note: col("note", 4) };
-  const data = hasHeader ? table.slice(1) : table;
 
   const urls = await siteUrls(db, ctx.siteId);
   const rules = await siteRules(db, ctx.siteId);
@@ -745,58 +806,33 @@ export async function importRedirects(db: Database, ctx: AccessContext, csv: str
   let created = 0;
   let updated = 0;
   let errors = 0;
-  for (let i = 0; i < data.length; i++) {
-    const cells = data[i]!;
-    const cell = (j: number) => (j >= 0 ? (cells[j] ?? "").trim() : "");
-    const line = i + (hasHeader ? 2 : 1);
-    const source = cell(idx.source);
-    const targetRaw = cell(idx.target);
-    const statusRaw = cell(idx.status);
-    const status = statusRaw ? Number(statusRaw.replace(/[^0-9]/g, "")) : targetRaw ? 301 : 410;
-    const keepRaw = cell(idx.keepQuery).toLowerCase();
-    const input: RedirectInput = {
-      source,
-      target: status === 410 ? null : targetRaw,
-      status: status as RedirectStatus,
-      keepQuery: keepRaw ? !["false", "0", "no", "nei"].includes(keepRaw) : true,
-      note: cell(idx.note) || null,
-    };
+  for (const { line, targetRaw, input } of importRowsOf(table)) {
+    const source = input.source;
     try {
-      const existingIdx = rules.findIndex((r) => { const p = parseRedirectSource(source); return !("error" in p) && r.sourcePath === p.path; });
-      const existing = existingIdx >= 0 ? rules[existingIdx]! : null;
+      const parsed = parseRedirectSource(source);
+      const existingIdx = "error" in parsed ? -1 : rules.findIndex((r) => r.sourcePath === parsed.path);
+      const existing = rules[existingIdx];
       const others = rules.filter((r) => r !== existing);
       const r = await resolveRule(db, ctx.siteId, input, urls, others);
       if (seenInFile.has(r.sourcePath)) throw Errors.validation(`${source} appears twice in this file — keep one row.`);
       seenInFile.add(r.sourcePath);
       const { collapsed: _collapsed, ...values } = r;
-      const same =
-        existing &&
-        existing.matchType === values.matchType &&
-        existing.targetDocumentId === values.targetDocumentId &&
-        existing.targetPath === values.targetPath &&
-        existing.statusCode === values.statusCode &&
-        existing.keepQuery === values.keepQuery;
-      const action: ImportRowResult["action"] = existing ? (same ? "unchanged" : "update") : "create";
+      const action = importAction(existing, values);
       results.push({ line, source, target: targetRaw, action });
       if (opts.dryRun || action === "unchanged") {
         // Later rows in the same file see this one, as they would after a real import.
         if (!existing) rules.push({ ...values, id: -line, siteId: ctx.siteId, origin: "import", hits: 0, lastHitAt: null, createdBy: null, createdAt: new Date(), updatedAt: new Date() });
         continue;
       }
-      if (existing) {
-        const [row] = await db.update(redirect).set({ ...values, updatedAt: new Date() }).where(eq(redirect.id, existing.id)).returning();
-        rules[existingIdx] = row!;
-        await repointChainsInto(db, ctx.siteId, row!);
-        updated++;
-      } else {
-        const [row] = await db.insert(redirect).values({ ...values, siteId: ctx.siteId, origin: "import", createdBy: ctx.userId }).returning();
-        rules.push(row!);
-        await repointChainsInto(db, ctx.siteId, row!);
-        created++;
-      }
+      const row = await saveImported(db, ctx, existing, values);
+      if (existing) rules[existingIdx] = row;
+      else rules.push(row);
+      await repointChainsInto(db, ctx.siteId, row);
+      if (existing) updated++;
+      else created++;
     } catch (err) {
       errors++;
-      results.push({ line, source, target: targetRaw, action: "error", message: (err as Error).message });
+      results.push({ line, source, target: targetRaw, action: "error", message: err instanceof Error ? err.message : String(err) });
     }
   }
   if (opts.dryRun) {

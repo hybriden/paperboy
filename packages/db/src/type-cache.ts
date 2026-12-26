@@ -1,6 +1,7 @@
 import { type ContentTypeDef, parseStoredContentTypeDef } from "@paperboy/shared";
 import { asc, inArray, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
+import { must } from "./narrow.js";
 import { contentType } from "./schema.js";
 
 /**
@@ -12,7 +13,8 @@ import { contentType } from "./schema.js";
  * from the table is gone from the result. Cached definitions are frozen, so
  * nothing can change one for the next caller.
  */
-const parsed = new WeakMap<Database, Map<string, { xmin: string; def: ContentTypeDef }>>();
+type ParsedTypes = Map<string, { xmin: string; def: ContentTypeDef }>;
+const parsed = new WeakMap<Database, ParsedTypes>();
 
 export interface CurrentType {
   name: string;
@@ -29,8 +31,8 @@ export function visibleIn<T extends { siteId: string | null }>(types: T[], siteI
 
 /** All content types in name order (the database's collation, as before). */
 export async function currentContentTypes(db: Database): Promise<CurrentType[]> {
-  let cache = parsed.get(db);
-  if (!cache) parsed.set(db, (cache = new Map()));
+  const cache: ParsedTypes = parsed.get(db) ?? new Map();
+  parsed.set(db, cache);
   const rows = await db
     .select({ name: contentType.name, kind: contentType.kind, siteId: contentType.siteId, xmin: sql<string>`xmin::text` })
     .from(contentType)
@@ -44,7 +46,7 @@ export async function currentContentTypes(db: Database): Promise<CurrentType[]> 
     const xminOf = new Map(stale.map((r) => [r.name, r.xmin]));
     // Same normalization everywhere (the reserved SEO group injected for page
     // kinds), so a def read here validates, coerces and delivers alike.
-    for (const d of defs) cache.set(d.name, { xmin: xminOf.get(d.name)!, def: deepFreeze(parseStoredContentTypeDef(d.definition)) });
+    for (const d of defs) cache.set(d.name, { xmin: must(xminOf.get(d.name), `xmin of content type '${d.name}'`), def: deepFreeze(parseStoredContentTypeDef(d.definition)) });
   }
   const out: CurrentType[] = [];
   for (const r of rows) {

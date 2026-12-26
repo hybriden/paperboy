@@ -33,14 +33,14 @@ describe("redirects", () => {
   let blogId = "";
   let postId = "";
 
-  const manifest = async () => (await s.app.inject({ method: "GET", url: "/api/v1/delivery/redirects", headers: pub })).json() as Manifest;
-  const rules = async () => (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects", headers: { cookie: admin.cookie } })).json() as Rule[];
+  const manifest = async () => (await s.app.inject({ method: "GET", url: "/api/v1/delivery/redirects", headers: pub })).json<Manifest>();
+  const rules = async () => (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects", headers: { cookie: admin.cookie } })).json<Rule[]>();
   const create = (payload: Record<string, unknown>) => s.app.inject({ method: "POST", url: "/api/v1/manage/redirects", headers: authHeaders(admin), payload });
   const test = async (url: string) =>
-    (await s.app.inject({ method: "GET", url: `/api/v1/manage/redirects/test?url=${encodeURIComponent(url)}`, headers: { cookie: admin.cookie } })).json() as {
+    (await s.app.inject({ method: "GET", url: `/api/v1/manage/redirects/test?url=${encodeURIComponent(url)}`, headers: { cookie: admin.cookie } })).json<{
       hops: number;
       steps: { path: string; result: string; location?: string | null }[];
-    };
+    }>();
   const publishSlug = async (id: string, slug: string) => {
     const put = await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(admin), payload: { data: {}, merge: true, slug } });
     expect(put.statusCode).toBe(200);
@@ -197,12 +197,12 @@ describe("redirects", () => {
     expect(rule.hits).toBe(2);
     expect(rule.lastHitAt).not.toBeNull();
 
-    const nf = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json() as { path: string; hits: number; coveredBy: number | null }[];
+    const nf = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json<{ path: string; hits: number; coveredBy: number | null }[]>();
     expect(nf).toEqual([expect.objectContaining({ path: "/missing-page", hits: 2, coveredBy: null })]);
 
     // Once a rule answers the path, the 404 entry says so.
     await create({ source: "/missing-page", target: "/en/blog" });
-    const covered = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json() as { coveredBy: number | null }[];
+    const covered = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json<{ coveredBy: number | null }[]>();
     expect(covered[0].coveredBy).not.toBeNull();
 
     expect((await s.app.inject({ method: "POST", url: "/api/v1/delivery/traffic", headers: { authorization: `Bearer ${PREVIEW_KEY}` }, payload: { notFound: ["/x"] } })).statusCode).toBe(403);
@@ -218,7 +218,7 @@ describe("redirects", () => {
     ]);
     const { notFoundSwept } = await runRedirectRetention(s.app.db);
     expect(notFoundSwept).toBe(2);
-    const nf = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json() as { path: string }[];
+    const nf = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json<{ path: string }[]>();
     expect(nf.map((r) => r.path)).toContain("/karriere");
     expect(nf.map((r) => r.path)).not.toContain("/wp-json/wp/v2/users/me");
     expect(nf.map((r) => r.path)).not.toContain("/.aws/credentials");
@@ -271,7 +271,7 @@ describe("redirects", () => {
     const hit = clientMatch(m, "/old-post?utm_source=x");
     expect(hit).toMatchObject({ status: 301, location: "/en/blog?utm_source=x" });
     await cms.reportTraffic({ redirectHits: [hit!.rule.id], notFound: ["/from-the-client"] });
-    const nf = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json() as { path: string }[];
+    const nf = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json<{ path: string }[]>();
     expect(nf.map((n) => n.path)).toContain("/from-the-client");
     await expect(createClient({ baseUrl: base, key: PREVIEW_KEY }).reportTraffic({ notFound: ["/x"] })).rejects.toMatchObject({ status: 403 });
   });

@@ -8,11 +8,23 @@
  * Storage can be unavailable (private mode, blocked site data): every access is
  * best-effort and a failure just means nothing is offered back.
  */
+import { isRecord, parseJson } from "./narrow.js";
+
 export interface UnsavedEdits {
   name: string;
   slug: string | null;
   displayInNav: boolean;
   data: Record<string, unknown>;
+}
+
+function isUnsavedEdits(value: unknown): value is UnsavedEdits {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    (value.slug === null || typeof value.slug === "string") &&
+    typeof value.displayInNav === "boolean" &&
+    isRecord(value.data)
+  );
 }
 
 const key = (userId: string, documentId: string, locale: string) => `paperboy.unsaved:${userId}:${documentId}:${locale}`;
@@ -28,7 +40,8 @@ export function stashUnsaved(userId: string, documentId: string, locale: string,
 export function readUnsaved(userId: string, documentId: string, locale: string): UnsavedEdits | null {
   try {
     const raw = sessionStorage.getItem(key(userId, documentId, locale));
-    return raw ? (JSON.parse(raw) as UnsavedEdits) : null;
+    const edits = raw ? parseJson(raw) : null;
+    return isUnsavedEdits(edits) ? edits : null;
   } catch {
     return null;
   }

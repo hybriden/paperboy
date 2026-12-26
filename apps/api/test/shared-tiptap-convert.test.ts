@@ -3,7 +3,7 @@ import { type FieldDef, coerceFieldValue } from "@paperboy/shared";
 
 /**
  * The TipTap → Markdown and TipTap → plain-text converters in
- * packages/shared/src/content-types.ts (`tiptapToMarkdown` / `tiptapToPlainText`).
+ * packages/shared/src/richtext-markdown.ts (`tiptapToMarkdown` / `tiptapToPlainText`).
  *
  * Both are module-PRIVATE. They are reached through the exported
  * `coerceFieldValue`:

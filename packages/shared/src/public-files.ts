@@ -87,15 +87,15 @@ export function buildRobotsTxt(opts: { canonicalBaseUrl?: string | null; robotsE
 export function buildSitemapXml(pages: PublicPageEntry[], canonicalBaseUrl: string, scheme?: SiteUrlScheme): string {
   const indexable = pages.filter((p) => !p.noIndex);
   const byDoc = new Map<string, PublicPageEntry[]>();
-  for (const p of indexable) {
-    const list = byDoc.get(p.documentId) ?? [];
-    list.push(p);
-    byDoc.set(p.documentId, list);
-  }
+  const entries = indexable.map((p) => {
+    const siblings = byDoc.get(p.documentId) ?? [];
+    siblings.push(p);
+    byDoc.set(p.documentId, siblings);
+    return { p, siblings };
+  });
   const urls: string[] = [];
-  for (const p of indexable) {
+  for (const { p, siblings } of entries) {
     const loc = xmlEscape(publicPageUrl(canonicalBaseUrl, p.locale, p.urlPath, scheme));
-    const siblings = byDoc.get(p.documentId)!;
     const alternates =
       siblings.length > 1
         ? siblings
@@ -160,7 +160,8 @@ export function buildLlmsTxt(opts: {
 /** A bare email is unambiguously a mailto: contact (RFC 9116 wants a URI). */
 function normalizeContact(contact: string): string {
   const c = contact.trim();
-  return /^[a-z][a-z0-9+.-]*:/i.test(c) ? c : c.includes("@") ? `mailto:${c}` : c;
+  const isBareEmail = !/^[a-z][a-z0-9+.-]*:/i.test(c) && c.includes("@");
+  return isBareEmail ? `mailto:${c}` : c;
 }
 
 /** How long a generated security.txt stays valid. The file is regenerated on

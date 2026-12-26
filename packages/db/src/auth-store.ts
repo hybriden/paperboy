@@ -1,28 +1,22 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { INSTANCE_PERMISSIONS, type Permission, ROLE_PERMISSIONS, RoleName, type SessionUser } from "@paperboy/shared";
 import argon2 from "argon2";
-import { and, asc, desc, eq, gte, isNotNull, isNull, like, lte, ne, or, sql } from "drizzle-orm";
-import {
-  INSTANCE_PERMISSIONS,
-  type Permission,
-  ROLE_PERMISSIONS,
-  RoleName,
-  type SessionUser,
-} from "@paperboy/shared";
-import { nanoid } from "nanoid";
+import { and, asc, desc, eq, gte, isNull, like, lte, ne, or, sql } from "drizzle-orm";
 import type { Database } from "./client.js";
 import { Errors } from "./errors.js";
+import { revokeUserGrants } from "./oauth-grants.access.js";
+import { hashPassword } from "./password-hash.js";
+import { auditLog, DEFAULT_SITE_ID, deliveryKey, session, site, userRole, users, userScope } from "./schema.js";
 import { type AccessContext, requirePermission } from "./scope.js";
-import { getSiteById } from "./sites.js";
-import { DEFAULT_SITE_ID, auditLog, contentItem, deliveryKey, oauthGrant, session, site, userRole, userScope, users } from "./schema.js";
 import {
   decryptSecret,
   encryptSecret,
   generateBackupCodes,
   generateSecret,
   hashBackupCode,
-  verifyBackupCode,
   matchTotpStep,
   totpUri,
+  verifyBackupCode,
   verifyTotp,
 } from "./totp.js";
 
@@ -70,14 +64,6 @@ export const SESSION_ABSOLUTE_HOURS = 24 * 30; // 30 days
 const SESSION_IDLE_MINUTES = 60 * 24 * 30; // 30 days
 const SESSION_SLIDE_STEP_MS = 60_000; // readSession moves the idle window at most once a minute
 
-/** Argon2id parameters (OWASP-recommended baseline). */
-const ARGON2_OPTS: argon2.HashOptions = {
-  type: argon2.argon2id,
-  memoryCost: 65536, // 64 MiB
-  timeCost: 3,
-  parallelism: 1,
-};
-
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export function constantTimeEqual(a: string, b: string): boolean {
@@ -85,47 +71,6 @@ export function constantTimeEqual(a: string, b: string): boolean {
   const bb = Buffer.from(b);
   if (ab.length !== bb.length) return false;
   return timingSafeEqual(ab, bb);
-}
-
-/* --------------------------------- users ---------------------------------- */
-
-/** A section is a top-level content_item; its scope must be stored under that
- *  document's OWN site, not the column DEFAULT — getAccessContext filters scopes
- *  by the active site, so a mismatched site_id silently hides the assignment. */
-async function sectionSiteId(db: Database, sectionId: string): Promise<string> {
-  const rows = await db
-    .select({ siteId: contentItem.siteId })
-    .from(contentItem)
-    .where(eq(contentItem.documentId, sectionId))
-    .limit(1);
-  return rows[0]?.siteId ?? DEFAULT_SITE_ID;
-}
-
-export async function createUser(
-  db: Database,
-  input: {
-    email: string;
-    name: string;
-    password: string;
-    roles: RoleName[];
-    sections?: string[];
-    siteRoles?: Array<{ siteId: string; role: RoleName }>;
-  },
-): Promise<string> {
-  const id = nanoid(16);
-  const passwordHash = await argon2.hash(input.password, ARGON2_OPTS);
-  await db.insert(users).values({ id, email: input.email, name: input.name, passwordHash });
-  for (const role of input.roles) {
-    await db.insert(userRole).values({ userId: id, role }).onConflictDoNothing();
-  }
-  for (const g of input.siteRoles ?? []) {
-    await db.insert(userRole).values({ userId: id, role: g.role, siteId: g.siteId }).onConflictDoNothing();
-  }
-  for (const sectionId of input.sections ?? []) {
-    const siteId = await sectionSiteId(db, sectionId);
-    await db.insert(userScope).values({ userId: id, sectionId, siteId }).onConflictDoNothing();
-  }
-  return id;
 }
 
 /**
@@ -139,7 +84,7 @@ export async function verifyLogin(db: Database, email: string, password: string)
 
   if (!user) {
     // Spend time to blunt timing-based enumeration.
-    await argon2.hash(password, ARGON2_OPTS).catch(() => undefined);
+    await hashPassword(password).catch(() => undefined);
     throw generic;
   }
   if (!(await reserveAuthAttempt(db, user.id))) {
@@ -156,232 +101,11 @@ export async function verifyLogin(db: Database, email: string, password: string)
   return user.id;
 }
 
-/* ---------------------- user administration (Admin) ----------------------- */
-
-export interface ManagedUser {
-  id: string;
-  email: string;
-  name: string;
-  /** Roles held in EVERY site. */
-  roles: RoleName[];
-  /** Roles held in one site each (#130). */
-  siteRoles: Array<{ siteId: string; role: RoleName }>;
-  sections: string[];
-  locked: boolean;
-  createdAt: string;
-}
-
-/**
- * How far the caller's user administration reaches: an every-site Admin
- * (user.manage) manages every user; a one-site Admin (siteuser.manage) only the
- * roles and sections users hold in the ACTIVE site. Throws for anyone else.
- */
-function userAdminReach(ctx: AccessContext): "instance" | "site" {
-  if (ctx.permissions.includes("user.manage")) return "instance";
-  requirePermission(ctx, "siteuser.manage");
-  return "site";
-}
-
-type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
-
-/**
- * Last-Admin guard (never leave the instance without an every-site Admin: a
- * one-site Admin can't manage users, sites or keys). Call it FIRST in the
- * write's transaction and run `check` after the write: the lock serialises
- * these writes, so two Admins demoting each other at once can't both pass a
- * count taken before either committed.
- */
-async function guardLastAdmin(tx: Tx, message: string): Promise<{ check: () => Promise<void> }> {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('paperboy:every-site-admins'))`);
-  return {
-    check: async () => {
-      const left = await tx.select({ userId: userRole.userId }).from(userRole).where(and(eq(userRole.role, "Admin"), isNull(userRole.siteId))).limit(1);
-      if (!left[0]) throw Errors.conflict(message);
-    },
-  };
-}
-
-async function assertSitesExist(db: Database, siteIds: string[]): Promise<void> {
-  for (const id of new Set(siteIds)) {
-    if (!(await getSiteById(db, id))) throw Errors.badRequest(`Unknown site '${id}' in siteRoles — use a site id from GET /manage/sites`);
-  }
-}
-
-/** A one-site Admin may only scope users to sections of their own site. */
-async function assertSectionsInSite(db: Database, siteId: string, sections: string[] | undefined): Promise<void> {
-  for (const sectionId of sections ?? []) {
-    if ((await sectionSiteId(db, sectionId)) !== siteId) throw Errors.badRequest(`Section '${sectionId}' is not in this site`);
-  }
-}
-
-export async function listUsers(db: Database, ctx: AccessContext): Promise<ManagedUser[]> {
-  const reach = userAdminReach(ctx);
-  const rows = await db.select().from(users).orderBy(asc(users.createdAt));
-  const roleRows = await db.select().from(userRole);
-  const scopeRows = await db.select().from(userScope);
-  const now = new Date();
-  // A one-site Admin sees the users who hold a role in this site, and only
-  // what they hold here (plus their every-site roles, which they can't edit).
-  const shown = (siteId: string | null) => reach === "instance" || siteId === ctx.siteId;
-  const visible = reach === "instance" ? rows : rows.filter((u) => roleRows.some((r) => r.userId === u.id && r.siteId === ctx.siteId));
-  return visible.map((u) => {
-    const mine = roleRows.filter((r) => r.userId === u.id);
-    return {
-      id: u.id,
-      email: u.email,
-      name: u.name,
-      roles: mine.filter((r) => r.siteId === null).map((r) => r.role as RoleName),
-      siteRoles: mine.filter((r) => r.siteId !== null && shown(r.siteId)).map((r) => ({ siteId: r.siteId!, role: r.role as RoleName })),
-      sections: scopeRows.filter((s) => s.userId === u.id && shown(s.siteId)).map((s) => s.sectionId),
-      locked: Boolean(u.lockedUntil && u.lockedUntil > now),
-      createdAt: u.createdAt.toISOString(),
-    };
-  });
-}
-
-/**
- * Create a user. An every-site Admin sets every-site `roles` and/or one-site
- * `siteRoles`. A one-site Admin's `roles` apply in the active site only; given
- * an email that already has an account (and no password) it ADDS that user to
- * this site instead — it never touches the account itself.
- */
-export async function adminCreateUser(
-  db: Database,
-  ctx: AccessContext,
-  input: { email: string; name: string; password?: string; roles: RoleName[]; sections?: string[]; siteRoles?: Array<{ siteId: string; role: RoleName }> },
-): Promise<string> {
-  const reach = userAdminReach(ctx);
-  for (const r of input.roles) RoleName.parse(r);
-  const existing = (await db.select({ id: users.id }).from(users).where(eq(users.email, input.email)).limit(1))[0];
-  if (reach === "site") {
-    if (input.siteRoles?.length) throw Errors.forbidden("A site Admin grants roles in this site only — send them as roles");
-    await assertSectionsInSite(db, ctx.siteId, input.sections);
-    if (existing) {
-      if (input.password) throw Errors.conflict("That email already has an account. Leave the password empty to add them to this site.");
-      for (const role of input.roles) await db.insert(userRole).values({ userId: existing.id, role, siteId: ctx.siteId }).onConflictDoNothing();
-      for (const sectionId of input.sections ?? []) await db.insert(userScope).values({ userId: existing.id, sectionId, siteId: ctx.siteId }).onConflictDoNothing();
-      return existing.id;
-    }
-  }
-  if (!input.password || input.password.length < 10) throw Errors.badRequest("Password must be at least 10 characters");
-  if (existing) throw Errors.conflict("A user with that email already exists");
-  if (reach === "site") {
-    return createUser(db, { ...input, password: input.password, roles: [], siteRoles: input.roles.map((role) => ({ siteId: ctx.siteId, role })) });
-  }
-  for (const g of input.siteRoles ?? []) RoleName.parse(g.role);
-  await assertSitesExist(db, (input.siteRoles ?? []).map((g) => g.siteId));
-  return createUser(db, { ...input, password: input.password });
-}
-
-/**
- * Update a user's profile (name/email), roles and section scopes. `roles`
- * replaces the every-site roles, `siteRoles` the one-site ones. A one-site
- * Admin changes only the roles and sections the user holds in the active site
- * (removing every role there takes them out of the site); never the account.
- */
-export async function adminUpdateUser(
-  db: Database,
-  ctx: AccessContext,
-  userId: string,
-  input: { name?: string; email?: string; roles?: RoleName[]; sections?: string[]; siteRoles?: Array<{ siteId: string; role: RoleName }> },
-): Promise<void> {
-  const reach = userAdminReach(ctx);
-  const target = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  const current = target[0];
-  if (!current) throw Errors.notFound("User");
-  if (input.roles) for (const r of input.roles) RoleName.parse(r);
-  if (reach === "site") return updateSiteMember(db, ctx, current, input);
-  for (const g of input.siteRoles ?? []) RoleName.parse(g.role);
-  if (input.siteRoles) await assertSitesExist(db, input.siteRoles.map((g) => g.siteId));
-
-  // Email is the login identity — keep it unique. Sessions are keyed by
-  // userId, so the user's existing sessions survive the change.
-  const email = input.email?.trim();
-  const emailChanged = !!email && email !== current.email;
-  if (emailChanged) {
-    const taken = await db.select().from(users).where(eq(users.email, email)).limit(1);
-    if (taken[0]) throw Errors.conflict("That email is already in use");
-  }
-
-  // Resolve each section's own site BEFORE the tx (the content_item rows are
-  // already committed) so the scope rows are filed under the correct site.
-  const scopeSites = new Map<string, string>();
-  if (input.sections) {
-    for (const sectionId of input.sections) scopeSites.set(sectionId, await sectionSiteId(db, sectionId));
-  }
-  await db.transaction(async (tx) => {
-    // The lock before any row lock (the users update below), or it can deadlock
-    // against a user delete, which takes the lock and then that row.
-    const guard = input.roles ? await guardLastAdmin(tx, "Cannot remove the last administrator") : null;
-    if (input.name !== undefined) await tx.update(users).set({ name: input.name }).where(eq(users.id, userId));
-    if (emailChanged) await tx.update(users).set({ email }).where(eq(users.id, userId));
-    if (input.roles) {
-      await tx.delete(userRole).where(and(eq(userRole.userId, userId), isNull(userRole.siteId)));
-      for (const role of input.roles) await tx.insert(userRole).values({ userId, role }).onConflictDoNothing();
-      await guard!.check();
-    }
-    if (input.siteRoles) {
-      await tx.delete(userRole).where(and(eq(userRole.userId, userId), isNotNull(userRole.siteId)));
-      for (const g of input.siteRoles) await tx.insert(userRole).values({ userId, role: g.role, siteId: g.siteId }).onConflictDoNothing();
-    }
-    if (input.sections) {
-      await tx.delete(userScope).where(eq(userScope.userId, userId));
-      for (const sectionId of input.sections) {
-        await tx
-          .insert(userScope)
-          .values({ userId, sectionId, siteId: scopeSites.get(sectionId) ?? DEFAULT_SITE_ID })
-          .onConflictDoNothing();
-      }
-    }
-  });
-}
-
-/** A one-site Admin's edit: this site's roles and sections, nothing else. */
-async function updateSiteMember(
-  db: Database,
-  ctx: AccessContext,
-  current: typeof users.$inferSelect,
-  input: { name?: string; email?: string; roles?: RoleName[]; sections?: string[]; siteRoles?: unknown[] },
-): Promise<void> {
-  // An unchanged name/email (the edit form sends them back) is not a change.
-  const touchesAccount = (input.name !== undefined && input.name !== current.name) || (input.email !== undefined && input.email.trim() !== current.email);
-  if (touchesAccount || input.siteRoles) {
-    throw Errors.forbidden("A site Admin can only change the roles and sections a user holds in this site — ask an every-site Admin to change the account");
-  }
-  const userId = current.id;
-  const member = await db.select().from(userRole).where(and(eq(userRole.userId, userId), eq(userRole.siteId, ctx.siteId))).limit(1);
-  if (!member[0]) throw Errors.notFound("User");
-  await assertSectionsInSite(db, ctx.siteId, input.sections);
-  await db.transaction(async (tx) => {
-    if (input.roles) {
-      await tx.delete(userRole).where(and(eq(userRole.userId, userId), eq(userRole.siteId, ctx.siteId)));
-      for (const role of input.roles) await tx.insert(userRole).values({ userId, role, siteId: ctx.siteId }).onConflictDoNothing();
-    }
-    if (input.sections) {
-      await tx.delete(userScope).where(and(eq(userScope.userId, userId), eq(userScope.siteId, ctx.siteId)));
-      for (const sectionId of input.sections) await tx.insert(userScope).values({ userId, sectionId, siteId: ctx.siteId }).onConflictDoNothing();
-    }
-  });
-}
-
 /** Lift a login lockout now (every-site Admins: the lock is on the account). */
 export async function adminUnlockUser(db: Database, ctx: AccessContext, userId: string): Promise<void> {
   requirePermission(ctx, "user.manage");
   const done = await db.update(users).set({ failedAttempts: 0, lockedUntil: null }).where(eq(users.id, userId)).returning({ id: users.id });
   if (!done[0]) throw Errors.notFound("User");
-}
-
-export async function adminDeleteUser(db: Database, ctx: AccessContext, userId: string): Promise<void> {
-  requirePermission(ctx, "user.manage");
-  if (userId === ctx.userId) throw Errors.conflict("You cannot delete your own account");
-  await db.transaction(async (tx) => {
-    const guard = await guardLastAdmin(tx, "Cannot delete the last administrator");
-    await tx.delete(userRole).where(eq(userRole.userId, userId));
-    await guard.check();
-    await tx.delete(userScope).where(eq(userScope.userId, userId));
-    await tx.delete(session).where(eq(session.userId, userId));
-    await tx.delete(users).where(eq(users.id, userId));
-  });
 }
 
 /**
@@ -414,7 +138,7 @@ export async function changePassword(
 ): Promise<void> {
   if (newPassword.length < 10) throw Errors.badRequest("New password must be at least 10 characters");
   await verifyReauth(db, userId, oldPassword);
-  const passwordHash = await argon2.hash(newPassword, ARGON2_OPTS);
+  const passwordHash = await hashPassword(newPassword);
   await db.update(users).set({ passwordHash }).where(eq(users.id, userId));
   // Invalidate every session (keep none — force re-login everywhere) and OAuth connection.
   await evictOtherSessions(db, userId);
@@ -427,7 +151,7 @@ export async function changePassword(
  * and the sites in their stable order.
  */
 interface Grants {
-  roleRows: Array<{ role: string; siteId: string | null }>;
+  roleRows: Array<{ role: RoleName; siteId: string | null }>;
   scopeRows: Array<{ sectionId: string; siteId: string }>;
   siteIds: string[];
 }
@@ -449,14 +173,17 @@ function openSitesOf(g: Grants): string[] | "all" {
 
 /** The roles a user holds in `siteId`: their every-site roles plus that site's own. */
 function rolesIn(g: Grants, siteId: string): Array<{ role: RoleName; everySite: boolean }> {
-  return g.roleRows.filter((r) => r.siteId === null || r.siteId === siteId).map((r) => ({ role: r.role as RoleName, everySite: r.siteId === null }));
+  return g.roleRows.filter((r) => r.siteId === null || r.siteId === siteId).map((r) => ({ role: r.role, everySite: r.siteId === null }));
 }
 
 /** Where a request with no site choice lands: the Default site, unless the
  *  user only holds roles in other sites — then the first of those. */
 function homeSiteId(g: Grants): string {
   const ids = openSitesOf(g);
-  if (ids !== "all" && ids.length > 0 && !ids.includes(DEFAULT_SITE_ID)) return ids[0]!;
+  if (ids !== "all" && !ids.includes(DEFAULT_SITE_ID)) {
+    const [first] = ids;
+    if (first !== undefined) return first;
+  }
   if (!g.siteIds.includes(DEFAULT_SITE_ID)) throw Errors.notFound("Default site"); // 0012 guarantees it exists
   return DEFAULT_SITE_ID;
 }
@@ -558,7 +285,7 @@ export async function findLoginMethod(db: Database, email: string): Promise<{ us
 export async function getMfaStatus(db: Database, userId: string): Promise<{ enabled: boolean; backupCodesRemaining: number }> {
   const rows = await db.select({ enabled: users.totpEnabled, codes: users.backupCodes }).from(users).where(eq(users.id, userId)).limit(1);
   const row = rows[0];
-  return { enabled: Boolean(row?.enabled), backupCodesRemaining: Array.isArray(row?.codes) ? (row.codes as string[]).length : 0 };
+  return { enabled: Boolean(row?.enabled), backupCodesRemaining: Array.isArray(row?.codes) ? row.codes.length : 0 };
 }
 
 /** Start enrollment: generate a secret (stored encrypted, NOT yet enabled) + return the otpauth URI. */
@@ -584,7 +311,7 @@ async function evictOtherSessions(db: Database, userId: string, keepToken?: stri
   } else {
     await db.delete(session).where(eq(session.userId, userId));
   }
-  await db.update(oauthGrant).set({ revokedAt: new Date() }).where(and(eq(oauthGrant.userId, userId), isNull(oauthGrant.revokedAt)));
+  await revokeUserGrants(db, userId);
 }
 
 /**
@@ -632,7 +359,7 @@ export async function verifySecondFactor(db: Database, userId: string, code: str
   // outrun the lockout.
   if (!(await reserveAuthAttempt(db, userId))) return false;
 
-  const clearLock = { failedAttempts: 0, lockedUntil: null as Date | null };
+  const clearLock = { failedAttempts: 0, lockedUntil: null };
   const step = matchTotpStep(decryptSecret(user.totpSecret, "totp"), code);
   if (step !== null) {
     // Replay of an already-consumed (or older) step — refused, and counted like
@@ -642,7 +369,7 @@ export async function verifySecondFactor(db: Database, userId: string, code: str
     return true;
   }
   // Fall back to a backup code (one-time): match its hash, then remove it.
-  const hashes = Array.isArray(user.backupCodes) ? (user.backupCodes as string[]) : [];
+  const hashes = Array.isArray(user.backupCodes) ? user.backupCodes : [];
   const used = await verifyBackupCode(code, hashes);
   if (used) {
     await db.update(users).set({ ...clearLock, backupCodes: hashes.filter((h) => h !== used) }).where(eq(users.id, userId));
@@ -682,7 +409,7 @@ export async function readSession(
   // every admin request). The window only moves when it is more than a minute
   // behind: a write is a durable commit, and against a 30-day window a minute
   // is invisible, so most requests write (and wait for) nothing.
-  const rows = (await db.execute(sql`
+  const rows = await db.execute<{ user_id: string; csrf_token: string }>(sql`
     WITH live AS (
       SELECT user_id, csrf_token FROM session
       WHERE id = ${id} AND expires_at >= ${now.toISOString()}::timestamptz AND idle_expires_at >= ${now.toISOString()}::timestamptz
@@ -690,7 +417,7 @@ export async function readSession(
       UPDATE session SET idle_expires_at = ${slid.toISOString()}::timestamptz
       WHERE id = ${id} AND idle_expires_at < ${new Date(slid.getTime() - SESSION_SLIDE_STEP_MS).toISOString()}::timestamptz AND EXISTS (SELECT 1 FROM live)
     )
-    SELECT user_id, csrf_token FROM live`)) as unknown as Array<{ user_id: string; csrf_token: string }>;
+    SELECT user_id, csrf_token FROM live`);
   if (rows[0]) return { userId: rows[0].user_id, csrfToken: rows[0].csrf_token };
   // Missing or expired: an expired row is removed (a no-op for a missing one).
   await db.delete(session).where(eq(session.id, id));
@@ -730,7 +457,7 @@ export async function listDeliveryKeys(db: Database, ctx: AccessContext) {
     id: r.id,
     name: r.name,
     keyPrefix: r.keyPrefix,
-    type: r.type as "public" | "preview",
+    type: r.type,
     createdAt: r.createdAt.toISOString(),
     revokedAt: r.revokedAt ? r.revokedAt.toISOString() : null,
   }));
@@ -792,7 +519,7 @@ export async function verifyDeliveryKeyWithEpoch(
     .limit(1);
   const row = rows[0];
   if (!row || row.revokedAt) return null;
-  return { type: row.type as "public" | "preview", siteId: row.siteId, epoch: row.epoch };
+  return { type: row.type, siteId: row.siteId, epoch: row.epoch };
 }
 
 /**
@@ -913,3 +640,5 @@ export async function listAudit(
     detail: r.detail,
   }));
 }
+
+export { adminCreateUser, adminDeleteUser, adminUpdateUser, createUser, listUsers, type ManagedUser } from "./users.access.js";

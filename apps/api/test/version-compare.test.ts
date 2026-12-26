@@ -28,7 +28,7 @@ describe("Version compare / diff (per-version payload endpoint)", () => {
 
     const list = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}/versions?locale=en`, headers: authHeaders(ed) });
     expect(list.statusCode).toBe(200);
-    const versions = list.json() as Array<{ id: number; publishAt: string | null; expireAt: string | null }>;
+    const versions = list.json<Array<{ id: number; publishAt: string | null; expireAt: string | null }>>();
     expect(versions.length).toBeGreaterThanOrEqual(2);
     // The versions list carries the new schedule columns (null here).
     expect(versions[0]).toHaveProperty("publishAt");

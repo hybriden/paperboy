@@ -22,7 +22,7 @@ describe("MCP publish carries publishAt/expireAt (scheduled publishing over MCP)
   beforeAll(async () => {
     s = await setupApi();
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     const adminId = users.find((u) => u.email === "admin@paperboy.test")!.id;
     const minted = await s.app.inject({ method: "POST", url: "/api/v1/manage/mcp-tokens", headers: authHeaders(admin), payload: { name: "sched-suite", userId: adminId } });
     expect(minted.statusCode).toBe(200);
@@ -43,11 +43,11 @@ describe("MCP publish carries publishAt/expireAt (scheduled publishing over MCP)
   }
 
   const detail = async (id: string) =>
-    (await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(admin) })).json() as {
+    (await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(admin) })).json<{
       status: string;
       publishAt: string | null;
       expireAt: string | null;
-    };
+    }>();
 
   const delivered = (id: string) =>
     s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${id}?locale=en`, headers: { authorization: `Bearer ${PUBLIC_KEY}` } });
@@ -69,9 +69,9 @@ describe("MCP publish carries publishAt/expireAt (scheduled publishing over MCP)
 
     // ...and the dashboard reports it under Scheduled publishing (the report's
     // "Nothing scheduled" gap).
-    const dash = (await s.app.inject({ method: "GET", url: "/api/v1/manage/dashboard", headers: authHeaders(admin) })).json() as {
+    const dash = (await s.app.inject({ method: "GET", url: "/api/v1/manage/dashboard", headers: authHeaders(admin) })).json<{
       scheduled: Array<{ documentId: string; action: string }>;
-    };
+    }>();
     expect(dash.scheduled.some((e) => e.documentId === id && e.action === "publish")).toBe(true);
   }, 60_000);
 

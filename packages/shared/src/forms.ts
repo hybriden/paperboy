@@ -1,6 +1,7 @@
 import { z } from "zod";
 import safe from "safe-regex";
 import { type BlockTypeResolver, ISO_8601 } from "./content-types.js";
+import { isRecord } from "./values.js";
 
 /**
  * Forms: the normalized spec, the submission validator, and the invisible spam
@@ -118,8 +119,8 @@ export function checkSpamHeuristics(input: { honeypot?: unknown; elapsedMs?: unk
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const num = (v: unknown): number | undefined => {
-  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : Number.NaN;
-  return Number.isFinite(n) ? n : undefined;
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : undefined;
 };
 /**
  * A checkbox in every spelling a form posts it: a real boolean, an HTML
@@ -201,6 +202,28 @@ export function fieldSpecFromBlock(blockType: string, inline: Record<string, unk
  *  site), which drops the field from the spec. */
 export type SharedBlockResolver = (documentId: string) => { blockType: string; data: Record<string, unknown> } | undefined;
 
+function readFieldBlock(b: Record<string, unknown>, sharedBlock: SharedBlockResolver | undefined): ReturnType<SharedBlockResolver> {
+  // `inline` is the STORED shape; `data` is the DELIVERED shape (delivery
+  // serializes an inline block as { blockType, data, fieldTypes }). The spec
+  // is computed on both sides of that boundary, so accept either.
+  const payload = b.inline ?? b.data;
+  if (isRecord(payload)) return { blockType: str(b.blockType), data: payload };
+  // A shared block: stored as { ref }, delivered as { shared:true, content } where
+  // content is the resolved item ({ type, data }) or, at populate 0, a shallow
+  // { documentId, type }. Either way the resolver answers for what is missing.
+  const content = b.shared === true && isRecord(b.content) ? b.content : undefined;
+  if (content && isRecord(content.data)) {
+    return { blockType: typeof content.type === "string" ? content.type : str(b.blockType), data: content.data };
+  }
+  const ref = typeof b.ref === "string" ? b.ref : str(content?.documentId);
+  return ref ? sharedBlock?.(ref) : undefined;
+}
+
+function redirectTarget(link: unknown): FormSpec["redirectTo"] {
+  if (!isRecord(link) || typeof link.href !== "string") return null;
+  return { href: link.href, text: typeof link.text === "string" ? link.text : undefined };
+}
+
 /**
  * Build the spec from a Form block's data. Inline fields carry their own
  * payload; a SHARED (referenced) field block is read from the delivered
@@ -209,36 +232,13 @@ export type SharedBlockResolver = (documentId: string) => { blockType: string; d
  * (and enforced) without it.
  */
 export function formSpecFrom(data: Record<string, unknown>, opts: { sharedBlock?: SharedBlockResolver } = {}): FormSpec {
-  const area = Array.isArray(data.fields) ? data.fields : [];
+  const area: unknown[] = Array.isArray(data.fields) ? data.fields : [];
   const fields: FormFieldSpec[] = [];
   const seen = new Set<string>();
   for (const raw of area) {
-    if (!raw || typeof raw !== "object") continue;
-    const b = raw as { blockType?: unknown; inline?: unknown; data?: unknown; ref?: unknown; shared?: unknown; content?: unknown };
-    let blockType = typeof b.blockType === "string" ? b.blockType : "";
-    // `inline` is the STORED shape; `data` is the DELIVERED shape (delivery
-    // serializes an inline block as { blockType, data, fieldTypes }). The spec
-    // is computed on both sides of that boundary, so accept either.
-    const payload = b.inline ?? b.data;
-    let inline = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
-    // A shared block: stored as { ref }, delivered as { shared:true, content } where
-    // content is the resolved item ({ type, data }) or, at populate 0, a shallow
-    // { documentId, type }. Either way the resolver answers for what is missing.
-    const content = b.shared === true && b.content && typeof b.content === "object" ? (b.content as { documentId?: unknown; type?: unknown; data?: unknown }) : null;
-    if (!inline && content && content.data && typeof content.data === "object") {
-      blockType = typeof content.type === "string" ? content.type : blockType;
-      inline = content.data as Record<string, unknown>;
-    }
-    const ref = typeof b.ref === "string" ? b.ref : typeof content?.documentId === "string" ? content.documentId : "";
-    if (!inline && ref && opts.sharedBlock) {
-      const shared = opts.sharedBlock(ref);
-      if (shared) {
-        blockType = shared.blockType;
-        inline = shared.data;
-      }
-    }
-    if (!inline) continue;
-    const spec = fieldSpecFromBlock(blockType, inline);
+    const block = isRecord(raw) ? readFieldBlock(raw, opts.sharedBlock) : undefined;
+    if (!block) continue;
+    const spec = fieldSpecFromBlock(block.blockType, block.data);
     if (!spec) continue;
     // Two fields with one key would silently overwrite each other's answer.
     if (spec.name && seen.has(spec.name)) continue;
@@ -247,7 +247,6 @@ export function formSpecFrom(data: Record<string, unknown>, opts: { sharedBlock?
   }
 
   const confirmation = str(data.confirmation) === "redirect" ? "redirect" : "message";
-  const link = data.redirectTo && typeof data.redirectTo === "object" ? (data.redirectTo as { href?: unknown; text?: unknown }) : null;
   return {
     title: str(data.title),
     intro: data.intro ?? undefined,
@@ -255,7 +254,7 @@ export function formSpecFrom(data: Record<string, unknown>, opts: { sharedBlock?
     submitLabel: str(data.submitLabel) || "Send",
     confirmation,
     confirmationText: data.confirmationText ?? undefined,
-    redirectTo: link && typeof link.href === "string" ? { href: link.href, text: typeof link.text === "string" ? link.text : undefined } : null,
+    redirectTo: redirectTarget(data.redirectTo),
     turnstile: str(data.spamProtection) === "heuristics+turnstile",
     honeypotField: HONEYPOT_FIELD,
     minFillMs: MIN_FILL_MS,
@@ -319,6 +318,107 @@ export function coerceSubmissionValues(spec: FormSpec, raw: Record<string, unkno
   return out;
 }
 
+const fieldTitle = (f: FormFieldSpec): string => f.label || f.name;
+
+function missingMessage(f: FormFieldSpec): string | undefined {
+  /**
+   * The message for "no answer at all".
+   *
+   * A missing key fails the base TYPE check ("expected string, received
+   * undefined") before any refine runs, so the presence refine below could
+   * never speak for it — a visitor who forgot a field got Zod's wording
+   * instead of the editor's, in the one case where the message matters most.
+   * Passing it to the base type covers that path; the refine still covers a
+   * present-but-empty answer. Only for REQUIRED fields: on an optional one,
+   * "is required" would be a lie.
+   */
+  return f.required ? (f.errorMessage ?? `"${fieldTitle(f)}" is required.`) : f.errorMessage;
+}
+
+function emailSchema(f: FormFieldSpec): z.ZodType {
+  return z
+    .string({ error: missingMessage(f) })
+    .max(MAX_ANSWER_LENGTH)
+    .regex(EMAIL_RE, f.errorMessage ?? `Enter a valid email address for "${fieldTitle(f)}".`);
+}
+
+function numberSchema(f: FormFieldSpec): z.ZodType {
+  let n = z.number({ error: missingMessage(f) ?? `"${fieldTitle(f)}" must be a number.` });
+  if (f.min != null) n = n.min(f.min, f.errorMessage ?? `"${fieldTitle(f)}" must be ${f.min} or more.`);
+  if (f.max != null) n = n.max(f.max, f.errorMessage ?? `"${fieldTitle(f)}" must be ${f.max} or less.`);
+  return n;
+}
+
+function dateSchema(f: FormFieldSpec): z.ZodType {
+  // The ISO shape a date/datetime-local input posts, AND a real instant:
+  // Date.parse alone accepts "1" (year 2001) and the regex alone accepts
+  // month 13.
+  return z
+    .string({ error: missingMessage(f) })
+    .max(40)
+    .refine((v) => v === "" || (ISO_8601.test(v) && !Number.isNaN(Date.parse(v))), {
+      error: f.errorMessage ?? `Enter a valid date for "${fieldTitle(f)}".`,
+    });
+}
+
+function choiceSchema(f: FormFieldSpec): z.ZodType {
+  const base = z.string({ error: missingMessage(f) });
+  const values = (f.choices ?? []).map((c) => c.value);
+  if (!values.length) return base.max(MAX_ANSWER_LENGTH);
+  return base.refine((v) => values.includes(v), { error: f.errorMessage ?? `Choose one of: ${values.join(", ")}.` });
+}
+
+function textSchema(f: FormFieldSpec): z.ZodType {
+  const maxLength = f.maxLength ?? MAX_ANSWER_LENGTH;
+  let t = z
+    .string({ error: missingMessage(f) })
+    .max(maxLength, f.errorMessage ?? `"${fieldTitle(f)}" is too long (max ${maxLength} characters).`);
+  if (f.minLength != null) t = t.min(f.minLength, f.errorMessage ?? `"${fieldTitle(f)}" must be at least ${f.minLength} characters.`);
+  // Compile the pattern ONLY if it is ReDoS-safe. A catastrophic-backtracking
+  // pattern (accidental or hostile) would block the event loop for the whole
+  // instance on one anonymous submit — the answer-length cap does not bound
+  // that (backtracking is exponential; Zod runs .regex() even after .max()
+  // fails). An unsafe OR invalid pattern is simply not enforced, the same
+  // fail-open-for-the-visitor choice the invalid case already made.
+  if (f.pattern && safe(f.pattern)) {
+    try {
+      t = t.regex(new RegExp(f.pattern), f.errorMessage ?? `"${fieldTitle(f)}" is not in the expected format.`);
+    } catch {
+      /* an invalid stored pattern must never gate a real visitor */
+    }
+  }
+  return t;
+}
+
+function answerSchema(f: FormFieldSpec): z.ZodType {
+  switch (f.kind) {
+    case "email":
+      return emailSchema(f);
+    case "number":
+      return numberSchema(f);
+    case "date":
+      return dateSchema(f);
+    case "checkbox":
+      return z.boolean({ error: f.errorMessage ?? `"${fieldTitle(f)}" must be ticked or left unticked.` });
+    case "consent":
+      // Required means required: an unticked consent box is a failed submission.
+      return z.literal(true, { error: f.errorMessage ?? `Please confirm "${fieldTitle(f)}" to continue.` });
+    case "select":
+    case "radio":
+      return choiceSchema(f);
+    default:
+      return textSchema(f);
+  }
+}
+
+function requiredAnswerSchema(f: FormFieldSpec): z.ZodType {
+  // An empty string satisfies z.string() but not a required question.
+  //
+  const error = f.errorMessage ?? `"${fieldTitle(f)}" is required.`;
+  if (f.kind === "checkbox") return z.literal(true, { error });
+  return answerSchema(f).refine((v) => v !== "" && v !== null && v !== undefined, { error });
+}
+
 /**
  * Compile the validator from the spec. Unknown keys are REJECTED, not stripped:
  * a frontend sending a field this form doesn't have is either stale or hostile,
@@ -326,93 +426,10 @@ export function coerceSubmissionValues(spec: FormSpec, raw: Record<string, unkno
  * rule #1 exists to prevent.
  */
 export function submissionSchemaFor(spec: FormSpec): z.ZodType<Record<string, unknown>> {
-  const shape: Record<string, z.ZodTypeAny> = {};
+  const shape: Record<string, z.ZodType> = {};
   for (const f of spec.fields) {
     if (f.kind === "static") continue;
-    const message = f.errorMessage;
-    /**
-     * The message for "no answer at all".
-     *
-     * A missing key fails the base TYPE check ("expected string, received
-     * undefined") before any refine runs, so the presence refine below could
-     * never speak for it — a visitor who forgot a field got Zod's wording
-     * instead of the editor's, in the one case where the message matters most.
-     * Passing it to the base type covers that path; the refine still covers a
-     * present-but-empty answer. Only for REQUIRED fields: on an optional one,
-     * "is required" would be a lie.
-     */
-    const missing = f.required ? (message ?? `"${f.label || f.name}" is required.`) : message;
-    let s: z.ZodTypeAny;
-    switch (f.kind) {
-      case "email": {
-        let e = z.string({ message: missing }).max(MAX_ANSWER_LENGTH);
-        e = e.regex(EMAIL_RE, message ?? `Enter a valid email address for "${f.label || f.name}".`);
-        s = e;
-        break;
-      }
-      case "number": {
-        let n = z.number({ message: missing ?? `"${f.label || f.name}" must be a number.` });
-        if (f.min != null) n = n.min(f.min, message ?? `"${f.label || f.name}" must be ${f.min} or more.`);
-        if (f.max != null) n = n.max(f.max, message ?? `"${f.label || f.name}" must be ${f.max} or less.`);
-        s = n;
-        break;
-      }
-      case "date":
-        // The ISO shape a date/datetime-local input posts, AND a real instant:
-        // Date.parse alone accepts "1" (year 2001) and the regex alone accepts
-        // month 13.
-        s = z.string({ message: missing }).max(40).refine((v) => v === "" || (ISO_8601.test(v) && !Number.isNaN(Date.parse(v))), {
-          message: message ?? `Enter a valid date for "${f.label || f.name}".`,
-        });
-        break;
-      case "checkbox":
-        s = z.boolean({ message: message ?? `"${f.label || f.name}" must be ticked or left unticked.` });
-        break;
-      case "consent":
-        // Required means required: an unticked consent box is a failed submission.
-        s = z.literal(true, { message: message ?? `Please confirm "${f.label || f.name}" to continue.` });
-        break;
-      case "select":
-      case "radio": {
-        const values = (f.choices ?? []).map((c) => c.value);
-        s = values.length
-          ? z.string({ message: missing }).refine((v) => values.includes(v), {
-              message: message ?? `Choose one of: ${values.join(", ")}.`,
-            })
-          : z.string({ message: missing }).max(MAX_ANSWER_LENGTH);
-        break;
-      }
-      default: {
-        let t = z.string({ message: missing }).max(f.maxLength ?? MAX_ANSWER_LENGTH, message ?? `"${f.label || f.name}" is too long (max ${f.maxLength ?? MAX_ANSWER_LENGTH} characters).`);
-        if (f.minLength != null) t = t.min(f.minLength, message ?? `"${f.label || f.name}" must be at least ${f.minLength} characters.`);
-        // Compile the pattern ONLY if it is ReDoS-safe. A catastrophic-backtracking
-        // pattern (accidental or hostile) would block the event loop for the whole
-        // instance on one anonymous submit — the answer-length cap does not bound
-        // that (backtracking is exponential; Zod runs .regex() even after .max()
-        // fails). An unsafe OR invalid pattern is simply not enforced, the same
-        // fail-open-for-the-visitor choice the invalid case already made.
-        if (f.pattern && safe(f.pattern)) {
-          try {
-            t = t.regex(new RegExp(f.pattern), message ?? `"${f.label || f.name}" is not in the expected format.`);
-          } catch {
-            /* an invalid stored pattern must never gate a real visitor */
-          }
-        }
-        s = t;
-      }
-    }
-
-    if (f.required) {
-      // An empty string satisfies z.string() but not a required question.
-      //
-      shape[f.name] = f.kind === "checkbox"
-        ? z.literal(true, { message: message ?? `"${f.label || f.name}" is required.` })
-        : s.refine((v) => v !== "" && v !== null && v !== undefined, {
-            message: message ?? `"${f.label || f.name}" is required.`,
-          });
-    } else {
-      shape[f.name] = s.optional().nullable();
-    }
+    shape[f.name] = f.required ? requiredAnswerSchema(f) : answerSchema(f).optional().nullable();
   }
   return z.object(shape).strict();
 }
@@ -499,13 +516,12 @@ export function fieldKeyFromLabel(label: string): string {
 export function duplicateFieldKeys(area: readonly unknown[]): Set<string> {
   const seen = new Set<string>();
   const duplicates = new Set<string>();
-  for (const raw of area) {
-    if (!raw || typeof raw !== "object") continue;
-    const b = raw as { blockType?: unknown; inline?: unknown; data?: unknown };
+  for (const b of area) {
+    if (!isRecord(b)) continue;
     if (typeof b.blockType !== "string" || !isFormFieldType(b.blockType)) continue;
     // `inline` is the stored shape, `data` the delivered one (see formSpecFrom).
-    const payload = (b.inline ?? b.data) as Record<string, unknown> | null | undefined;
-    if (!payload || typeof payload !== "object") continue;
+    const payload = b.inline ?? b.data;
+    if (!isRecord(payload)) continue;
     const key = typeof payload.name === "string" ? payload.name.trim() : "";
     // A blank key is the required-field validation's job, not a collision.
     if (!key) continue;

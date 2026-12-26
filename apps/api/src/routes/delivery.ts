@@ -20,6 +20,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { type DeliveryCache, createDeliveryCache } from "../delivery-cache.js";
+import { deliverySiteOf, perspectiveOf } from "../security.js";
 
 /** Routes that answer text (or a body-hashed manifest) rather than an object
  *  the cache can keep; they keep their own conditional GET. */
@@ -86,7 +87,7 @@ function deliverItem<T extends { cv: number }>(
   cache.conditional(req);
   if (notModified(req, perspective, result.cv)) {
     cache.store(req, reply, result);
-    return reply.code(304 as 200).send(undefined);
+    return reply.code(304).send(undefined);
   }
   return result;
 }
@@ -114,7 +115,8 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
     const hit = cacheable && cache.serve(req, reply, epoch);
     // On the "request completed" line, so a log analysis can split delivery
     // traffic per site and see the cache's hit rate (the key and IP stay out).
-    reply.log = reply.log.child({ site: siteId, cache: hit ? "hit" : cacheable ? "miss" : "off" });
+    const missed = cacheable ? "miss" : "off";
+    reply.log = reply.log.child({ site: siteId, cache: hit ? "hit" : missed });
     if (hit) return reply;
   });
   app.addHook("preSerialization", async (req, reply, payload) => {
@@ -156,16 +158,14 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       if (!req.query.type && !req.query.parentId) {
         return reply.code(400).send({ error: "Provide a type and/or a parentId." });
       }
-      const perspective = req.perspective!;
-      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, req.deliverySiteId!));
+      const perspective = perspectiveOf(req);
+      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, deliverySiteOf(req)));
       // `data.<field>=value` query params become equality filters.
       // fromEntries defines own properties only, so a `data.__proto__` key is just a key.
-      const filter = Object.fromEntries(
-        Object.entries(req.query)
-          .filter(([k, v]) => k.startsWith("data.") && typeof v === "string")
-          .map(([k, v]) => [k.slice(5), v as string]),
-      ) as Record<string, string>;
-      const { items, total } = await deliveryList(app.db, perspective, req.deliverySiteId!, req.query.type, locale, req.query.populate, req.query.parentId, {
+      const filter: Record<string, string> = Object.fromEntries(
+        Object.entries(req.query).flatMap(([k, v]) => (k.startsWith("data.") && typeof v === "string" ? [[k.slice(5), v]] : [])),
+      );
+      const { items, total } = await deliveryList(app.db, perspective, deliverySiteOf(req), req.query.type, locale, req.query.populate, req.query.parentId, {
         limit: req.query.limit,
         offset: req.query.offset,
         sort: req.query.sort,
@@ -194,8 +194,8 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       },
     },
     async (req, reply) => {
-      const perspective = req.perspective!;
-      const { items, total } = await deliverySearch(app.db, perspective, req.deliverySiteId!, req.query.q, (req.query.locale ?? (await resolveDefaultLocale(app.db, req.deliverySiteId!))), req.query.type, req.query.limit);
+      const perspective = perspectiveOf(req);
+      const { items, total } = await deliverySearch(app.db, perspective, deliverySiteOf(req), req.query.q, (req.query.locale ?? (await resolveDefaultLocale(app.db, deliverySiteOf(req)))), req.query.type, req.query.limit);
       // Search results change with content — short public cache only.
       reply.header("Cache-Control", perspective === "preview" ? "private, no-store" : "public, max-age=30");
       // MUST partition on the credential like every other delivery response. This
@@ -220,9 +220,9 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       },
     },
     async (req, reply) => {
-      const perspective = req.perspective!;
-      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, req.deliverySiteId!));
-      const result = await deliveryStartPage(app.db, perspective, req.deliverySiteId!, locale, req.query.populate);
+      const perspective = perspectiveOf(req);
+      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, deliverySiteOf(req)));
+      const result = await deliveryStartPage(app.db, perspective, deliverySiteOf(req), locale, req.query.populate);
       if (!result) return reply.code(404).send({ error: "not_found", message: "No start page configured" });
       return deliverItem(cache, req, reply, perspective, result);
     },
@@ -239,9 +239,9 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       },
     },
     async (req, reply) => {
-      const perspective = req.perspective!;
-      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, req.deliverySiteId!));
-      const result = await deliveryGetBySlug(app.db, perspective, req.deliverySiteId!, req.query.slug, locale, req.query.populate);
+      const perspective = perspectiveOf(req);
+      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, deliverySiteOf(req)));
+      const result = await deliveryGetBySlug(app.db, perspective, deliverySiteOf(req), req.query.slug, locale, req.query.populate);
       if (!result) return reply.code(404).send({ error: "not_found", message: "No published content for that slug" });
       return deliverItem(cache, req, reply, perspective, result);
     },
@@ -258,10 +258,10 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       },
     },
     async (req, reply) => {
-      const perspective = req.perspective!;
-      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, req.deliverySiteId!));
+      const perspective = perspectiveOf(req);
+      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, deliverySiteOf(req)));
       const segments = req.query.path.split("/").filter(Boolean);
-      const result = await deliveryGetByPath(app.db, perspective, req.deliverySiteId!, segments, locale, req.query.populate);
+      const result = await deliveryGetByPath(app.db, perspective, deliverySiteOf(req), segments, locale, req.query.populate);
       if (!result) return reply.code(404).send({ error: "not_found", message: "No content at that path" });
       return deliverItem(cache, req, reply, perspective, result);
     },
@@ -279,9 +279,9 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       },
     },
     async (req, reply) => {
-      const perspective = req.perspective!;
-      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, req.deliverySiteId!));
-      const result = await deliveryGetById(app.db, perspective, req.deliverySiteId!, req.params.documentId, locale, req.query.populate);
+      const perspective = perspectiveOf(req);
+      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, deliverySiteOf(req)));
+      const result = await deliveryGetById(app.db, perspective, deliverySiteOf(req), req.params.documentId, locale, req.query.populate);
       if (!result) return reply.code(404).send({ error: "not_found", message: "Not found or not published" });
       return deliverItem(cache, req, reply, perspective, result);
     },
@@ -299,9 +299,9 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       },
     },
     async (req, reply) => {
-      const perspective = req.perspective!;
-      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, req.deliverySiteId!));
-      const global = await deliveryGlobal(app.db, perspective, req.deliverySiteId!, req.params.type, locale);
+      const perspective = perspectiveOf(req);
+      const locale = req.query.locale ?? (await resolveDefaultLocale(app.db, deliverySiteOf(req)));
+      const global = await deliveryGlobal(app.db, perspective, deliverySiteOf(req), req.params.type, locale);
       if (!global) return reply.code(404).send({ error: "not_found", message: "No such global" });
       setCacheHeaders(reply, perspective, global.cv);
       return global;
@@ -332,15 +332,15 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       schema: { tags: ["delivery"], response: { 200: z.object({ pages: z.array(PublicPageOut), cv: z.number() }) } },
     },
     async (req, reply) => {
-      const result = await deliveryPages(app.db, req.perspective!, req.deliverySiteId!);
-      setCacheHeaders(reply, req.perspective!, result.cv);
+      const result = await deliveryPages(app.db, perspectiveOf(req), deliverySiteOf(req));
+      setCacheHeaders(reply, perspectiveOf(req), result.cv);
       return result;
     },
   );
 
   /** Site row + parsed files config for the key's site. */
   async function siteFiles(req: FastifyRequest) {
-    const s = await getSiteById(app.db, req.deliverySiteId!);
+    const s = await getSiteById(app.db, deliverySiteOf(req));
     const scheme = s ? { localePrefix: LocalePrefix.catch("always").parse(s.localePrefix), defaultLocale: s.defaultLocale } : undefined;
     return { site: s, cfg: parseSeoFilesConfig(s?.seoFiles), base: s?.canonicalBaseUrl ?? null, scheme };
   }
@@ -374,7 +374,7 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
   // advertise: robots disallows all, sitemap/llms carry no pages.
   const PREVIEW_ROBOTS = "User-agent: *\nDisallow: /\n";
   const advertisablePages = (req: FastifyRequest) =>
-    req.perspective === "preview" ? Promise.resolve({ pages: [], cv: 0 }) : deliveryPages(app.db, req.perspective!, req.deliverySiteId!);
+    req.perspective === "preview" ? Promise.resolve({ pages: [], cv: 0 }) : deliveryPages(app.db, perspectiveOf(req), deliverySiteOf(req));
 
   /**
    * The site's redirect rules as one manifest. A frontend applies a rule ONLY
@@ -386,8 +386,8 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
     "/redirects",
     { config: { rateLimit: { max: 120, timeWindow: "1 minute" } }, schema: { tags: ["delivery"], summary: "Redirect rules for this site (apply only where no page answers)" } },
     async (req, reply) => {
-      const manifest = await buildRedirectManifest(app.db, req.deliverySiteId!);
-      textFileHeaders(reply, req.perspective!, "application/json; charset=utf-8");
+      const manifest = await buildRedirectManifest(app.db, deliverySiteOf(req));
+      textFileHeaders(reply, perspectiveOf(req), "application/json; charset=utf-8");
       reply.header("Cache-Control", req.perspective === "preview" ? "private, no-store" : "public, max-age=60, stale-while-revalidate=300");
       return sendGeneratedFile(req, reply, JSON.stringify(manifest));
     },
@@ -398,7 +398,7 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
     { config: { rateLimit: { max: 120, timeWindow: "1 minute" } }, schema: { tags: ["delivery"] } },
     async (req, reply) => {
       const { cfg, base } = await siteFiles(req);
-      textFileHeaders(reply, req.perspective!, "text/plain; charset=utf-8");
+      textFileHeaders(reply, perspectiveOf(req), "text/plain; charset=utf-8");
       if (req.perspective === "preview") return PREVIEW_ROBOTS;
       return buildRobotsTxt({ canonicalBaseUrl: base, robotsExtra: cfg.robotsExtra });
     },
@@ -411,7 +411,7 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       if (!base) throw needsBase("sitemap.xml");
       const { pages } = await advertisablePages(req);
       const body = buildSitemapXml(pages, base, scheme);
-      textFileHeaders(reply, req.perspective!, "application/xml; charset=utf-8");
+      textFileHeaders(reply, perspectiveOf(req), "application/xml; charset=utf-8");
       return sendGeneratedFile(req, reply, body);
     },
   );
@@ -420,7 +420,7 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
     { config: { rateLimit: { max: 120, timeWindow: "1 minute" } }, schema: { tags: ["delivery"] } },
     async (req, reply) => {
       const { site, cfg, base, scheme } = await siteFiles(req);
-      textFileHeaders(reply, req.perspective!, "text/plain; charset=utf-8");
+      textFileHeaders(reply, perspectiveOf(req), "text/plain; charset=utf-8");
       // A full editor override needs no base URL (it embeds its own links).
       if (cfg.llmsOverride?.trim()) return buildLlmsTxt({ siteName: "", canonicalBaseUrl: "", defaultLocale: "", pages: [], override: cfg.llmsOverride });
       if (!base) throw needsBase("llms.txt");
@@ -449,7 +449,7 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
           "security.txt is not configured — RFC 9116 requires a Contact. Set one (email or https: URL) in Settings → General → Public files.",
         );
       }
-      textFileHeaders(reply, req.perspective!, "text/plain; charset=utf-8");
+      textFileHeaders(reply, perspectiveOf(req), "text/plain; charset=utf-8");
       return body;
     },
   );
@@ -463,7 +463,7 @@ export async function registerDeliveryRoutes(appBase: FastifyInstance): Promise<
       if (!cfg.indexNowKey) {
         throw new AppError(404, "not_configured", "IndexNow is off for this site. Switch it on in Settings → General → Public files.");
       }
-      textFileHeaders(reply, req.perspective!, "text/plain; charset=utf-8");
+      textFileHeaders(reply, perspectiveOf(req), "text/plain; charset=utf-8");
       return cfg.indexNowKey;
     },
   );

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { ExperimentMode, ExperimentStatus } from "@paperboy/shared";
 import { api, type ExperimentSettings, type ExperimentView } from "../../lib/api.js";
-import { experimentBadge } from "../../lib/experiments.js";
+import { EXPERIMENT_STATUS_TONE, experimentBadge } from "../../lib/experiments.js";
 import { Icon } from "../../lib/icons.js";
 import { relativeTime } from "../../lib/relative-time.js";
 import { useUser } from "../../lib/user.js";
@@ -64,7 +64,7 @@ export function ExperimentsPanel() {
                 <span className="block truncate text-xs text-muted">{e.pageName ?? e.documentId} · {e.area} · {e.locale}</span>
               </span>
               {e.needsReview && e.status !== "ended" && <Badge tone="caution">needs review</Badge>}
-              <Badge tone={e.status === "running" ? "primary" : e.status === "ended" ? "default" : "caution"}>{experimentBadge(e)}</Badge>
+              <Badge tone={EXPERIMENT_STATUS_TONE[e.status]}>{experimentBadge(e)}</Badge>
               <span className="w-24 shrink-0 text-right text-xs text-muted">{relativeTime(e.updatedAt)}</span>
             </button>
           ))}

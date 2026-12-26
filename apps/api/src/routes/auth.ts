@@ -19,7 +19,7 @@ import { LoginRequest, SessionUser } from "@paperboy/shared";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { requireAuth, requireCsrf } from "../security.js";
+import { requireAuth, requireCsrf, sessionCsrfOf, userOf } from "../security.js";
 
 const MeResponse = z.object({ user: SessionUser, csrfToken: z.string() });
 const MfaChallenge = z.object({ mfaRequired: z.literal(true), mfaToken: z.string() });
@@ -47,13 +47,12 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
     return `${body}.${sig}`;
   }
   function verifyMfaToken(token: string): string | null {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const [encodedId, expStr, sig] = parts;
+    const [encodedId, expStr, sig, ...extra] = token.split(".");
+    if (!encodedId || !expStr || !sig || extra.length > 0) return null;
     const expected = createHmac("sha256", app.sessionSecret).update(`mfa.${encodedId}.${expStr}`).digest("base64url");
-    if (sig!.length !== expected.length || !timingSafeEqual(Buffer.from(sig!), Buffer.from(expected))) return null;
+    if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
     if (Number(expStr) < Date.now()) return null;
-    return Buffer.from(encodedId!, "base64url").toString("utf8");
+    return Buffer.from(encodedId, "base64url").toString("utf8");
   }
 
   async function issueSession(userId: string, reply: import("fastify").FastifyReply, ip?: string) {
@@ -127,15 +126,15 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
   app.get(
     "/me",
     { preHandler: requireAuth, schema: { tags: ["auth"], response: { 200: MeResponse } } },
-    async (req) => ({ user: req.user!, csrfToken: req.sessionCsrf! }),
+    async (req) => ({ user: userOf(req), csrfToken: sessionCsrfOf(req) }),
   );
 
   app.post(
     "/change-password",
     { preHandler: requireCsrf, schema: { tags: ["auth"], body: z.object({ oldPassword: z.string().min(1).max(200), newPassword: z.string().min(10).max(200) }), response: { 200: z.object({ ok: z.boolean() }) } } },
     async (req, reply) => {
-      await changePassword(app.db, req.user!.id, req.body.oldPassword, req.body.newPassword);
-      await audit(app.db, { actorUserId: req.user!.id, action: "auth.change_password", ip: req.ip });
+      await changePassword(app.db, userOf(req).id, req.body.oldPassword, req.body.newPassword);
+      await audit(app.db, { actorUserId: userOf(req).id, action: "auth.change_password", ip: req.ip });
       reply.clearCookie(app.cookieName, cookieOpts());
       return { ok: true };
     },
@@ -145,12 +144,12 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
   app.get(
     "/2fa/status",
     { preHandler: requireAuth, schema: { tags: ["auth"], response: { 200: z.object({ enabled: z.boolean(), backupCodesRemaining: z.number() }) } } },
-    async (req) => getMfaStatus(app.db, req.user!.id),
+    async (req) => getMfaStatus(app.db, userOf(req).id),
   );
   app.post(
     "/2fa/setup",
     { preHandler: requireCsrf, schema: { tags: ["auth"], response: { 200: z.object({ secret: z.string(), uri: z.string() }) } } },
-    async (req) => beginTotpSetup(app.db, req.user!.id),
+    async (req) => beginTotpSetup(app.db, userOf(req).id),
   );
   app.post(
     "/2fa/enable",
@@ -165,8 +164,8 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
       },
     },
     async (req) => {
-      const r = await enableTotp(app.db, req.user!.id, req.body.code, req.body.password, req.sessionToken);
-      await audit(app.db, { actorUserId: req.user!.id, action: "auth.2fa_enabled", ip: req.ip });
+      const r = await enableTotp(app.db, userOf(req).id, req.body.code, req.body.password, req.sessionToken);
+      await audit(app.db, { actorUserId: userOf(req).id, action: "auth.2fa_enabled", ip: req.ip });
       return r;
     },
   );
@@ -174,8 +173,8 @@ export async function registerAuthRoutes(appBase: FastifyInstance): Promise<void
     "/2fa/disable",
     { preHandler: requireCsrf, schema: { tags: ["auth"], body: z.object({ password: z.string().min(1).max(200) }), response: { 200: z.object({ ok: z.boolean() }) } } },
     async (req) => {
-      await disableTotp(app.db, req.user!.id, req.body.password, req.sessionToken);
-      await audit(app.db, { actorUserId: req.user!.id, action: "auth.2fa_disabled", ip: req.ip });
+      await disableTotp(app.db, userOf(req).id, req.body.password, req.sessionToken);
+      await audit(app.db, { actorUserId: userOf(req).id, action: "auth.2fa_disabled", ip: req.ip });
       return { ok: true };
     },
   );

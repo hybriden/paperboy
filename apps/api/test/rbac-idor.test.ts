@@ -61,7 +61,7 @@ describe("RBAC + object-level authorization (IDOR defense)", () => {
 
     // And the Home node is filtered out of the Author's tree entirely.
     const tree = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/tree", headers: { cookie: a.cookie } });
-    const docIds = (tree.json() as Array<{ documentId: string }>).map((n) => n.documentId);
+    const docIds = tree.json<Array<{ documentId: string }>>().map((n) => n.documentId);
     expect(docIds).toContain(s.ids.authorZoneId);
     expect(docIds).not.toContain(s.ids.homeId);
   });

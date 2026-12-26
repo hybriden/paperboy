@@ -439,7 +439,7 @@ describe("Settings → Email (part B)", () => {
     await submit(on, { fullName: "A", email: "a@example.org" });
     await waitFor(() => inbox.length === 1);
     await settle();
-    const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/forms", headers: authHeaders(admin) })).json() as { formId: string; notify: Record<string, unknown> }[];
+    const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/forms", headers: authHeaders(admin) })).json<{ formId: string; notify: Record<string, unknown> }[]>();
     expect(list.find((f) => f.formId === on)!.notify).toMatchObject({ published: true, email: "on", recipients: "staff@example.com", webhooks: true, lastEmail: { status: "sent" } });
     expect(list.find((f) => f.formId === off)!.notify).toMatchObject({ email: "off", webhooks: false, lastEmail: null });
   });

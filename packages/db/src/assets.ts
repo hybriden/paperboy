@@ -45,7 +45,7 @@ function toRecord(row: typeof asset.$inferSelect): AssetRecord {
     size: row.size,
     url: absoluteAssetUrl(row.url),
     alt: row.alt,
-    sourceMeta: (row.sourceMeta as AssetSourceMeta | null) ?? null,
+    sourceMeta: row.sourceMeta ?? null,
     createdAt: row.createdAt.toISOString(),
     folderId: row.folderId ?? null,
   };
@@ -159,7 +159,7 @@ export async function updateAssetAlt(
  */
 /** Swallow only "already gone"; re-throw a real delete failure. */
 function ignoreMissing(err: unknown): void {
-  if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+  if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
 }
 
 export async function removeAssetFiles(uploadsDir: string, relativePath: string): Promise<void> {

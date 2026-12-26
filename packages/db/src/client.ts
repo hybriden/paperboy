@@ -30,18 +30,22 @@ function preparedByDefault<T extends postgres.Sql | postgres.TransactionSql>(cli
   return new Proxy(client, {
     get(target, prop) {
       if (prop === "unsafe") {
-        return (query: string, params?: unknown[], options?: { prepare?: boolean }) =>
-          target.unsafe(query, params as never, { ...options, prepare: (params?.length ?? 0) > 0 || options?.prepare === true });
+        return (query: string, params?: Parameters<postgres.Sql["unsafe"]>[1], options?: { prepare?: boolean }) =>
+          target.unsafe(query, params, { ...options, prepare: (params?.length ?? 0) > 0 || options?.prepare === true });
       }
       if (prop === "begin" || prop === "savepoint") {
         return (...args: unknown[]) => {
-          const fn = args.pop() as (tx: postgres.TransactionSql) => unknown;
-          const method = (target as unknown as Record<string, (...a: unknown[]) => unknown>)[prop]!;
-          return method.call(target, ...args, (tx: postgres.TransactionSql) => fn(preparedByDefault(tx)));
+          const fn = args.pop();
+          const method: unknown = Reflect.get(target, prop, target);
+          if (typeof fn !== "function" || typeof method !== "function") throw new TypeError(`postgres.js ${prop}() needs a callback`);
+          const inTransaction = (tx: postgres.TransactionSql): unknown => Reflect.apply(fn, undefined, [preparedByDefault(tx)]);
+          const result: unknown = Reflect.apply(method, target, [...args, inTransaction]);
+          return result;
         };
       }
-      const value = Reflect.get(target, prop, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
+      const value: unknown = Reflect.get(target, prop, target);
+      const bound: unknown = typeof value === "function" ? value.bind(target) : value;
+      return bound;
     },
   });
 }

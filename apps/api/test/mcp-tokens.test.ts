@@ -22,7 +22,7 @@ describe("MCP token routes", () => {
     editor = await login(s.app, "editor@paperboy.test", "Editor!Passw0rd");
     // Resolve the admin user id via the users list (needed as the token's subject).
     const users = await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } });
-    const list = users.json() as Array<{ id: string; email: string }>;
+    const list = users.json<Array<{ id: string; email: string }>>();
     adminUserId = list.find((u) => u.email === "admin@paperboy.test")!.id;
   });
   afterAll(async () => {
@@ -37,7 +37,7 @@ describe("MCP token routes", () => {
       payload: { name: "CI token", userId: adminUserId },
     });
     expect(res.statusCode).toBe(200);
-    const body = res.json() as Record<string, unknown>;
+    const body = res.json<Record<string, unknown>>();
     // The ONLY field returned is the token; no id/hash echoed back.
     expect(Object.keys(body)).toEqual(["token"]);
     expect(typeof body.token).toBe("string");
@@ -55,14 +55,14 @@ describe("MCP token routes", () => {
     });
     expect(res.statusCode, res.body).toBe(200);
 
-    const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } })).json() as Array<{ name: string; userId: string; email: string }>;
+    const list = (await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } })).json<Array<{ name: string; userId: string; email: string }>>();
     const row = list.find((r) => r.name === "acts-as-me")!;
     expect(row.userId).toBe(adminUserId);
     expect(row.email).toBe("admin@paperboy.test");
 
     // Minting a credential that never expires must be traceable to who minted it.
     const trail = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?action=mcptoken.create", headers: { cookie: admin.cookie } });
-    expect((trail.json() as Array<{ action: string }>).some((r) => r.action === "mcptoken.create")).toBe(true);
+    expect(trail.json<Array<{ action: string }>>().some((r) => r.action === "mcptoken.create")).toBe(true);
   });
 
   it("create with an unknown userId is rejected (400)", async () => {
@@ -86,7 +86,7 @@ describe("MCP token routes", () => {
 
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } });
     expect(list.statusCode).toBe(200);
-    const rows = list.json() as Array<Record<string, unknown>>;
+    const rows = list.json<Array<Record<string, unknown>>>();
     expect(rows.length).toBeGreaterThan(0);
 
     const row = rows.find((r) => r.name === "Listable token")!;
@@ -136,7 +136,7 @@ describe("MCP token routes", () => {
 
     // Find its id from the list.
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } });
-    const row = (list.json() as Array<{ id: number; name: string }>).find((r) => r.name === "Revokable token")!;
+    const row = list.json<Array<{ id: number; name: string }>>().find((r) => r.name === "Revokable token")!;
 
     const revoke = await s.app.inject({
       method: "POST",
@@ -151,7 +151,7 @@ describe("MCP token routes", () => {
 
     // And the list reflects revoked state.
     const list2 = await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } });
-    const row2 = (list2.json() as Array<{ id: number; revokedAt: string | null }>).find((r) => r.id === row.id)!;
+    const row2 = list2.json<Array<{ id: number; revokedAt: string | null }>>().find((r) => r.id === row.id)!;
     expect(row2.revokedAt).not.toBeNull();
   });
 

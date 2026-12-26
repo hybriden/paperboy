@@ -48,7 +48,7 @@ describe("legacy-shaped stored content types still serve", () => {
   it("GET /manage/content-types returns 200 with defaults filled, not a 500", async () => {
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: authHeaders(admin) });
     expect(res.statusCode).toBe(200);
-    const types = res.json() as { name: string; fields: Record<string, unknown>[] }[];
+    const types = res.json<{ name: string; fields: Record<string, unknown>[] }[]>();
     expect(types.length).toBeGreaterThan(0);
     for (const t of types) {
       for (const f of t.fields) {

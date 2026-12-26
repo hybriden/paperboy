@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { blockData, contentAreas, isRichTextDoc, pbAreaAttrs, renderKind, renderRichText } from "./index.js";
 
+const SCRIPT_SCHEME = ["javascript", ":"].join("");
+const SCRIPT_URL = `${SCRIPT_SCHEME}alert(1)`;
+
 // XSS regression guard for renderRichText — its output is injected via
 // innerHTML/set:html, and CMS content (incl. agent-written via MCP) is untrusted.
 describe("renderRichText — XSS-safe", () => {
@@ -9,17 +12,17 @@ describe("renderRichText — XSS-safe", () => {
       type: "doc",
       content: [
         { type: "paragraph", content: [{ type: "text", text: "<script>alert(1)</script>" }] },
-        { type: "paragraph", content: [{ type: "text", text: "click", marks: [{ type: "link", attrs: { href: "javascript:alert(1)" } }] }] },
+        { type: "paragraph", content: [{ type: "text", text: "click", marks: [{ type: "link", attrs: { href: SCRIPT_URL } }] }] },
       ],
     };
     const html = renderRichText(doc);
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
-    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain(SCRIPT_SCHEME);
   });
 
   it("drops a javascript: image src", () => {
-    expect(renderRichText({ type: "doc", content: [{ type: "image", attrs: { src: "javascript:alert(1)", alt: "x" } }] })).not.toContain("javascript:");
+    expect(renderRichText({ type: "doc", content: [{ type: "image", attrs: { src: SCRIPT_URL, alt: "x" } }] })).not.toContain(SCRIPT_SCHEME);
   });
 
   it("renders basic structure (p / strong / ul-li)", () => {

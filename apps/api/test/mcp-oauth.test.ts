@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createDb, currentCode, runOAuthClientRetention, verifyOAuthAccessToken } from "@paperboy/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_DB, type Suite, authHeaders, login, setupApi } from "./helpers.js";
+import { SCRIPT_URL } from "./script-url.js";
 
 /**
  * OAuth 2.1 for the remote MCP server (the MCP authorization spec): Paperboy's
@@ -99,7 +100,7 @@ describe("MCP OAuth (authorization server)", () => {
   });
 
   it("registration refuses dangerous redirect URIs", async () => {
-    for (const uri of ["javascript:alert(1)", "http://evil.example/cb", "https://ok.example/cb#frag"]) {
+    for (const uri of [SCRIPT_URL, "http://evil.example/cb", "https://ok.example/cb#frag"]) {
       const res = await s.app.inject({ method: "POST", url: "/api/v1/oauth/register", payload: { client_name: "Bad", redirect_uris: [uri] } });
       expect(res.statusCode, uri).toBe(400);
       expect(res.json().error).toBe("invalid_redirect_uri");
@@ -214,18 +215,18 @@ describe("MCP OAuth (authorization server)", () => {
     const t = (await exchange(await consent(editor, defaultSiteId, challenge), verifier)).json();
     const mine = await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(editor) });
     expect(mine.statusCode, mine.body).toBe(200);
-    const grants = mine.json() as Array<{ id: number; clientName: string; email: string; siteId: string | null; revokedAt: string | null }>;
+    const grants = mine.json<Array<{ id: number; clientName: string; email: string; siteId: string | null; revokedAt: string | null }>>();
     expect(grants.every((g) => g.email === "editor@paperboy.test")).toBe(true);
     const active = grants.find((g) => !g.revokedAt && g.clientName === "Test Agent")!;
     // Another non-admin can't see or revoke it.
-    expect(((await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(author) })).json() as unknown[]).length).toBe(0);
+    expect((await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(author) })).json<unknown[]>().length).toBe(0);
     expect((await s.app.inject({ method: "POST", url: `/api/v1/manage/oauth-grants/${active.id}/revoke`, headers: authHeaders(author) })).statusCode).toBe(404);
     // The owner can.
     const revoke = await s.app.inject({ method: "POST", url: `/api/v1/manage/oauth-grants/${active.id}/revoke`, headers: authHeaders(editor) });
     expect(revoke.statusCode).toBe(200);
     expect(await verifyOAuthAccessToken(s.app.db, t.access_token as string, MCP_URL)).toBeNull();
     // An admin sees every user's connections.
-    const all = (await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(admin) })).json() as Array<{ email: string }>;
+    const all = (await s.app.inject({ method: "GET", url: "/api/v1/manage/oauth-grants", headers: authHeaders(admin) })).json<Array<{ email: string }>>();
     expect(all.some((g) => g.email === "editor@paperboy.test")).toBe(true);
   });
 
@@ -296,7 +297,7 @@ describe("MCP OAuth (authorization server)", () => {
 
     const again = await login(s.app, "grantee@paperboy.test", `${PW}2`);
     t = await connect(again);
-    const setup = (await s.app.inject({ method: "POST", url: "/api/v1/auth/2fa/setup", headers: authHeaders(again) })).json() as { secret: string };
+    const setup = (await s.app.inject({ method: "POST", url: "/api/v1/auth/2fa/setup", headers: authHeaders(again) })).json<{ secret: string }>();
     const enabled = await s.app.inject({ method: "POST", url: "/api/v1/auth/2fa/enable", headers: authHeaders(again), payload: { code: currentCode(setup.secret), password: `${PW}2` } });
     expect(enabled.statusCode, enabled.body).toBe(200);
     await expectDead(t, "after enabling 2FA");

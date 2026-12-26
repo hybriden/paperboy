@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { ContentTypeDef, SEO_FIELD_NAMES, type ContentKind, type FieldOption, FieldType, type FieldValidation, type SchemaFieldGap, type SchemaFieldSuggestion, resolveSchemaSuggestions, schemaFieldGaps, seoRoleEligible } from "@paperboy/shared";
+import { AiSchemaFieldSuggestions, ContentTypeDef, type SeoRole, SEO_FIELD_NAMES, type ContentKind, type FieldOption, FieldType, type FieldValidation, type SchemaFieldGap, type SchemaFieldSuggestion, resolveSchemaSuggestions, schemaFieldGaps, seoRoleEligible } from "@paperboy/shared";
 import { api, ApiError } from "../lib/api.js";
 import { Icon } from "../lib/icons.js";
+import { itemAt, oneOf, parseJson } from "../lib/narrow.js";
 import { useAiEnabled } from "../lib/useAiStatus.js";
 import { TypeIcon, resolveIconBase, usePhosphorIconNames } from "../lib/typeIcons.js";
 import { Badge } from "./ui/badge.js";
@@ -68,7 +69,7 @@ const SCHEMA_TYPES = [
   "Organization",
   "LocalBusiness",
   "Question",
-] as const;
+];
 
 let uid = 0;
 const withKey = (o: FieldOption): DraftOption => ({ ...o, _key: `o${uid++}` });
@@ -187,67 +188,312 @@ function DeleteTypeButton({ name, usage, onDeleted }: { name: string; usage?: { 
   );
 }
 
-interface Props {
-  mode: "create" | "edit";
-  initial?: ContentTypeDef;
-  allTypes: ContentTypeDef[];
-  /** Usage counts for this type, shown in the edit header. */
-  usage?: { items: number; inlineIn: number };
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-  /** "templates" saves into the type-template collection (reusable recipes)
-   *  instead of the live content types. */
-  target?: "types" | "templates";
+type EditorMode = "create" | "edit";
+type EditorTarget = "types" | "templates";
+type SetFields = React.Dispatch<React.SetStateAction<DraftField[]>>;
+
+interface TypeBasics {
+  name: string;
+  displayName: string;
+  kind: ContentKind;
+  icon: string;
+  description: string;
+  nestedOnly: boolean;
+  siteId: string | null;
 }
 
-export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpenChange, target = "types" }: Props) {
-  const qc = useQueryClient();
-  const toast = useToast();
+const BLANK_BASICS: TypeBasics = { name: "", displayName: "", kind: "page", icon: "ph:file", description: "", nestedOnly: false, siteId: null };
 
-  const [name, setName] = useState(initial?.name ?? "");
-  const [displayName, setDisplayName] = useState(initial?.displayName ?? "");
-  const [kind, setKind] = useState<ContentKind>(initial?.kind ?? "page");
-  const [icon, setIcon] = useState(initial?.icon ?? "ph:file");
-  const [description, setDescription] = useState(initial?.description ?? "");
-  const [schemaType, setSchemaType] = useState(initial?.schemaType ?? "");
-  const [nestedOnly, setNestedOnly] = useState(initial?.nestedOnly ?? false);
+function basicsOf(initial: ContentTypeDef | undefined): TypeBasics {
+  if (!initial) return BLANK_BASICS;
+  const { name, displayName, kind, icon, description, nestedOnly, siteId } = initial;
+  return { name, displayName, kind, icon: icon ?? BLANK_BASICS.icon, description: description ?? "", nestedOnly: nestedOnly ?? false, siteId: siteId ?? null };
+}
+
+function saveDefinition(target: EditorTarget, mode: EditorMode, name: string, def: ContentTypeDef) {
+  if (target === "templates") return mode === "create" ? api.createTypeTemplate(def) : api.updateTypeTemplate(name, def);
+  return mode === "create" ? api.createContentType(def) : api.updateContentType(name, def);
+}
+
+function editorTitle(isTemplate: boolean, mode: EditorMode, initial: ContentTypeDef | undefined): string {
+  if (mode === "create") return isTemplate ? "New type template" : "New content type";
+  return isTemplate ? `Edit template “${initial?.displayName}”` : `Edit “${initial?.displayName}”`;
+}
+
+function saveLabel(saving: boolean, mode: EditorMode, isTemplate: boolean): string {
+  if (saving) return "Saving…";
+  if (mode === "edit") return "Save changes";
+  return isTemplate ? "Create template" : "Create type";
+}
+
+function EditNotices({ kind, usage, isTemplate }: { kind: ContentKind; usage?: { items: number; inlineIn: number }; isTemplate: boolean }) {
+  return (
+    <>
+      {usage && (
+        <div className="mb-3 flex items-center gap-2 rounded-(--radius) border border-line bg-canvas px-3 py-2 text-xs text-fg">
+          <Icon.Content width={14} height={14} className="shrink-0 text-muted" />
+          <span>
+            <strong>Usage:</strong>{" "}
+            {usage.items === 0 && usage.inlineIn === 0 ? (
+              <span className="text-muted">Not used by any content yet.</span>
+            ) : (
+              <>
+                {usage.items > 0 && <>{usage.items} {kind === "block" ? "shared" : ""} {usage.items === 1 ? "item" : "items"}</>}
+                {usage.items > 0 && usage.inlineIn > 0 && " · "}
+                {usage.inlineIn > 0 && <>embedded inline in {usage.inlineIn} {usage.inlineIn === 1 ? "page" : "pages"}</>}
+              </>
+            )}
+          </span>
+        </div>
+      )}
+      {!isTemplate && (
+        <div className="mb-3 rounded-(--radius) border border-draft/40 bg-draft/10 px-3 py-2 text-xs text-draft">
+          Editing affects existing content: renaming or retyping a field orphans its stored value, and adding a
+          <strong> required</strong> field will block re-publishing existing items until it’s filled. Name and kind are locked.
+        </div>
+      )}
+      {isTemplate && (
+        <div className="mb-3 rounded-(--radius) border border-draft/40 bg-draft/10 px-3 py-2 text-xs text-draft">
+          Editing a template does not affect content types instantiated from it. Name and kind are locked.
+        </div>
+      )}
+    </>
+  );
+}
+
+function BasicsFields({ basics, onChange, locked, scoped }: {
+  basics: TypeBasics;
+  onChange: (p: Partial<TypeBasics>) => void;
+  /** Name and kind can't change once the type exists. */
+  locked: boolean;
+  scoped: boolean;
+}) {
   // Scope (#159): shared by every site, or only the active one. Offered once
   // there is more than one site; templates are recipes and carry no scope.
-  const [siteId, setSiteId] = useState<string | null>(initial?.siteId ?? null);
-  const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.sites(), staleTime: 60_000, enabled: target === "types" });
+  const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.sites(), staleTime: 60_000, enabled: scoped });
   const activeSite = sites.data?.sites.find((s) => s.id === sites.data?.activeSiteId);
-  const showScope = target === "types" && Boolean(activeSite) && ((sites.data?.sites.length ?? 0) > 1 || siteId !== null);
-  const [fields, setFields] = useState<DraftField[]>(
-    // The reserved SEO group is injected on read but is system-managed — never
-    // edited or stored here, so it can't be removed. Filter it out of the CRUD
-    // list; a locked note tells the editor it's automatic on every page.
-    () => (initial?.fields ?? [])
-      .filter((f) => !SEO_FIELD_NAMES.has(f.name))
-      .map((f) => ({ ...f, _key: `f${uid++}`, options: f.options.map(withKey), helpText: f.helpText })) as DraftField[],
+  const showScope = scoped && Boolean(activeSite) && ((sites.data?.sites.length ?? 0) > 1 || basics.siteId !== null);
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <div>
+        <label className="field-label" htmlFor="ct-name">Name (code)</label>
+        <input id="ct-name" aria-label="Name (code)" className="field-input font-mono" value={basics.name} disabled={locked}
+          placeholder="StandardPage" onChange={(e) => onChange({ name: e.target.value })} />
+      </div>
+      <div>
+        <label className="field-label" htmlFor="ct-display">Display name</label>
+        <input id="ct-display" aria-label="Display name" className="field-input" value={basics.displayName} onChange={(e) => onChange({ displayName: e.target.value })} />
+      </div>
+      <div>
+        <label className="field-label" htmlFor="ct-kind">Kind</label>
+        <select id="ct-kind" className="field-input" value={basics.kind} disabled={locked}
+          onChange={(e) => onChange({ kind: oneOf(KINDS, e.target.value) })}>
+          {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="field-label" htmlFor="ct-icon">Icon</label>
+        <IconPicker id="ct-icon" value={basics.icon} onChange={(icon) => onChange({ icon })} />
+      </div>
+      {basics.kind === "block" && (
+        // AVAILABILITY, not storage: a part is still a block (shareable,
+        // versioned, localized). It is simply never offered where "any
+        // block" goes, because it has no meaning outside its parent.
+        <div className="col-span-2">
+          <Switch
+            checked={basics.nestedOnly}
+            onCheckedChange={(nestedOnly) => onChange({ nestedOnly })}
+            label="Only used inside another type (a part)"
+          />
+          <p className="mt-1 text-xs text-muted">
+            Parts are left out of the block palette and the reuse picker unless a content area names
+            them in its allowed blocks — how a form’s field blocks work. Turn this on for a block that
+            makes no sense on its own.
+          </p>
+        </div>
+      )}
+      {showScope && activeSite && (
+        <div className="col-span-2">
+          <label className="field-label" htmlFor="ct-scope">Available in</label>
+          <select id="ct-scope" className="field-input" value={basics.siteId ?? ""} onChange={(e) => onChange({ siteId: e.target.value || null })}>
+            <option value="">Every site (shared)</option>
+            <option value={activeSite.id}>Only {activeSite.name}</option>
+          </select>
+          <p className="mt-1 text-xs text-muted">
+            A type for one site only is left out of the other sites’ type pickers and block palettes. A type other
+            sites already use can’t be limited to this one.
+          </p>
+        </div>
+      )}
+      <div className="col-span-2">
+        <label className="field-label" htmlFor="ct-desc">Description</label>
+        <input id="ct-desc" aria-label="Description" className="field-input" value={basics.description} onChange={(e) => onChange({ description: e.target.value })} />
+      </div>
+    </div>
   );
-  const [errors, setErrors] = useState<string[]>([]);
+}
 
-  const blockTypeOptions = useMemo(() => allTypes.filter((t) => t.kind === "block").map((t) => t.name), [allTypes]);
-  const refTypeOptions = useMemo(() => allTypes.map((t) => t.name), [allTypes]);
+const DELIVERY = ["public", "private"] as const;
 
-  const patchField = (key: string, patch: Partial<DraftField>) =>
-    setFields((prev) => prev.map((f) => (f._key === key ? { ...f, ...patch } : f)));
-  const removeField = (key: string) => setFields((prev) => prev.filter((f) => f._key !== key));
+function FieldRow({ field: f, blockTypeOptions, refTypeOptions, onChange, onMove, onRemove }: {
+  field: DraftField;
+  blockTypeOptions: string[];
+  refTypeOptions: string[];
+  onChange: (patch: Partial<DraftField>) => void;
+  onMove: (dir: -1 | 1) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="rounded-(--radius) border border-line bg-canvas/60 p-2.5">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <input className="field-input font-mono" placeholder="fieldName" value={f.name} onChange={(e) => onChange({ name: e.target.value })} aria-label="Field name" />
+        <input className="field-input" placeholder="Display name" value={f.displayName} onChange={(e) => onChange({ displayName: e.target.value })} aria-label="Field display name" />
+        <select className="field-input" value={f.type} aria-label="Field type"
+          onChange={(e) => onChange({ type: oneOf(FieldType.options, e.target.value), allowedBlocks: [], allowedTypes: [] })}>
+          {FieldType.options
+            .filter((t) => t !== "media" || f.type === "media") // legacy kind: keep, never offer
+            .map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+        <input className="field-input" placeholder="Group" value={f.group} onChange={(e) => onChange({ group: e.target.value })} aria-label="Field group" />
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Switch checked={f.localized} onCheckedChange={(v) => onChange({ localized: v })} label="Localized" />
+        <Switch checked={f.required} onCheckedChange={(v) => onChange({ required: v })} label="Required" />
+        <label className="inline-flex items-center gap-1.5 text-sm">
+          <span className="text-muted">Delivery</span>
+          <select className="rounded border border-line bg-panel px-1.5 py-0.5 text-xs text-fg" value={f.delivery} aria-label="Field delivery"
+            onChange={(e) => onChange({ delivery: oneOf(DELIVERY, e.target.value) })}>
+            <option value="private">private</option>
+            <option value="public">public</option>
+          </select>
+        </label>
+        {f.delivery === "public" && <Badge tone="caution">exposed to public API</Badge>}
+        {(f.delivery === "public" || f.schemaProp) && (
+          <label className="inline-flex items-center gap-1.5 text-sm" title="The schema.org property this field feeds in the delivered JSON-LD. One dot builds a nested object (address.streetAddress); on a content area, the blocks' own nodes become the list (mainEntity, department).">
+            <span className="text-muted">schema.org</span>
+            <input className="w-44 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-xs text-fg" value={f.schemaProp ?? ""}
+              placeholder={f.type === "contentArea" ? "e.g. mainEntity" : "e.g. telephone"} aria-label="Field schema.org property"
+              onChange={(e) => onChange({ schemaProp: e.target.value.trim() || undefined })} />
+          </label>
+        )}
+        <div className="ml-auto flex items-center gap-0.5">
+          <button className="rounded p-1 text-muted hover:bg-line" aria-label="Move field up" onClick={() => onMove(-1)}><Icon.Up width={14} height={14} /></button>
+          <button className="rounded p-1 text-muted hover:bg-line" aria-label="Move field down" onClick={() => onMove(1)}><Icon.Down width={14} height={14} /></button>
+          <button className="rounded p-1 text-danger hover:bg-danger/10" aria-label="Remove field" onClick={onRemove}><Icon.Trash width={14} height={14} /></button>
+        </div>
+      </div>
+
+      {f.type === "contentArea" && (
+        <ChipSelect label="Allowed blocks" options={blockTypeOptions} value={f.allowedBlocks} onChange={(v) => onChange({ allowedBlocks: v })} empty="any block" />
+      )}
+      {f.type === "reference" && (
+        <ChipSelect label="Allowed types" options={refTypeOptions} value={f.allowedTypes} onChange={(v) => onChange({ allowedTypes: v })} empty="any type" />
+      )}
+      {f.type === "select" && (
+        <OptionsEditor
+          options={f.options}
+          multiple={f.multiple}
+          slugifyValues={f.slugifyValues}
+          onChange={(options) => onChange({ options })}
+          onMultiple={(multiple) => onChange({ multiple })}
+          onSlugify={(slugifyValues) => onChange({ slugifyValues })}
+        />
+      )}
+      {(f.type === "text" || f.type === "number") && (
+        <ValidationEditor type={f.type} value={f.validation} onChange={(validation) => onChange({ validation })} />
+      )}
+    </div>
+  );
+}
+
+const SCHEMA_HINT: Record<ContentKind, string> = {
+  page: "Optional. Delivery builds the SEO / JSON-LD block automatically from field-name conventions — set these only to override that guess (e.g. force a schema.org type, or point a role at a differently-named field).",
+  global: "Optional. With a schema.org type, delivery adds this global's own JSON-LD node — a SiteSettings typed Organization is the site's identity. Map fields to properties in each field's schema.org box.",
+  block: "Optional. With a schema.org type, each instance of this block becomes a JSON-LD node: on its page, or in the list a parent's content area maps (e.g. Question blocks as an FAQ's mainEntity).",
+};
+
+/** What closing a gap does: "adds", "tags", or why it can't. */
+function gapNote(g: SchemaFieldGap, fields: DraftField[]): string {
+  if (g.coveredBy) return `→ ${g.coveredBy}`;
+  if (g.tagField) return `tags existing “${g.tagField}”`;
+  const wanted = g.suggestion.field.name;
+  const nameTaken = fields.some((f) => f.name.toLowerCase() === wanted.toLowerCase());
+  return nameTaken ? `“${wanted}” is taken by an incompatible field` : `adds “${wanted}”`;
+}
+
+function SchemaGaps({ heading, gaps, fields, onApply }: { heading: string; gaps: SchemaFieldGap[]; fields: DraftField[]; onApply: (toApply: SchemaFieldGap[]) => void }) {
+  const missingGaps = gaps.filter((g) => !g.coveredBy);
+  return (
+    <div className="mb-3 rounded-(--radius) border border-line bg-panel/60 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-fg">
+          {heading}
+        </span>
+        {missingGaps.length > 0 ? (
+          <button type="button" className="btn-subtle px-2 py-1 text-xs" onClick={() => onApply(missingGaps)}>
+            <Icon.Plus width={12} height={12} /> Add {missingGaps.length} missing {missingGaps.length === 1 ? "field" : "fields"}
+          </button>
+        ) : (
+          <span className="text-xs text-published">All covered</span>
+        )}
+      </div>
+      <ul className="mt-1.5 grid grid-cols-1 gap-0.5 sm:grid-cols-2">
+        {gaps.map((g) => (
+          <li key={g.suggestion.prop} className="flex items-center gap-1.5 text-xs">
+            <span aria-hidden className={g.coveredBy ? "text-published" : "text-muted"}>{g.coveredBy ? "✓" : "·"}</span>
+            <code className="font-mono text-fg">{g.suggestion.prop}</code>
+            {g.suggestion.required && !g.coveredBy && <span className="rounded bg-danger/10 px-1 text-[10px] font-medium text-danger">required</span>}
+            <span className="min-w-0 truncate text-muted">
+              {gapNote(g, fields)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function withRole(field: DraftField, role: SeoRole, key: string): DraftField {
+  if (field._key === key) return { ...field, seoRole: role };
+  return field.seoRole === role ? { ...field, seoRole: undefined } : field;
+}
+
+function SeoRoleMapping({ fields, setFields }: { fields: DraftField[]; setFields: SetFields }) {
   // SEO mapping (one focused card): at most one field per role. Assigning a role
   // to a field clears it from any other (the contract enforces one-per-role).
-  const fieldForRole = (role: NonNullable<DraftField["seoRole"]>) => fields.find((f) => f.seoRole === role)?._key ?? "";
-  const assignSeoRole = (role: NonNullable<DraftField["seoRole"]>, key: string) =>
-    setFields((prev) => prev.map((f) => (f._key === key ? { ...f, seoRole: role } : f.seoRole === role ? { ...f, seoRole: undefined } : f)));
-  const moveField = (key: string, dir: -1 | 1) =>
-    setFields((prev) => {
-      const i = prev.findIndex((f) => f._key === key);
-      const j = i + dir;
-      if (j < 0 || j >= prev.length) return prev;
-      const next = [...prev];
-      [next[i], next[j]] = [next[j]!, next[i]!];
-      return next;
-    });
+  const fieldForRole = (role: SeoRole) => fields.find((f) => f.seoRole === role)?._key ?? "";
+  const assignSeoRole = (role: SeoRole, key: string) =>
+    setFields((prev) => prev.map((f) => withRole(f, role, key)));
+  return (
+    <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+      {SEO_ROLES.map((role) => {
+        const current = fieldForRole(role);
+        const opts = fields.filter((f) => f.name.trim() && (seoRoleEligible(role, f.type) || f._key === current));
+        return (
+          <label key={role} className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-muted">{SEO_ROLE_LABELS[role]}</span>
+            <select className="field-input" style={{ maxWidth: 200 }} value={current}
+              onChange={(e) => assignSeoRole(role, e.target.value)} aria-label={`SEO ${role} field`}>
+              <option value="">Auto (by field name)</option>
+              {opts.map((f) => <option key={f._key} value={f._key}>{f.displayName || f.name}</option>)}
+            </select>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
 
+function SchemaCard({ kind, schemaType, onSchemaType, initialSchemaType, fields, setFields }: {
+  kind: ContentKind;
+  schemaType: string;
+  onSchemaType: (t: string) => void;
+  initialSchemaType?: string;
+  fields: DraftField[];
+  setFields: SetFields;
+}) {
+  const toast = useToast();
   // schema.org coverage: what the chosen @type needs for its rich result vs
   // what the current fields carry (explicit role/schemaProp or delivery's name
   // convention). Catalog @types resolve statically; for custom @types the AI
@@ -259,7 +505,7 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
       const r = await api.aiAssist("schema_fields", schemaType.trim(), {
         context: JSON.stringify(fields.filter((f) => f.name.trim()).map(({ name, type, seoRole, schemaProp }) => ({ name, type, seoRole, schemaProp }))),
       });
-      return JSON.parse(r.result) as SchemaFieldSuggestion[]; // server-validated (normalizeSchemaFields)
+      return AiSchemaFieldSuggestions.parse(parseJson(r.result)); // the server ran the same schema (normalizeSchemaFields)
     },
     onSuccess: setAiSuggestions,
     onError: (e) => toast.error("Couldn’t suggest fields", (e).message),
@@ -270,13 +516,11 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
   );
   const unknownType = kind === "page" && Boolean(schemaType.trim()) && catalogGaps === null;
   const gaps = catalogGaps ?? (unknownType && aiSuggestions ? resolveSchemaSuggestions(aiSuggestions, fields) : null);
-  const missingGaps = (gaps ?? []).filter((g) => !g.coveredBy);
   // Free-entry @type (any schema.org type, e.g. Recipe/JobPosting) — the AI
   // suggestion path serves these; the select alone would make it unreachable.
   const [customSchema, setCustomSchema] = useState(
-    () => Boolean(initial?.schemaType && !(SCHEMA_TYPES as readonly string[]).includes(initial.schemaType)),
+    () => Boolean(initialSchemaType && !SCHEMA_TYPES.includes(initialSchemaType)),
   );
-  const nameTaken = (n: string) => fields.some((f) => f.name.toLowerCase() === n.toLowerCase());
   /** Close gaps: tag the same-named existing field where one exists, else add
    *  the suggested field (delivery: public — it exists to feed the JSON-LD). */
   const applySuggestions = (toApply: SchemaFieldGap[]) =>
@@ -305,18 +549,123 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
       return next;
     });
 
+  return (
+    <div className="mt-4 rounded-(--radius) border border-line bg-canvas/40 p-3">
+        <h4 className="pane-title">SEO &amp; schema.org</h4>
+        <p className="mb-3 mt-1 text-xs text-muted">
+          {SCHEMA_HINT[kind]}
+        </p>
+        <div className="mb-3 flex items-end gap-2">
+          <label className="block flex-1 text-sm" style={{ maxWidth: 280 }}>
+            <span className="field-label">schema.org @type</span>
+            <select
+              className="field-input"
+              value={customSchema ? "__custom" : schemaType}
+              onChange={(e) => {
+                const v = e.target.value;
+                setAiSuggestions(null);
+                if (v === "__custom") {
+                  setCustomSchema(true);
+                  onSchemaType("");
+                } else {
+                  setCustomSchema(false);
+                  onSchemaType(v);
+                }
+              }}
+              aria-label="schema.org type"
+            >
+              <option value="">Auto (derived from the type)</option>
+              {SCHEMA_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              <option value="__custom">Custom…</option>
+            </select>
+          </label>
+          {customSchema && (
+            <label className="block flex-1 text-sm" style={{ maxWidth: 220 }}>
+              <span className="field-label">Custom @type</span>
+              <input
+                className="field-input"
+                value={schemaType}
+                placeholder="e.g. Recipe, JobPosting"
+                onChange={(e) => { onSchemaType(e.target.value); setAiSuggestions(null); }}
+                aria-label="Custom schema.org type"
+              />
+            </label>
+          )}
+        </div>
+        {unknownType && aiEnabled && !aiSuggestions && (
+          <div className="mb-3 flex items-center gap-2 rounded-(--radius) border border-line bg-panel/60 px-2.5 py-2 text-xs text-muted">
+            <span className="min-w-0 flex-1">“{schemaType.trim()}” isn’t in the built-in catalog — AI can propose the fields its rich result needs.</span>
+            <button type="button" className="btn-subtle px-2 py-1 text-xs" disabled={suggest.isPending} onClick={() => suggest.mutate()}>
+              {suggest.isPending ? "Asking…" : "Suggest fields with AI"}
+            </button>
+          </div>
+        )}
+        {gaps && (
+          <SchemaGaps
+            heading={catalogGaps ? `What ${schemaType.trim()} needs for its rich result` : `AI-suggested fields for ${schemaType.trim()} — review before adding`}
+            gaps={gaps}
+            fields={fields}
+            onApply={applySuggestions}
+          />
+        )}
+        {kind === "page" && <SeoRoleMapping fields={fields} setFields={setFields} />}
+    </div>
+  );
+}
+
+interface Props {
+  mode: "create" | "edit";
+  initial?: ContentTypeDef;
+  allTypes: ContentTypeDef[];
+  /** Usage counts for this type, shown in the edit header. */
+  usage?: { items: number; inlineIn: number };
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  /** "templates" saves into the type-template collection (reusable recipes)
+   *  instead of the live content types. */
+  target?: "types" | "templates";
+}
+
+export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpenChange, target = "types" }: Props) {
+  const qc = useQueryClient();
+  const toast = useToast();
+
+  const [basics, setBasics] = useState(() => basicsOf(initial));
+  const patchBasics = (p: Partial<TypeBasics>) => setBasics((old) => ({ ...old, ...p }));
+  const { name, kind } = basics;
+  const [schemaType, setSchemaType] = useState(initial?.schemaType ?? "");
+  const [fields, setFields] = useState<DraftField[]>(
+    // The reserved SEO group is injected on read but is system-managed — never
+    // edited or stored here, so it can't be removed. Filter it out of the CRUD
+    // list; a locked note tells the editor it's automatic on every page.
+    () => (initial?.fields ?? [])
+      .filter((f) => !SEO_FIELD_NAMES.has(f.name))
+      .map((f) => ({ ...f, _key: `f${uid++}`, options: f.options.map(withKey), helpText: f.helpText })),
+  );
+  const [errors, setErrors] = useState<string[]>([]);
+
+  const blockTypeOptions = useMemo(() => allTypes.filter((t) => t.kind === "block").map((t) => t.name), [allTypes]);
+  const refTypeOptions = useMemo(() => allTypes.map((t) => t.name), [allTypes]);
+
+  const patchField = (key: string, patch: Partial<DraftField>) =>
+    setFields((prev) => prev.map((f) => (f._key === key ? { ...f, ...patch } : f)));
+  const removeField = (key: string) => setFields((prev) => prev.filter((f) => f._key !== key));
+  const moveField = (key: string, dir: -1 | 1) =>
+    setFields((prev) => {
+      const i = prev.findIndex((f) => f._key === key);
+      const j = i + dir;
+      if (j < 0 || j >= prev.length) return prev;
+      const next = [...prev];
+      [next[i], next[j]] = [itemAt(next, j), itemAt(next, i)];
+      return next;
+    });
+
   const isTemplate = target === "templates";
   const save = useMutation({
-    mutationFn: (def: ContentTypeDef) =>
-      isTemplate
-        ? (mode === "create" ? api.createTypeTemplate(def) : api.updateTypeTemplate(name, def))
-        : (mode === "create" ? api.createContentType(def) : api.updateContentType(name, def)),
+    mutationFn: (def: ContentTypeDef) => saveDefinition(target, mode, name, def),
     onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: isTemplate ? ["type-templates"] : ["content-types"] });
-      toast.success(
-        isTemplate ? (mode === "create" ? "Template created" : "Template updated") : mode === "create" ? "Content type created" : "Content type updated",
-        saved.displayName,
-      );
+      toast.success(`${isTemplate ? "Template" : "Content type"} ${mode === "create" ? "created" : "updated"}`, saved.displayName);
       onOpenChange(false);
     },
     onError: (e) => {
@@ -329,13 +678,13 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
     setErrors([]);
     const def = {
       name,
-      displayName,
+      displayName: basics.displayName,
       kind,
-      description,
-      icon,
+      description: basics.description,
+      icon: basics.icon,
       ...(schemaType.trim() ? { schemaType: schemaType.trim() } : {}),
-      nestedOnly,
-      ...(target === "types" ? { siteId } : {}),
+      nestedOnly: basics.nestedOnly,
+      ...(target === "types" ? { siteId: basics.siteId } : {}),
       fields: fields.map((f) => ({ ...stripKey(f), options: f.options.map(stripKey) })),
     };
     const parsed = ContentTypeDef.safeParse(def);
@@ -349,11 +698,7 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title={
-          isTemplate
-            ? (mode === "create" ? "New type template" : `Edit template “${initial?.displayName}”`)
-            : (mode === "create" ? "New content type" : `Edit “${initial?.displayName}”`)
-        }
+        title={editorTitle(isTemplate, mode, initial)}
         description={
           isTemplate
             ? "A reusable recipe. Define its fields here, then instantiate it into a live content type from the templates panel."
@@ -361,91 +706,9 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
         }
         className="w-[min(760px,94vw)]"
       >
-        {mode === "edit" && usage && (
-          <div className="mb-3 flex items-center gap-2 rounded-(--radius) border border-line bg-canvas px-3 py-2 text-xs text-fg">
-            <Icon.Content width={14} height={14} className="shrink-0 text-muted" />
-            <span>
-              <strong>Usage:</strong>{" "}
-              {usage.items === 0 && usage.inlineIn === 0 ? (
-                <span className="text-muted">Not used by any content yet.</span>
-              ) : (
-                <>
-                  {usage.items > 0 && <>{usage.items} {kind === "block" ? "shared" : ""} {usage.items === 1 ? "item" : "items"}</>}
-                  {usage.items > 0 && usage.inlineIn > 0 && " · "}
-                  {usage.inlineIn > 0 && <>embedded inline in {usage.inlineIn} {usage.inlineIn === 1 ? "page" : "pages"}</>}
-                </>
-              )}
-            </span>
-          </div>
-        )}
-        {mode === "edit" && !isTemplate && (
-          <div className="mb-3 rounded-(--radius) border border-draft/40 bg-draft/10 px-3 py-2 text-xs text-draft">
-            Editing affects existing content: renaming or retyping a field orphans its stored value, and adding a
-            <strong> required</strong> field will block re-publishing existing items until it’s filled. Name and kind are locked.
-          </div>
-        )}
-        {mode === "edit" && isTemplate && (
-          <div className="mb-3 rounded-(--radius) border border-draft/40 bg-draft/10 px-3 py-2 text-xs text-draft">
-            Editing a template does not affect content types instantiated from it. Name and kind are locked.
-          </div>
-        )}
+        {mode === "edit" && <EditNotices kind={kind} usage={usage} isTemplate={isTemplate} />}
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="field-label" htmlFor="ct-name">Name (code)</label>
-            <input id="ct-name" aria-label="Name (code)" className="field-input font-mono" value={name} disabled={mode === "edit"}
-              placeholder="StandardPage" onChange={(e) => setName(e.target.value)} />
-          </div>
-          <div>
-            <label className="field-label" htmlFor="ct-display">Display name</label>
-            <input id="ct-display" aria-label="Display name" className="field-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-          </div>
-          <div>
-            <label className="field-label" htmlFor="ct-kind">Kind</label>
-            <select id="ct-kind" className="field-input" value={kind} disabled={mode === "edit"}
-              onChange={(e) => setKind(e.target.value as ContentKind)}>
-              {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="field-label" htmlFor="ct-icon">Icon</label>
-            <IconPicker id="ct-icon" value={icon} onChange={setIcon} />
-          </div>
-          {kind === "block" && (
-            // AVAILABILITY, not storage: a part is still a block (shareable,
-            // versioned, localized). It is simply never offered where "any
-            // block" goes, because it has no meaning outside its parent.
-            <div className="col-span-2">
-              <Switch
-                checked={nestedOnly}
-                onCheckedChange={setNestedOnly}
-                label="Only used inside another type (a part)"
-              />
-              <p className="mt-1 text-xs text-muted">
-                Parts are left out of the block palette and the reuse picker unless a content area names
-                them in its allowed blocks — how a form’s field blocks work. Turn this on for a block that
-                makes no sense on its own.
-              </p>
-            </div>
-          )}
-          {showScope && activeSite && (
-            <div className="col-span-2">
-              <label className="field-label" htmlFor="ct-scope">Available in</label>
-              <select id="ct-scope" className="field-input" value={siteId ?? ""} onChange={(e) => setSiteId(e.target.value || null)}>
-                <option value="">Every site (shared)</option>
-                <option value={activeSite.id}>Only {activeSite.name}</option>
-              </select>
-              <p className="mt-1 text-xs text-muted">
-                A type for one site only is left out of the other sites’ type pickers and block palettes. A type other
-                sites already use can’t be limited to this one.
-              </p>
-            </div>
-          )}
-          <div className="col-span-2">
-            <label className="field-label" htmlFor="ct-desc">Description</label>
-            <input id="ct-desc" aria-label="Description" className="field-input" value={description} onChange={(e) => setDescription(e.target.value)} />
-          </div>
-        </div>
+        <BasicsFields basics={basics} onChange={patchBasics} locked={mode === "edit"} scoped={target === "types"} />
 
         <div className="mt-4 mb-1.5 flex items-center justify-between">
           <h4 className="pane-title">Fields</h4>
@@ -464,174 +727,19 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
         <div className="space-y-2">
           {fields.length === 0 && <p className="rounded border border-dashed border-line px-3 py-4 text-center text-sm text-muted">No fields yet.</p>}
           {fields.map((f) => (
-            <div key={f._key} className="rounded-(--radius) border border-line bg-canvas/60 p-2.5">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <input className="field-input font-mono" placeholder="fieldName" value={f.name} onChange={(e) => patchField(f._key, { name: e.target.value })} aria-label="Field name" />
-                <input className="field-input" placeholder="Display name" value={f.displayName} onChange={(e) => patchField(f._key, { displayName: e.target.value })} aria-label="Field display name" />
-                <select className="field-input" value={f.type} aria-label="Field type"
-                  onChange={(e) => patchField(f._key, { type: e.target.value as FieldType, allowedBlocks: [], allowedTypes: [] })}>
-                  {FieldType.options
-                    .filter((t) => t !== "media" || f.type === "media") // legacy kind: keep, never offer
-                    .map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-                <input className="field-input" placeholder="Group" value={f.group} onChange={(e) => patchField(f._key, { group: e.target.value })} aria-label="Field group" />
-              </div>
-
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <Switch checked={f.localized} onCheckedChange={(v) => patchField(f._key, { localized: v })} label="Localized" />
-                <Switch checked={f.required} onCheckedChange={(v) => patchField(f._key, { required: v })} label="Required" />
-                <label className="inline-flex items-center gap-1.5 text-sm">
-                  <span className="text-muted">Delivery</span>
-                  <select className="rounded border border-line bg-panel px-1.5 py-0.5 text-xs text-fg" value={f.delivery} aria-label="Field delivery"
-                    onChange={(e) => patchField(f._key, { delivery: e.target.value as "public" | "private" })}>
-                    <option value="private">private</option>
-                    <option value="public">public</option>
-                  </select>
-                </label>
-                {f.delivery === "public" && <Badge tone="caution">exposed to public API</Badge>}
-                {(f.delivery === "public" || f.schemaProp) && (
-                  <label className="inline-flex items-center gap-1.5 text-sm" title="The schema.org property this field feeds in the delivered JSON-LD. One dot builds a nested object (address.streetAddress); on a content area, the blocks' own nodes become the list (mainEntity, department).">
-                    <span className="text-muted">schema.org</span>
-                    <input className="w-44 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-xs text-fg" value={f.schemaProp ?? ""}
-                      placeholder={f.type === "contentArea" ? "e.g. mainEntity" : "e.g. telephone"} aria-label="Field schema.org property"
-                      onChange={(e) => patchField(f._key, { schemaProp: e.target.value.trim() || undefined })} />
-                  </label>
-                )}
-                <div className="ml-auto flex items-center gap-0.5">
-                  <button className="rounded p-1 text-muted hover:bg-line" aria-label="Move field up" onClick={() => moveField(f._key, -1)}><Icon.Up width={14} height={14} /></button>
-                  <button className="rounded p-1 text-muted hover:bg-line" aria-label="Move field down" onClick={() => moveField(f._key, 1)}><Icon.Down width={14} height={14} /></button>
-                  <button className="rounded p-1 text-danger hover:bg-danger/10" aria-label="Remove field" onClick={() => removeField(f._key)}><Icon.Trash width={14} height={14} /></button>
-                </div>
-              </div>
-
-              {f.type === "contentArea" && (
-                <ChipSelect label="Allowed blocks" options={blockTypeOptions} value={f.allowedBlocks} onChange={(v) => patchField(f._key, { allowedBlocks: v })} empty="any block" />
-              )}
-              {f.type === "reference" && (
-                <ChipSelect label="Allowed types" options={refTypeOptions} value={f.allowedTypes} onChange={(v) => patchField(f._key, { allowedTypes: v })} empty="any type" />
-              )}
-              {f.type === "select" && (
-                <OptionsEditor
-                  options={f.options}
-                  multiple={f.multiple}
-                  slugifyValues={f.slugifyValues}
-                  onChange={(options) => patchField(f._key, { options })}
-                  onMultiple={(multiple) => patchField(f._key, { multiple })}
-                  onSlugify={(slugifyValues) => patchField(f._key, { slugifyValues })}
-                />
-              )}
-              {(f.type === "text" || f.type === "number") && (
-                <ValidationEditor type={f.type} value={f.validation} onChange={(validation) => patchField(f._key, { validation })} />
-              )}
-            </div>
+            <FieldRow
+              key={f._key}
+              field={f}
+              blockTypeOptions={blockTypeOptions}
+              refTypeOptions={refTypeOptions}
+              onChange={(patch) => patchField(f._key, patch)}
+              onMove={(dir) => moveField(f._key, dir)}
+              onRemove={() => removeField(f._key)}
+            />
           ))}
         </div>
 
-        <div className="mt-4 rounded-(--radius) border border-line bg-canvas/40 p-3">
-            <h4 className="pane-title">SEO &amp; schema.org</h4>
-            <p className="mb-3 mt-1 text-xs text-muted">
-              {kind === "page"
-                ? "Optional. Delivery builds the SEO / JSON-LD block automatically from field-name conventions — set these only to override that guess (e.g. force a schema.org type, or point a role at a differently-named field)."
-                : kind === "global"
-                  ? "Optional. With a schema.org type, delivery adds this global's own JSON-LD node — a SiteSettings typed Organization is the site's identity. Map fields to properties in each field's schema.org box."
-                  : "Optional. With a schema.org type, each instance of this block becomes a JSON-LD node: on its page, or in the list a parent's content area maps (e.g. Question blocks as an FAQ's mainEntity)."}
-            </p>
-            <div className="mb-3 flex items-end gap-2">
-              <label className="block flex-1 text-sm" style={{ maxWidth: 280 }}>
-                <span className="field-label">schema.org @type</span>
-                <select
-                  className="field-input"
-                  value={customSchema ? "__custom" : schemaType}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setAiSuggestions(null);
-                    if (v === "__custom") {
-                      setCustomSchema(true);
-                      setSchemaType("");
-                    } else {
-                      setCustomSchema(false);
-                      setSchemaType(v);
-                    }
-                  }}
-                  aria-label="schema.org type"
-                >
-                  <option value="">Auto (derived from the type)</option>
-                  {SCHEMA_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                  <option value="__custom">Custom…</option>
-                </select>
-              </label>
-              {customSchema && (
-                <label className="block flex-1 text-sm" style={{ maxWidth: 220 }}>
-                  <span className="field-label">Custom @type</span>
-                  <input
-                    className="field-input"
-                    value={schemaType}
-                    placeholder="e.g. Recipe, JobPosting"
-                    onChange={(e) => { setSchemaType(e.target.value); setAiSuggestions(null); }}
-                    aria-label="Custom schema.org type"
-                  />
-                </label>
-              )}
-            </div>
-            {unknownType && aiEnabled && !aiSuggestions && (
-              <div className="mb-3 flex items-center gap-2 rounded-(--radius) border border-line bg-panel/60 px-2.5 py-2 text-xs text-muted">
-                <span className="min-w-0 flex-1">“{schemaType.trim()}” isn’t in the built-in catalog — AI can propose the fields its rich result needs.</span>
-                <button type="button" className="btn-subtle px-2 py-1 text-xs" disabled={suggest.isPending} onClick={() => suggest.mutate()}>
-                  {suggest.isPending ? "Asking…" : "Suggest fields with AI"}
-                </button>
-              </div>
-            )}
-            {gaps && (
-              <div className="mb-3 rounded-(--radius) border border-line bg-panel/60 p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-fg">
-                    {catalogGaps ? `What ${schemaType.trim()} needs for its rich result` : `AI-suggested fields for ${schemaType.trim()} — review before adding`}
-                  </span>
-                  {missingGaps.length > 0 ? (
-                    <button type="button" className="btn-subtle px-2 py-1 text-xs" onClick={() => applySuggestions(missingGaps)}>
-                      <Icon.Plus width={12} height={12} /> Add {missingGaps.length} missing {missingGaps.length === 1 ? "field" : "fields"}
-                    </button>
-                  ) : (
-                    <span className="text-xs text-published">All covered</span>
-                  )}
-                </div>
-                <ul className="mt-1.5 grid grid-cols-1 gap-0.5 sm:grid-cols-2">
-                  {gaps.map((g) => (
-                    <li key={g.suggestion.prop} className="flex items-center gap-1.5 text-xs">
-                      <span aria-hidden className={g.coveredBy ? "text-published" : "text-muted"}>{g.coveredBy ? "✓" : "·"}</span>
-                      <code className="font-mono text-fg">{g.suggestion.prop}</code>
-                      {g.suggestion.required && !g.coveredBy && <span className="rounded bg-danger/10 px-1 text-[10px] font-medium text-danger">required</span>}
-                      <span className="min-w-0 truncate text-muted">
-                        {g.coveredBy
-                          ? `→ ${g.coveredBy}`
-                          : g.tagField
-                            ? `tags existing “${g.tagField}”`
-                            : nameTaken(g.suggestion.field.name)
-                              ? `“${g.suggestion.field.name}” is taken by an incompatible field`
-                              : `adds “${g.suggestion.field.name}”`}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {kind === "page" && <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
-              {SEO_ROLES.map((role) => {
-                const current = fieldForRole(role);
-                const opts = fields.filter((f) => f.name.trim() && (seoRoleEligible(role, f.type) || f._key === current));
-                return (
-                  <label key={role} className="flex items-center justify-between gap-2 text-sm">
-                    <span className="text-muted">{SEO_ROLE_LABELS[role]}</span>
-                    <select className="field-input" style={{ maxWidth: 200 }} value={current}
-                      onChange={(e) => assignSeoRole(role, e.target.value)} aria-label={`SEO ${role} field`}>
-                      <option value="">Auto (by field name)</option>
-                      {opts.map((f) => <option key={f._key} value={f._key}>{f.displayName || f.name}</option>)}
-                    </select>
-                  </label>
-                );
-              })}
-            </div>}
-        </div>
+        <SchemaCard kind={kind} schemaType={schemaType} onSchemaType={setSchemaType} initialSchemaType={initial?.schemaType} fields={fields} setFields={setFields} />
 
         {errors.length > 0 && (
           <ul role="alert" className="mt-3 list-disc rounded border border-danger/40 bg-danger/10 px-5 py-2 text-xs text-danger">
@@ -646,7 +754,7 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
           <div className="ml-auto flex gap-2">
             <button className="btn-ghost" onClick={() => onOpenChange(false)}>Cancel</button>
             <button className="btn-primary" disabled={save.isPending} onClick={submit}>
-              {save.isPending ? "Saving…" : mode === "create" ? (isTemplate ? "Create template" : "Create type") : "Save changes"}
+              {saveLabel(save.isPending, mode, isTemplate)}
             </button>
           </div>
         </div>

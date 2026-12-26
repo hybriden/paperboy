@@ -110,7 +110,7 @@ describe("Media: upload, serve, list, and the image field type", () => {
   it("lists uploaded assets", async () => {
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/assets", headers: { cookie: admin.cookie } });
     expect(list.statusCode).toBe(200);
-    expect((list.json() as unknown[]).length).toBeGreaterThan(0);
+    expect(list.json<unknown[]>().length).toBeGreaterThan(0);
   });
 
   it("an `image` field resolves to {url,alt} in delivery (public) and is null when the asset is missing", async () => {

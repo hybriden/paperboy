@@ -26,18 +26,18 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const create = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates", headers: authHeaders(admin), payload: caseStudy });
     expect(create.statusCode).toBe(200);
-    const created = create.json() as ContentTypeDef;
+    const created = create.json<ContentTypeDef>();
     expect(created.name).toBe("CaseStudy");
     expect(created.kind).toBe("page");
     expect(created.fields.map((f) => f.name)).toContain("client");
 
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates", headers: { cookie: admin.cookie } });
     expect(list.statusCode).toBe(200);
-    expect((list.json() as Array<{ name: string }>).map((t) => t.name)).toContain("CaseStudy");
+    expect(list.json<Array<{ name: string }>>().map((t) => t.name)).toContain("CaseStudy");
 
     const get = await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/CaseStudy", headers: { cookie: admin.cookie } });
     expect(get.statusCode).toBe(200);
-    const got = get.json() as ContentTypeDef;
+    const got = get.json<ContentTypeDef>();
     // kind "page" → the reserved SEO group is injected on read; assert the
     // declared fields, not the total length.
     const names = got.fields.map((f) => f.name);
@@ -89,7 +89,7 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     expect(unknown.statusCode).toBe(404);
 
     // a real update: change the display name + add a field (round-trip the stored shape, SEO group included)
-    const current = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/CaseStudy", headers: { cookie: admin.cookie } })).json() as ContentTypeDef;
+    const current = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/CaseStudy", headers: { cookie: admin.cookie } })).json<ContentTypeDef>();
     const updated = await s.app.inject({
       method: "PUT",
       url: "/api/v1/manage/type-templates/CaseStudy",
@@ -97,7 +97,7 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
       payload: { ...current, displayName: "Case study (edited)", fields: [...current.fields, { name: "testimonial", displayName: "Testimonial", type: "richtext", delivery: "public" }] },
     });
     expect(updated.statusCode).toBe(200);
-    const after = updated.json() as ContentTypeDef;
+    const after = updated.json<ContentTypeDef>();
     expect(after.displayName).toBe("Case study (edited)");
     expect(after.fields.map((f) => f.name)).toContain("testimonial");
   });
@@ -106,13 +106,13 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const inst = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/CaseStudy/instantiate", headers: authHeaders(admin), payload: {} });
     expect(inst.statusCode).toBe(200);
-    const res = inst.json() as { type: ContentTypeDef; name: string; action: string };
+    const res = inst.json<{ type: ContentTypeDef; name: string; action: string }>();
     expect(res.name).toBe("CaseStudy");
     expect(res.action).toBe("created");
     expect(res.type.fields.map((f) => f.name)).toContain("testimonial");
 
     const types = await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: { cookie: admin.cookie } });
-    expect((types.json() as Array<{ name: string }>).map((t) => t.name)).toContain("CaseStudy");
+    expect(types.json<Array<{ name: string }>>().map((t) => t.name)).toContain("CaseStudy");
 
     // the instantiated type is usable: create and publish content of it
     const made = await s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: authHeaders(admin), payload: { type: "CaseStudy", locale: "en", name: "First case study" } });
@@ -124,7 +124,7 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     expect(dup.json().message).toContain("updateExisting: true");
 
     // explicit overwrite runs through the normal update chokepoint
-    const current = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/CaseStudy", headers: { cookie: admin.cookie } })).json() as ContentTypeDef;
+    const current = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/CaseStudy", headers: { cookie: admin.cookie } })).json<ContentTypeDef>();
     await s.app.inject({
       method: "PUT",
       url: "/api/v1/manage/type-templates/CaseStudy",
@@ -134,7 +134,7 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const again = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/CaseStudy/instantiate", headers: authHeaders(admin), payload: { updateExisting: true } });
     expect(again.statusCode).toBe(200);
     expect(again.json().action).toBe("updated");
-    const type = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types/CaseStudy", headers: { cookie: admin.cookie } })).json() as ContentTypeDef;
+    const type = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types/CaseStudy", headers: { cookie: admin.cookie } })).json<ContentTypeDef>();
     expect(type.fields.map((f) => f.name)).toContain("award");
 
     // asName: one recipe, many variants
@@ -194,13 +194,13 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
   it("built-ins: always listed and readable; writes to them self-teach (read-only)", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates", headers: { cookie: admin.cookie } });
-    const names = (list.json() as Array<{ name: string }>).map((t) => t.name);
+    const names = list.json<Array<{ name: string }>>().map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["ArticlePage", "FaqPage", "HeroBlock", "TextBlock", "StartPage"]));
 
     // Read shape matches stored templates: page kinds get the reserved SEO group.
     const faq = await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/FaqPage", headers: { cookie: admin.cookie } });
     expect(faq.statusCode).toBe(200);
-    const faqDef = faq.json() as ContentTypeDef;
+    const faqDef = faq.json<ContentTypeDef>();
     expect(faqDef.fields.map((f) => f.name)).toEqual(expect.arrayContaining(["heading", "topics", "metaTitle"]));
 
     // Built-in names are reserved: create/update/delete all refuse with the fix spelled out.
@@ -225,19 +225,19 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     // FaqPage → topics allows FaqTopicBlock → questions allows QuestionBlock.
     const inst = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/FaqPage/instantiate", headers: authHeaders(admin), payload: { withBlocks: true } });
     expect(inst.statusCode).toBe(200);
-    const res = inst.json() as { action: string; blocks: { created: string[]; existing: string[]; missing: string[] } };
+    const res = inst.json<{ action: string; blocks: { created: string[]; existing: string[]; missing: string[] } }>();
     expect(res.action).toBe("created");
     expect(res.blocks.created).toEqual(["FaqTopicBlock", "QuestionBlock"]);
     expect(res.blocks.missing).toEqual([]);
 
-    const types = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: { cookie: admin.cookie } })).json() as Array<{ name: string }>;
+    const types = (await s.app.inject({ method: "GET", url: "/api/v1/manage/content-types", headers: { cookie: admin.cookie } })).json<Array<{ name: string }>>();
     expect(types.map((t) => t.name)).toEqual(expect.arrayContaining(["FaqPage", "FaqTopicBlock", "QuestionBlock"]));
 
     // Second run: everything already exists — reported as existing (deep:
     // recursion follows EXISTING types too, so QuestionBlock is seen).
     const again = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/FaqPage/instantiate", headers: authHeaders(admin), payload: { withBlocks: true, updateExisting: true } });
     expect(again.statusCode).toBe(200);
-    const r2 = again.json() as { action: string; blocks: { created: string[]; existing: string[] } };
+    const r2 = again.json<{ action: string; blocks: { created: string[]; existing: string[] } }>();
     expect(r2.action).toBe("updated");
     expect(r2.blocks.created).toEqual([]);
     expect(r2.blocks.existing).toEqual(expect.arrayContaining(["FaqTopicBlock", "QuestionBlock"]));
@@ -252,7 +252,7 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const all = await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/export", headers: { cookie: admin.cookie } });
     expect(all.statusCode).toBe(200);
-    const doc = all.json() as { format: string; version: number; exportedAt: string; templates: ContentTypeDef[] };
+    const doc = all.json<{ format: string; version: number; exportedAt: string; templates: ContentTypeDef[] }>();
     expect(doc.format).toBe("paperboy-type-templates");
     expect(doc.version).toBe(1);
     expect(doc.templates.map((t) => t.name)).toContain("ArticlePage");
@@ -276,7 +276,7 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
 
     const first = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [importA, builtinNamed] } });
     expect(first.statusCode).toBe(200);
-    const r1 = first.json() as { created: string[]; updated: string[]; skipped: Array<{ name: string; reason: string }> };
+    const r1 = first.json<{ created: string[]; updated: string[]; skipped: Array<{ name: string; reason: string }> }>();
     expect(r1.created).toEqual(["ImportA"]);
     expect(r1.skipped).toHaveLength(1);
     expect(r1.skipped[0]).toMatchObject({ name: "FaqPage" });
@@ -284,31 +284,31 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
 
     // Same import again: existing stored template is skipped, reason teaches overwrite.
     const second = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [importA] } });
-    const r2 = second.json() as { created: string[]; skipped: Array<{ name: string; reason: string }> };
+    const r2 = second.json<{ created: string[]; skipped: Array<{ name: string; reason: string }> }>();
     expect(r2.created).toEqual([]);
     expect(r2.skipped[0].reason).toContain("overwrite: true");
 
     // overwrite: true updates through the same chokepoint (kind stays immutable).
     const renamed = { ...importA, displayName: "Import A v2" };
     const third = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [renamed], overwrite: true } });
-    expect((third.json() as { updated: string[] }).updated).toEqual(["ImportA"]);
-    const after = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/ImportA", headers: { cookie: admin.cookie } })).json() as ContentTypeDef;
+    expect(third.json<{ updated: string[] }>().updated).toEqual(["ImportA"]);
+    const after = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/ImportA", headers: { cookie: admin.cookie } })).json<ContentTypeDef>();
     expect(after.displayName).toBe("Import A v2");
 
     const kindFlip = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [{ ...renamed, kind: "page" }], overwrite: true } });
-    const r4 = kindFlip.json() as { skipped: Array<{ name: string; reason: string }> };
+    const r4 = kindFlip.json<{ skipped: Array<{ name: string; reason: string }> }>();
     expect(r4.skipped[0].reason).toContain("kind");
   });
 
   it("import: round-trips an export document verbatim, rejects wrong versions and invalid templates", async () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    const doc = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/export?names=ImportA", headers: { cookie: admin.cookie } })).json() as Record<string, unknown>;
+    const doc = (await s.app.inject({ method: "GET", url: "/api/v1/manage/type-templates/export?names=ImportA", headers: { cookie: admin.cookie } })).json<Record<string, unknown>>();
     await s.app.inject({ method: "DELETE", url: "/api/v1/manage/type-templates/ImportA", headers: authHeaders(admin) });
 
     // The export document IS a valid import body — no editing required.
     const back = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: doc });
     expect(back.statusCode).toBe(200);
-    expect((back.json() as { created: string[] }).created).toEqual(["ImportA"]);
+    expect(back.json<{ created: string[] }>().created).toEqual(["ImportA"]);
 
     const badVersion = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { ...doc, version: 2 } });
     expect(badVersion.statusCode).toBe(400);
@@ -327,7 +327,7 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const audit = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=100&action=type_template", headers: { cookie: admin.cookie } });
     expect(audit.statusCode).toBe(200);
-    const rows = audit.json() as Array<{ action: string; detail: Record<string, unknown> }>;
+    const rows = audit.json<Array<{ action: string; detail: Record<string, unknown> }>>();
     const actions = rows.map((r) => r.action);
     expect(actions).toEqual(expect.arrayContaining(["type_template.create", "type_template.update", "type_template.delete", "type_template.instantiate", "type_template.import"]));
     const inst = rows.filter((r) => r.action === "type_template.instantiate");

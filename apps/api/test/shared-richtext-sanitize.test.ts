@@ -4,7 +4,7 @@ import { type FieldDef, coerceFieldValue } from "@paperboy/shared";
 
 /**
  * Pure unit + property tests for the richtext (TipTap) sanitizer in
- * packages/shared/src/content-types.ts.
+ * packages/shared/src/richtext.ts.
  *
  * The sanitizer (`sanitizeRichTextDoc` / `sanitizeRichTextNodes`) is NOT
  * exported — it is reached through the exported `coerceFieldValue` with a

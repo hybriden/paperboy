@@ -1,3 +1,15 @@
+import type {
+  AssetSourceMeta,
+  ContentKind,
+  ExperimentArmKey,
+  ExperimentMode,
+  ExperimentStatus,
+  FolderKind,
+  LocalePrefix,
+  RedirectOrigin,
+  RedirectStatus,
+  RoleName,
+} from "@paperboy/shared";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -25,7 +37,7 @@ export const contentType = pgTable("content_type", {
   id: serial("id").primaryKey(),
   name: text("name").notNull().unique(),
   displayName: text("display_name").notNull(),
-  kind: text("kind").notNull(), // page | block | global
+  kind: text("kind").$type<ContentKind>().notNull(), // page | block | global
   description: text("description").notNull().default(""),
   icon: text("icon").notNull().default("file"),
   definition: jsonb("definition").notNull(), // full ContentTypeDef
@@ -43,7 +55,7 @@ export const typeTemplate = pgTable("type_template", {
   id: serial("id").primaryKey(),
   name: text("name").notNull().unique(),
   displayName: text("display_name").notNull(),
-  kind: text("kind").notNull(), // page | block | global
+  kind: text("kind").$type<ContentKind>().notNull(), // page | block | global
   description: text("description").notNull().default(""),
   icon: text("icon").notNull().default("file"),
   definition: jsonb("definition").notNull(), // full ContentTypeDef (SEO-stripped at write)
@@ -86,9 +98,9 @@ export const site = pgTable("site", {
   seoFiles: jsonb("seo_files").notNull().default({}),
   // Migration 0031: how the frontend prefixes locales in URLs ('always' |
   // 'except-default') — LocalePrefix in @paperboy/shared.
-  localePrefix: text("locale_prefix").notNull().default("always"),
+  localePrefix: text("locale_prefix").$type<LocalePrefix>().notNull().default("always"),
   /** A/B privacy mode (migration 0033): 'cookieless' | 'consent'. */
-  experimentMode: text("experiment_mode").notNull().default("cookieless"),
+  experimentMode: text("experiment_mode").$type<ExperimentMode>().notNull().default("cookieless"),
   experimentWarnDays: integer("experiment_warn_days").notNull().default(30),
 });
 
@@ -98,7 +110,7 @@ export const contentItem = pgTable(
     id: serial("id").primaryKey(), // internal PK, never exposed externally
     documentId: text("document_id").notNull().unique(), // canonical, invariant
     type: text("type").notNull(),
-    kind: text("kind").notNull(), // page | block | global
+    kind: text("kind").$type<ContentKind>().notNull(), // page | block | global
     parentId: text("parent_id"), // -> content_item.document_id (tree)
     sortIndex: integer("sort_index").notNull().default(0),
     /** How this node orders ITS CHILDREN: 'manual' (tree order) or a computed
@@ -114,16 +126,16 @@ export const contentItem = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
   },
-  (t) => ({
-    parentIdx: index("content_item_parent_idx").on(t.parentId),
-    typeIdx: index("content_item_type_idx").on(t.type),
-    sectionIdx: index("content_item_section_idx").on(t.sectionId),
-    siteIdx: index("content_item_site_idx").on(t.siteId),
-    folderIdx: index("content_item_folder_idx").on(t.folderId),
+  (t) => [
+    index("content_item_parent_idx").on(t.parentId),
+    index("content_item_type_idx").on(t.type),
+    index("content_item_section_idx").on(t.sectionId),
+    index("content_item_site_idx").on(t.siteId),
+    index("content_item_folder_idx").on(t.folderId),
     // Live rows only (migration 0027): the tree and every broad scan filter on these.
-    siteParentLiveIdx: index("content_item_site_parent_live_idx").on(t.siteId, t.parentId).where(sql`deleted_at IS NULL`),
-    siteKindLiveIdx: index("content_item_site_kind_live_idx").on(t.siteId, t.kind).where(sql`deleted_at IS NULL`),
-  }),
+    index("content_item_site_parent_live_idx").on(t.siteId, t.parentId).where(sql`deleted_at IS NULL`),
+    index("content_item_site_kind_live_idx").on(t.siteId, t.kind).where(sql`deleted_at IS NULL`),
+  ],
 );
 
 export const contentVersion = pgTable(
@@ -132,13 +144,13 @@ export const contentVersion = pgTable(
     id: serial("id").primaryKey(),
     documentId: text("document_id").notNull(),
     locale: text("locale").notNull(),
-    status: text("status").notNull(), // draft | published
+    status: text("status").$type<"draft" | "published">().notNull(), // draft | published
     isCurrentPublished: boolean("is_current_published").notNull().default(false),
     versionNumber: integer("version_number").notNull(),
     name: text("name").notNull(),
     slug: text("slug"),
     displayInNav: boolean("display_in_nav").notNull().default(true),
-    data: jsonb("data").notNull(),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull(),
     cv: bigint("cv", { mode: "number" }).notNull().default(0),
     createdBy: text("created_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -151,18 +163,18 @@ export const contentVersion = pgTable(
     publishAt: timestamp("publish_at", { withTimezone: true }),
     expireAt: timestamp("expire_at", { withTimezone: true }),
     // Agent provenance: which surface wrote this version ("mcp" | "web"; NULL = pre-feature).
-    createdVia: text("created_via"),
+    createdVia: text("created_via").$type<"mcp" | "agent" | "web">(),
     // Agent-written drafts carry a review flag until a human edits or approves.
     needsReview: boolean("needs_review").notNull().default(false),
     // Optimistic-concurrency token: bumped on every in-place draft write, so a
     // save from a stale snapshot can be refused instead of clobbering (0016).
     revision: integer("revision").notNull().default(1),
   },
-  (t) => ({
-    docLocaleIdx: index("content_version_doc_locale_idx").on(t.documentId, t.locale),
-    statusIdx: index("content_version_status_idx").on(t.status),
-    slugIdx: index("content_version_slug_idx").on(t.slug),
-  }),
+  (t) => [
+    index("content_version_doc_locale_idx").on(t.documentId, t.locale),
+    index("content_version_status_idx").on(t.status),
+    index("content_version_slug_idx").on(t.slug),
+  ],
 );
 
 /** Reverse-lookup / integrity: which content references which (per version). */
@@ -176,10 +188,10 @@ export const contentReference = pgTable(
     toType: text("to_type").notNull(),
     fieldName: text("field_name").notNull(),
   },
-  (t) => ({
-    fromIdx: index("content_reference_from_idx").on(t.fromDocumentId, t.fromLocale),
-    toIdx: index("content_reference_to_idx").on(t.toDocumentId),
-  }),
+  (t) => [
+    index("content_reference_from_idx").on(t.fromDocumentId, t.fromLocale),
+    index("content_reference_to_idx").on(t.toDocumentId),
+  ],
 );
 
 export const asset = pgTable("asset", {
@@ -191,7 +203,7 @@ export const asset = pgTable("asset", {
   url: text("url").notNull(),
   alt: text("alt").notNull().default(""),
   // Stock-image imports: provider attribution (NULL for normal uploads).
-  sourceMeta: jsonb("source_meta"),
+  sourceMeta: jsonb("source_meta").$type<AssetSourceMeta>(),
   createdBy: text("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   // Per-site media (D2): assets belong to one site, no cross-brand leakage.
@@ -211,16 +223,16 @@ export const folder = pgTable(
   {
     id: serial("id").primaryKey(),
     documentId: text("document_id").notNull().unique(),
-    kind: text("kind").notNull(), // media | block
+    kind: text("kind").$type<FolderKind>().notNull(), // media | block
     parentId: text("parent_id"), // -> folder.document_id (null = root)
     name: text("name").notNull(),
     siteId: text("site_id").notNull().default(DEFAULT_SITE_ID),
     createdBy: text("created_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => ({
-    siteKindParentIdx: index("folder_site_kind_parent_idx").on(t.siteId, t.kind, t.parentId),
-  }),
+  (t) => [
+    index("folder_site_kind_parent_idx").on(t.siteId, t.kind, t.parentId),
+  ],
 );
 
 export const users = pgTable("users", {
@@ -234,7 +246,7 @@ export const users = pgTable("users", {
   // Two-factor (TOTP). Secret is AES-GCM encrypted at rest; backupCodes are sha-256 hashes.
   totpSecret: text("totp_secret"),
   totpEnabled: boolean("totp_enabled").notNull().default(false),
-  backupCodes: jsonb("backup_codes"),
+  backupCodes: jsonb("backup_codes").$type<string[]>(),
   // Last accepted TOTP time-step — a code with step <= this is a replay (M12).
   lastTotpStep: bigint("last_totp_step", { mode: "number" }),
 });
@@ -244,14 +256,14 @@ export const userRole = pgTable(
   {
     id: serial("id").primaryKey(),
     userId: text("user_id").notNull(),
-    role: text("role").notNull(), // Admin | Editor | Author | Viewer
+    role: text("role").$type<RoleName>().notNull(), // Admin | Editor | Author | Viewer
     /** The one site this role applies in (migration 0032); NULL = every site. */
     siteId: text("site_id"),
   },
-  (t) => ({
-    uq: uniqueIndex("user_role_uq").on(t.userId, t.role, sql`coalesce(${t.siteId}, '')`),
-    siteIdx: index("user_role_site_idx").on(t.siteId),
-  }),
+  (t) => [
+    uniqueIndex("user_role_uq").on(t.userId, t.role, sql`coalesce(${t.siteId}, '')`),
+    index("user_role_site_idx").on(t.siteId),
+  ],
 );
 
 /** Section scopes for object-level authorization (empty = site-wide). */
@@ -263,9 +275,9 @@ export const userScope = pgTable(
     sectionId: text("section_id").notNull(), // a top-level content_item.document_id
     siteId: text("site_id").notNull().default(DEFAULT_SITE_ID), // scope is per-site
   },
-  (t) => ({
-    uq: uniqueIndex("user_scope_uq").on(t.userId, t.siteId, t.sectionId),
-  }),
+  (t) => [
+    uniqueIndex("user_scope_uq").on(t.userId, t.siteId, t.sectionId),
+  ],
 );
 
 export const session = pgTable(
@@ -278,9 +290,9 @@ export const session = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     idleExpiresAt: timestamp("idle_expires_at", { withTimezone: true }).notNull(),
   },
-  (t) => ({
-    userIdx: index("session_user_idx").on(t.userId), // migration 0027
-  }),
+  (t) => [
+    index("session_user_idx").on(t.userId), // migration 0027
+  ],
 );
 
 export const deliveryKey = pgTable("delivery_key", {
@@ -288,7 +300,7 @@ export const deliveryKey = pgTable("delivery_key", {
   name: text("name").notNull(),
   keyHash: text("key_hash").notNull().unique(), // sha-256 of the key
   keyPrefix: text("key_prefix").notNull(), // pk_live_ / prv_
-  type: text("type").notNull(), // public | preview
+  type: text("type").$type<"public" | "preview">().notNull(), // public | preview
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
   // Per-site keys (D1): a delivery key sees only its own site's content.
@@ -365,13 +377,13 @@ export const redirect = pgTable(
     id: serial("id").primaryKey(),
     siteId: text("site_id").notNull(),
     sourcePath: text("source_path").notNull(),
-    matchType: text("match_type").notNull().default("exact"),
+    matchType: text("match_type").$type<"exact" | "prefix">().notNull().default("exact"),
     targetDocumentId: text("target_document_id"),
     targetLocale: text("target_locale"),
     targetPath: text("target_path"),
-    statusCode: integer("status_code").notNull().default(301),
+    statusCode: integer("status_code").$type<RedirectStatus>().notNull().default(301),
     keepQuery: boolean("keep_query").notNull().default(true),
-    origin: text("origin").notNull().default("manual"),
+    origin: text("origin").$type<RedirectOrigin>().notNull().default("manual"),
     note: text("note"),
     hits: integer("hits").notNull().default(0),
     lastHitAt: timestamp("last_hit_at", { withTimezone: true }),
@@ -379,10 +391,10 @@ export const redirect = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => ({
-    siteSourceIdx: uniqueIndex("redirect_site_source_idx").on(t.siteId, t.sourcePath),
-    targetDocIdx: index("redirect_target_doc_idx").on(t.targetDocumentId),
-  }),
+  (t) => [
+    uniqueIndex("redirect_site_source_idx").on(t.siteId, t.sourcePath),
+    index("redirect_target_doc_idx").on(t.targetDocumentId),
+  ],
 );
 
 /** A path that answered 404 on the frontend, aggregated (migration 0031). */
@@ -405,7 +417,7 @@ export const experiment = pgTable(
     area: text("area").notNull(),
     name: text("name").notNull(),
     hypothesis: text("hypothesis"),
-    status: text("status").notNull().default("draft"),
+    status: text("status").$type<ExperimentStatus>().notNull().default("draft"),
     goal: text("goal").notNull().default("form"),
     baselineRate: doublePrecision("baseline_rate"),
     mde: doublePrecision("mde"),
@@ -421,18 +433,18 @@ export const experiment = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => ({
-    siteStatusIdx: index("experiment_site_status_idx").on(t.siteId, t.status),
-    documentIdx: index("experiment_document_idx").on(t.documentId),
-  }),
+  (t) => [
+    index("experiment_site_status_idx").on(t.siteId, t.status),
+    index("experiment_document_idx").on(t.documentId),
+  ],
 );
 
 export const experimentArm = pgTable("experiment_arm", {
   experimentId: integer("experiment_id").notNull(),
-  key: text("key").notNull(),
+  key: text("key").$type<ExperimentArmKey>().notNull(),
   label: text("label"),
   weight: integer("weight").notNull().default(50),
-  blocks: jsonb("blocks"),
+  blocks: jsonb("blocks").$type<unknown[]>(),
 });
 
 /** Exposures and conversions per version per day — counts only. */
@@ -458,13 +470,13 @@ export const auditLog = pgTable(
     /** The site the action happened in (migration 0032); NULL = instance-wide. */
     siteId: text("site_id"),
   },
-  (t) => ({
-    siteIdx: index("audit_log_site_idx").on(t.siteId),
+  (t) => [
+    index("audit_log_site_idx").on(t.siteId),
     // Migration 0027: the Settings → Audit filters and the retention sweep.
-    documentIdx: index("audit_log_document_idx").on(t.documentId),
-    actorIdx: index("audit_log_actor_idx").on(t.actorUserId),
-    tsIdx: index("audit_log_ts_idx").on(t.ts),
-  }),
+    index("audit_log_document_idx").on(t.documentId),
+    index("audit_log_actor_idx").on(t.actorUserId),
+    index("audit_log_ts_idx").on(t.ts),
+  ],
 );
 
 /** Outbound webhook subscriptions — HMAC-signed POST on publish/unpublish. */
@@ -476,7 +488,7 @@ export const webhook = pgTable("webhook", {
   name: text("name").notNull(),
   url: text("url").notNull(),
   secret: text("secret").notNull(),
-  events: jsonb("events").notNull().default([]),
+  events: jsonb("events").$type<string[]>().notNull().default([]),
   active: boolean("active").notNull().default(true),
   createdBy: text("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -501,17 +513,17 @@ export const formSubmission = pgTable(
     formId: text("form_id").notNull(),
     formCv: bigint("form_cv", { mode: "number" }).notNull().default(0),
     locale: text("locale").notNull(),
-    values: jsonb("values").notNull(),
-    fieldSnapshot: jsonb("field_snapshot").notNull().default([]),
-    meta: jsonb("meta").notNull().default({}),
+    values: jsonb("values").$type<Record<string, unknown>>().notNull(),
+    fieldSnapshot: jsonb("field_snapshot").$type<{ name: string; label: string; kind: string }[]>().notNull().default([]),
+    meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
     idempotencyKey: text("idempotency_key"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
   },
-  (t) => ({
-    formIdx: index("form_submission_form_idx").on(t.formId, t.createdAt),
-    siteIdx: index("form_submission_site_idx").on(t.siteId, t.createdAt),
-  }),
+  (t) => [
+    index("form_submission_form_idx").on(t.formId, t.createdAt),
+    index("form_submission_site_idx").on(t.siteId, t.createdAt),
+  ],
 );
 
 /**
@@ -555,7 +567,7 @@ export const webhookDelivery = pgTable(
     error: text("error"),
     ts: timestamp("ts", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => ({
-    hookIdx: index("webhook_delivery_hook_idx").on(t.webhookId),
-  }),
+  (t) => [
+    index("webhook_delivery_hook_idx").on(t.webhookId),
+  ],
 );

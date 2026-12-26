@@ -22,7 +22,7 @@ describe("discarding a draft puts its references back", () => {
   const usedOn = async () => {
     const res = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${s.ids.cardId}/references`, headers: authHeaders(ed) });
     expect(res.statusCode, res.body).toBe(200);
-    return (res.json() as Array<{ documentId: string }>).map((r) => r.documentId);
+    return res.json<Array<{ documentId: string }>>().map((r) => r.documentId);
   };
 
   it("lists the live page again after its block-removing draft is discarded", async () => {

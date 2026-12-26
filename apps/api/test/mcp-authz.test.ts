@@ -33,7 +33,7 @@ describe("MCP authorization — delivery tools and token revocation", () => {
     admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const users = (
       await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })
-    ).json() as Array<{ id: string; email: string }>;
+    ).json<Array<{ id: string; email: string }>>();
     const authorId = users.find((u) => u.email === "author@paperboy.test")!.id;
 
     const minted = await s.app.inject({
@@ -115,7 +115,7 @@ describe("MCP authorization — delivery tools and token revocation", () => {
   it("revoking the boot token locks the running HTTP server out (no restart)", async () => {
     const rows = (
       await s.app.inject({ method: "GET", url: "/api/v1/manage/mcp-tokens", headers: { cookie: admin.cookie } })
-    ).json() as Array<{ id: number; name: string }>;
+    ).json<Array<{ id: number; name: string }>>();
     const id = rows.find((r) => r.name === "authz-suite-author")!.id;
 
     const port = 18990;

@@ -5,7 +5,9 @@ import StarterKit from "@tiptap/starter-kit";
 import { useEffect, useState } from "react";
 import { DRAG_MIME } from "@paperboycms/preview/protocol";
 import { type AiTask, api } from "../../lib/api.js";
-import { type PbCaret, takeCaret } from "../../lib/caret.js";
+import { isCaretEventFor, type PbCaret, takeCaret } from "../../lib/caret.js";
+import { parseDragPayload } from "../../lib/drag-payload.js";
+import { errorMessage, isRecord, isString } from "../../lib/narrow.js";
 import { AI_OFF_HINT, useAiEnabled } from "../../lib/useAiStatus.js";
 import { Icon } from "../../lib/icons.js";
 import { MediaPicker } from "../MediaLibrary.js";
@@ -13,6 +15,10 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.js";
 import { useToast } from "../ui/toast.js";
 
 const EMPTY = { type: "doc", content: [{ type: "paragraph" }] };
+
+function docOf(value: unknown): Record<string, unknown> {
+  return isRecord(value) && "type" in value ? value : EMPTY;
+}
 
 /** Block-level images; keeps the asset documentId so the source asset stays
  *  traceable (delivery absolutizes the stored — usually relative — src), and
@@ -167,7 +173,7 @@ function AiMenu({ editor, hasSelection }: { editor: Editor; hasSelection: boolea
       }
       if (r.provider === "fallback") toast.success(`${label} (basic mode)`, AI_OFF_HINT);
     } catch (e) {
-      toast.error(`${label} failed`, (e as Error).message);
+      toast.error(`${label} failed`, errorMessage(e));
     } finally {
       setPending(false);
     }
@@ -222,7 +228,7 @@ export default function RichTextEditor({
       AssetImage.configure({ allowBase64: false }),
     ],
     editable: !disabled,
-    content: (value && typeof value === "object" && "type" in (value as object) ? value : EMPTY) as object,
+    content: docOf(value),
     onUpdate: ({ editor }) => onChange(editor.getJSON()),
     editorProps: {
       attributes: {
@@ -260,16 +266,12 @@ export default function RichTextEditor({
         // a duplicate — so the payload always wins over the file.
         const raw = event.dataTransfer?.getData(DRAG_MIME);
         if (raw) {
-          try {
-            const p = JSON.parse(raw) as { kind?: string; documentId?: string; url?: string; alt?: string };
-            if (p.kind !== "media" || !p.url) return false;
-            event.preventDefault();
-            event.stopPropagation();
-            insertAt(pos, p.url, p.alt ?? "", p.documentId ?? null);
-            return true;
-          } catch {
-            return false;
-          }
+          const p = parseDragPayload(raw);
+          if (p?.kind !== "media" || !p.url) return false;
+          event.preventDefault();
+          event.stopPropagation();
+          insertAt(pos, p.url, p.alt ?? "", p.documentId ?? null);
+          return true;
         }
 
         // No payload → a genuine OS file drop from the desktop: upload it.
@@ -285,7 +287,7 @@ export default function RichTextEditor({
           // doc may have changed while the upload was in flight).
           void api.uploadAsset(file).then(
             (asset) => insertAt(Math.min(pos, view.state.doc.content.size), asset.url, asset.alt || file.name, asset.documentId),
-            (err: unknown) => toast.error("Upload failed", (err as Error).message),
+            (err: unknown) => toast.error("Upload failed", errorMessage(err)),
           );
           return true;
         }
@@ -309,7 +311,7 @@ export default function RichTextEditor({
   // comes back here as the editor's JSON, so it compares equal and is left alone.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    const next = (value && typeof value === "object" && "type" in (value as object) ? value : EMPTY) as object;
+    const next = docOf(value);
     if (JSON.stringify(next) !== JSON.stringify(editor.getJSON())) editor.commands.setContent(next, { emitUpdate: false });
   }, [editor, value]);
 
@@ -336,7 +338,7 @@ export default function RichTextEditor({
     const queued = takeCaret(id);
     if (queued) requestAnimationFrame(() => applyCaret(queued)); // after lazy mount + initial layout
     const onEvent = (e: Event) => {
-      if ((e as CustomEvent).detail?.id !== id) return;
+      if (!isCaretEventFor(e, id)) return;
       const c = takeCaret(id);
       if (c) applyCaret(c);
     };
@@ -366,8 +368,8 @@ export default function RichTextEditor({
   if (!editor) return <div className="h-[150px] animate-pulse rounded-(--radius) bg-line/40" />;
 
   const setLink = () => {
-    const prev = editor.getAttributes("link").href as string | undefined;
-    const url = window.prompt("Link URL", prev ?? "https://");
+    const prev: unknown = editor.getAttributes("link").href;
+    const url = window.prompt("Link URL", isString(prev) ? prev : "https://");
     if (url === null) return;
     if (url === "") editor.chain().focus().unsetLink().run();
     else editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();

@@ -51,7 +51,7 @@ describe("a site-scoped MCP token cannot use instance-wide tools", () => {
   }, 30_000);
 
   it("the escalation did not happen", async () => {
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) })).json() as Array<{ email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) })).json<Array<{ email: string }>>();
     expect(users.some((u) => u.email === "escalate@paperboy.test")).toBe(false);
   });
 

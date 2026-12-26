@@ -6,6 +6,7 @@ import { BlockList, isIP } from "node:net";
 import { and, desc, eq, lte, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { Database } from "./client.js";
+import { must } from "./narrow.js";
 import { Errors } from "./errors.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { site, webhook, webhookDelivery } from "./schema.js";
@@ -214,8 +215,11 @@ export async function assertPublicHttpUrl(rawUrl: string, what: string): Promise
 /** The `lookup` override that makes a socket connect to vetted addresses only. */
 export function pinnedLookup(addresses: string[]) {
   const found = addresses.map((address) => ({ address, family: isIP(address) }));
-  return (_host: string, opts: { all?: boolean }, cb: (err: Error | null, address: string | typeof found, family?: number) => void) =>
-    opts.all ? cb(null, found) : cb(null, found[0]!.address, found[0]!.family);
+  return (_host: string, opts: { all?: boolean }, cb: (err: Error | null, address: string | typeof found, family?: number) => void) => {
+    if (opts.all) return cb(null, found);
+    const first = must(found[0], "a vetted address");
+    return cb(null, first.address, first.family);
+  };
 }
 
 /** What a webhook POST needs from fetch's RequestInit — shared by the pinned
@@ -310,7 +314,7 @@ export async function listWebhooks(db: Database, ctx: AccessContext) {
     id: r.id,
     name: r.name,
     url: r.url,
-    events: (r.events as string[]) ?? [],
+    events: r.events ?? [],
     active: r.active,
     lastStatus: r.lastStatus,
     lastAt: r.lastAt ? r.lastAt.toISOString() : null,
@@ -330,7 +334,7 @@ export async function createWebhook(
     .insert(webhook)
     .values({ siteId: ctx.siteId, name: input.name, url: input.url, secret, events: input.events ?? [], createdBy: ctx.userId })
     .returning({ id: webhook.id });
-  return { id: rows[0]!.id, secret };
+  return { id: must(rows[0], "the new webhook").id, secret };
 }
 
 export async function deleteWebhook(db: Database, ctx: AccessContext, id: number): Promise<void> {
@@ -365,7 +369,7 @@ export async function dispatchWebhooks(
     .from(webhook)
     .where(and(eq(webhook.active, true), eq(webhook.siteId, payload.siteId)));
   const subscribed = hooks.filter((h) => {
-    const evts = (h.events as string[]) ?? [];
+    const evts = h.events ?? [];
     if (evts.includes(payload.event)) return true;
     // An empty list means "every event" — but ONLY for content events. A
     // form.submitted payload carries visitor personal data (names, addresses,

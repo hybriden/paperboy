@@ -1,21 +1,25 @@
-import { and, asc, desc, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import {
+  type ArmResult,
+  estimateDaysLeft,
   EXPERIMENT_ARMS,
   EXPERIMENT_GOAL,
   EXPERIMENT_MODES,
-  type ArmResult,
+  type ExperimentArmKey,
   type ExperimentMode,
   type ExperimentStatus,
-  type ExperimentVerdict,
-  estimateDaysLeft,
   experimentVerdict,
+  type ExperimentVerdict,
   parseStoredContentTypeDef,
 } from "@paperboy/shared";
+import { and, asc, desc, eq, inArray, lt, lte, sql } from "drizzle-orm";
+import { nextCv } from "./cache-version.js";
 import type { Database } from "./client.js";
 import { prepareAreaBlocks, publishContent, updateContent } from "./content.js";
 import { Errors, PG_UNIQUE_VIOLATION, pgErrorCode } from "./errors.js";
-import { type AccessContext, loadAuthorized, requirePermission } from "./scope.js";
+import { armsOf } from "./live-experiments.js";
+import { must, oneOf } from "./narrow.js";
 import { contentItem, contentType, contentVersion, experiment, experimentArm, experimentStat, site } from "./schema.js";
+import { type AccessContext, loadAuthorized, requirePermission } from "./scope.js";
 import { getAgentReviewRequired } from "./site.js";
 import { announceDeliveryChange } from "./webhooks.js";
 
@@ -41,7 +45,6 @@ export const MAX_EVENTS = 100;
 export const STAT_RETENTION_DAYS = 400;
 
 type ExperimentRow = typeof experiment.$inferSelect;
-type ArmRow = typeof experimentArm.$inferSelect;
 
 export interface ExperimentArmInput {
   key?: string;
@@ -96,19 +99,6 @@ export interface ExperimentView {
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
-async function nextCv(db: Database): Promise<number> {
-  const rows = (await db.execute(sql`SELECT nextval('cv_seq') AS v`)) as unknown as Array<{ v: string | number }>;
-  return Number(rows[0]!.v);
-}
-
-async function armsOf(db: Database, ids: number[]): Promise<Map<number, ArmRow[]>> {
-  const map = new Map<number, ArmRow[]>(ids.map((id) => [id, []]));
-  if (!ids.length) return map;
-  const rows = await db.select().from(experimentArm).where(inArray(experimentArm.experimentId, ids)).orderBy(asc(experimentArm.key));
-  for (const r of rows) map.get(r.experimentId)?.push(r);
-  return map;
-}
-
 async function totalsOf(db: Database, ids: number[]): Promise<Map<string, { exposures: number; conversions: number }>> {
   const map = new Map<string, { exposures: number; conversions: number }>();
   if (!ids.length) return map;
@@ -149,7 +139,7 @@ async function viewsOf(db: Database, rows: ExperimentRow[]): Promise<ExperimentV
       pageName: names.get(`${r.documentId}:${r.locale}`) ?? null,
       name: r.name,
       hypothesis: r.hypothesis,
-      status: r.status as ExperimentStatus,
+      status: r.status,
       goal: r.goal,
       baselineRate: r.baselineRate,
       mde: r.mde,
@@ -162,13 +152,20 @@ async function viewsOf(db: Database, rows: ExperimentRow[]): Promise<ExperimentV
       createdVia: r.createdVia,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
-      arms: own.map((a) => ({ key: a.key, label: a.label, weight: a.weight, blocks: (a.blocks as unknown[] | null) ?? null })),
+      arms: own.map((a) => ({ key: a.key, label: a.label, weight: a.weight, blocks: a.blocks ?? null })),
       results,
       verdict,
       estimate: { perDay, daysLeft },
     };
   });
 }
+
+async function viewOf(db: Database, row: ExperimentRow | undefined): Promise<ExperimentView> {
+  const [view] = await viewsOf(db, [must(row, "the experiment")]);
+  return must(view, "the experiment's view");
+}
+
+const reload = async (db: Database, id: number): Promise<ExperimentRow | undefined> => (await db.select().from(experiment).where(eq(experiment.id, id)))[0];
 
 /** Loads one experiment of the active site, with the caller's scope over its page checked. */
 async function loadExperiment(db: Database, ctx: AccessContext, id: number, intent: "read" | "write"): Promise<ExperimentRow> {
@@ -200,13 +197,13 @@ export async function listExperiments(db: Database, ctx: AccessContext, opts: { 
 export async function getExperiment(db: Database, ctx: AccessContext, id: number): Promise<ExperimentView & { daily: { day: string; arm: string; exposures: number; conversions: number }[] }> {
   requirePermission(ctx, "content.read");
   const row = await loadExperiment(db, ctx, id, "read");
-  const [view] = await viewsOf(db, [row]);
+  const view = await viewOf(db, row);
   const daily = await db
     .select({ day: experimentStat.day, arm: experimentStat.arm, exposures: experimentStat.exposures, conversions: experimentStat.conversions })
     .from(experimentStat)
     .where(eq(experimentStat.experimentId, id))
     .orderBy(asc(experimentStat.day), asc(experimentStat.arm));
-  return { ...view!, daily };
+  return { ...view, daily };
 }
 
 function validatePlan(input: Partial<ExperimentInput>): void {
@@ -223,8 +220,22 @@ function validatePlan(input: Partial<ExperimentInput>): void {
   if (input.endsAt != null && Number.isNaN(Date.parse(input.endsAt))) throw Errors.validation("endsAt: an ISO date-time, e.g. \"2026-12-01T00:00:00Z\".", ["endsAt"]);
 }
 
+interface PreparedArm {
+  key: ExperimentArmKey;
+  label: string | null;
+  weight: number;
+  blocks: unknown[] | null;
+}
+
+function assertWeights(arms: PreparedArm[]): void {
+  for (const o of arms) {
+    if (!Number.isInteger(o.weight) || o.weight < 0 || o.weight > 100) throw Errors.validation(`arms: weight is a whole number 0–100 (a share of visitors); version ${o.key.toUpperCase()} has ${o.weight}.`, ["arms"]);
+  }
+  if (arms.every((o) => o.weight === 0)) throw Errors.validation("arms: at least one version needs a weight above 0.", ["arms"]);
+}
+
 /** Normalizes the arms: A first (weight only), then the alternatives with validated blocks. */
-async function prepareArms(db: Database, item: { type: string; siteId: string }, loc: string, area: string, arms: ExperimentArmInput[]): Promise<{ key: string; label: string | null; weight: number; blocks: unknown[] | null }[]> {
+async function prepareArms(db: Database, item: { type: string; siteId: string }, loc: string, area: string, arms: ExperimentArmInput[]): Promise<PreparedArm[]> {
   if (!Array.isArray(arms)) throw Errors.validation("arms: a list of versions, e.g. [{\"label\": \"Shorter headline\", \"blocks\": [ …blocks as in the area… ]}].", ["arms"]);
   const control = arms.find((a) => a.key === "a");
   const alternatives = arms.filter((a) => a.key !== "a");
@@ -232,10 +243,10 @@ async function prepareArms(db: Database, item: { type: string; siteId: string },
     throw Errors.validation(`arms: give 1–3 alternatives to the page's own area (version A), got ${alternatives.length}. Each is {label?, weight?, blocks: [ …block instances as in the content area… ]}.`, ["arms"]);
   }
   const free = EXPERIMENT_ARMS.filter((k) => k !== "a" && !alternatives.some((a) => a.key === k));
-  const out: { key: string; label: string | null; weight: number; blocks: unknown[] | null }[] = [{ key: "a", label: control?.label ?? null, weight: control?.weight ?? 50, blocks: null }];
+  const out: PreparedArm[] = [{ key: "a", label: control?.label ?? null, weight: control?.weight ?? 50, blocks: null }];
   for (const a of alternatives) {
-    const key = a.key ?? free.shift();
-    if (!key || !(EXPERIMENT_ARMS as readonly string[]).includes(key) || out.some((o) => o.key === key)) {
+    const key = oneOf(EXPERIMENT_ARMS, a.key ?? free.shift());
+    if (!key || out.some((o) => o.key === key)) {
       throw Errors.validation(`arms: version keys are "b", "c" and "d" (A is the page itself), each used once; got "${a.key}".`, ["arms"]);
     }
     try {
@@ -247,10 +258,7 @@ async function prepareArms(db: Database, item: { type: string; siteId: string },
       throw err;
     }
   }
-  for (const o of out) {
-    if (!Number.isInteger(o.weight) || o.weight < 0 || o.weight > 100) throw Errors.validation(`arms: weight is a whole number 0–100 (a share of visitors); version ${o.key.toUpperCase()} has ${o.weight}.`, ["arms"]);
-  }
-  if (out.every((o) => o.weight === 0)) throw Errors.validation("arms: at least one version needs a weight above 0.", ["arms"]);
+  assertWeights(out);
   return out;
 }
 
@@ -262,7 +270,7 @@ export async function createExperiment(db: Database, ctx: AccessContext, input: 
   if (item.kind !== "page") throw Errors.validation(`An experiment tests an area of a PAGE; ${input.documentId} is a ${item.kind}. To test a shared block, experiment on the area of a page that uses it.`, ["documentId"]);
   validatePlan(input);
   const arms = await prepareArms(db, item, input.locale, input.area, input.arms);
-  const [row] = await db
+  const [inserted] = await db
     .insert(experiment)
     .values({
       siteId: ctx.siteId,
@@ -280,8 +288,9 @@ export async function createExperiment(db: Database, ctx: AccessContext, input: 
       createdVia: ctx.via ?? "web",
     })
     .returning();
-  await db.insert(experimentArm).values(arms.map((a) => ({ experimentId: row!.id, ...a })));
-  return (await viewsOf(db, [row!]))[0]!;
+  const row = must(inserted, "the new experiment");
+  await db.insert(experimentArm).values(arms.map((a) => ({ experimentId: row.id, ...a })));
+  return viewOf(db, row);
 }
 
 export async function updateExperiment(db: Database, ctx: AccessContext, id: number, patch: Partial<Omit<ExperimentInput, "documentId" | "locale" | "area">>): Promise<ExperimentView> {
@@ -312,7 +321,7 @@ export async function updateExperiment(db: Database, ctx: AccessContext, id: num
       await tx.insert(experimentArm).values(arms.map((a) => ({ experimentId: id, ...a })));
     }
   });
-  return (await viewsOf(db, [(await db.select().from(experiment).where(eq(experiment.id, id)))[0]!]))[0]!;
+  return viewOf(db, await reload(db, id));
 }
 
 async function isPublished(db: Database, documentId: string, loc: string): Promise<boolean> {
@@ -327,7 +336,7 @@ async function isPublished(db: Database, documentId: string, loc: string): Promi
 export async function startExperiment(db: Database, ctx: AccessContext, id: number): Promise<ExperimentView> {
   requirePermission(ctx, "content.publish");
   const row = await loadExperiment(db, ctx, id, "write");
-  if (row.status === "running") return (await viewsOf(db, [row]))[0]!;
+  if (row.status === "running") return viewOf(db, row);
   if (row.status === "ended") throw Errors.conflict("This experiment has ended. Create a new one to test again.");
   if (viaAgent(ctx) && row.needsReview && (await getAgentReviewRequired(db))) {
     throw Errors.forbidden(
@@ -349,7 +358,7 @@ export async function startExperiment(db: Database, ctx: AccessContext, id: numb
     throw Errors.conflict(`Area '${row.area}' already has a live experiment ("${other?.name ?? "?"}", id ${other?.id ?? "?"}, ${other?.status ?? "running"}). End that one first: one experiment per area at a time.`);
   }
   announceDeliveryChange(db, row.siteId, "experiment", row.documentId);
-  return (await viewsOf(db, [(await db.select().from(experiment).where(eq(experiment.id, id)))[0]!]))[0]!;
+  return viewOf(db, await reload(db, id));
 }
 
 export async function pauseExperiment(db: Database, ctx: AccessContext, id: number): Promise<ExperimentView> {
@@ -358,7 +367,7 @@ export async function pauseExperiment(db: Database, ctx: AccessContext, id: numb
   if (row.status !== "running") throw Errors.conflict(`Only a running experiment can be paused; this one is ${row.status}.`);
   const [next] = await db.update(experiment).set({ status: "paused", cv: await nextCv(db), updatedAt: new Date() }).where(eq(experiment.id, id)).returning();
   announceDeliveryChange(db, row.siteId, "experiment", row.documentId);
-  return (await viewsOf(db, [next!]))[0]!;
+  return viewOf(db, next);
 }
 
 export type WinnerApply = "draft" | "publish" | "none";
@@ -374,12 +383,13 @@ export async function endExperiment(db: Database, ctx: AccessContext, id: number
   if (row.status === "ended") throw Errors.conflict("This experiment has already ended.");
   const arms = (await armsOf(db, [id])).get(id) ?? [];
   const winner = opts.winner ?? null;
-  if (winner && !arms.some((a) => a.key === winner)) throw Errors.validation(`winner: one of ${arms.map((a) => `"${a.key}"`).join(", ")}, or leave it out to end without one.`, ["winner"]);
+  const winning = arms.find((a) => a.key === winner);
+  if (winner && !winning) throw Errors.validation(`winner: one of ${arms.map((a) => `"${a.key}"`).join(", ")}, or leave it out to end without one.`, ["winner"]);
   const apply: WinnerApply = winner && winner !== "a" ? (opts.apply ?? "draft") : "none";
   if (apply !== "none") {
     // Applied BEFORE the experiment ends: if the version no longer validates
     // (the content type changed), the editor learns it with the test still intact.
-    const blocks = arms.find((a) => a.key === winner)!.blocks ?? [];
+    const blocks = must(winning, "the winning version").blocks ?? [];
     await updateContent(db, ctx, row.documentId, row.locale, { merge: true, data: { [row.area]: blocks } });
     if (apply === "publish") await publishContent(db, ctx, row.documentId, row.locale);
   }
@@ -389,39 +399,7 @@ export async function endExperiment(db: Database, ctx: AccessContext, id: number
     .where(eq(experiment.id, id))
     .returning();
   if (row.status !== "draft") announceDeliveryChange(db, row.siteId, "experiment", row.documentId);
-  return { experiment: (await viewsOf(db, [next!]))[0]!, applied: apply };
-}
-
-/* ------------------------------- delivery --------------------------------- */
-
-export interface LiveExperiment {
-  id: number;
-  documentId: string;
-  locale: string;
-  area: string;
-  goal: string;
-  status: string;
-  cv: number;
-  arms: { key: string; weight: number; blocks: unknown[] | null }[];
-}
-
-/** The experiments delivery ships for a site: running ones, plus drafts and paused ones under preview. */
-export async function liveExperiments(db: Database, siteId: string, preview: boolean): Promise<LiveExperiment[]> {
-  const rows = await db
-    .select()
-    .from(experiment)
-    .where(and(eq(experiment.siteId, siteId), inArray(experiment.status, preview ? ["draft", "running", "paused"] : ["running"])));
-  const arms = await armsOf(db, rows.map((r) => r.id));
-  return rows.map((r) => ({
-    id: r.id,
-    documentId: r.documentId,
-    locale: r.locale,
-    area: r.area,
-    goal: r.goal,
-    status: r.status,
-    cv: r.cv,
-    arms: (arms.get(r.id) ?? []).map((a) => ({ key: a.key, weight: a.weight, blocks: (a.blocks as unknown[] | null) ?? null })),
-  }));
+  return { experiment: await viewOf(db, next), applied: apply };
 }
 
 /* -------------------------------- counting -------------------------------- */
@@ -533,7 +511,7 @@ export async function getExperimentSettings(db: Database, ctx: AccessContext, no
     .select({ id: experiment.id })
     .from(experiment)
     .where(and(eq(experiment.siteId, ctx.siteId), eq(experiment.status, "running"), lte(experiment.startedAt, new Date(now.getTime() - warnDays * 86_400_000))));
-  return { mode: (s?.mode as ExperimentMode) ?? "cookieless", warnDays, overdue: overdue.map((o) => o.id) };
+  return { mode: s?.mode ?? "cookieless", warnDays, overdue: overdue.map((o) => o.id) };
 }
 
 export async function setExperimentSettings(db: Database, ctx: AccessContext, input: { mode?: ExperimentMode; warnDays?: number }): Promise<ExperimentSettings> {
@@ -546,3 +524,5 @@ export async function setExperimentSettings(db: Database, ctx: AccessContext, in
     .where(eq(site.id, ctx.siteId));
   return getExperimentSettings(db, ctx);
 }
+
+export { liveExperiments, type LiveExperiment } from "./live-experiments.js";

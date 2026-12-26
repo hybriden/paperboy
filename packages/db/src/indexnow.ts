@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { LocalePrefix, normalizePath, parseSeoFilesConfig, sitePath, trimTrailingSlashes } from "@paperboy/shared";
 import type { Database } from "./client.js";
-import { deliveryPages } from "./delivery.js";
+import { deliveryPages } from "./delivery-pages.js";
 import { site } from "./schema.js";
 
 /**

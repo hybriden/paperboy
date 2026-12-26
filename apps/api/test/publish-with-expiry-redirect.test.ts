@@ -36,7 +36,7 @@ describe("publishing now with an expiry records the URL change", () => {
     expect(scheduled.statusCode, scheduled.body).toBe(200);
     expect(scheduled.json().urlPath).toBe("/offer-new");
 
-    const rules = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects", headers: { cookie: admin.cookie } })).json() as Array<{ sourcePath: string; origin: string; target: { documentId?: string } }>;
+    const rules = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects", headers: { cookie: admin.cookie } })).json<Array<{ sourcePath: string; origin: string; target: { documentId?: string } }>>();
     expect(rules).toContainEqual(expect.objectContaining({ sourcePath: "/en/offer-old", origin: "auto", target: expect.objectContaining({ documentId: id }) }));
   });
 });

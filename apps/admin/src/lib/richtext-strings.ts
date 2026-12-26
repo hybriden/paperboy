@@ -16,19 +16,24 @@
  *
  * Pure: no DOM, no network — unit-tested (richtext-strings.test.ts).
  */
-type Node = { type?: string; text?: string; content?: unknown[]; [k: string]: unknown };
+import { isRecord } from "./narrow.js";
 
-function visit(node: unknown, fn: (n: Node) => void): void {
-  if (!node || typeof node !== "object") return;
-  const n = node as Node;
-  if (n.type === "text" && typeof n.text === "string") fn(n);
-  if (Array.isArray(n.content)) for (const c of n.content) visit(c, fn);
+type TextNode = Record<string, unknown> & { text: string };
+
+function isTextNode(node: Record<string, unknown>): node is TextNode {
+  return node.type === "text" && typeof node.text === "string";
+}
+
+function visit(node: unknown, fn: (n: TextNode) => void): void {
+  if (!isRecord(node)) return;
+  if (isTextNode(node)) fn(node);
+  if (Array.isArray(node.content)) for (const c of node.content) visit(c, fn);
 }
 
 /** Every text node's string, in document order. */
 export function collectRichTextStrings(doc: unknown): string[] {
   const out: string[] = [];
-  visit(doc, (n) => out.push(n.text as string));
+  visit(doc, (n) => out.push(n.text));
   return out;
 }
 

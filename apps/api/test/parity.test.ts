@@ -75,7 +75,7 @@ describe("Content-management features", () => {
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(editor) });
 
     const versions = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}/versions?locale=en`, headers: authHeaders(editor) });
-    const list = versions.json() as Array<{ id: number; versionNumber: number }>;
+    const list = versions.json<Array<{ id: number; versionNumber: number }>>();
     const v1 = list.reduce((min, v) => (v.versionNumber < min.versionNumber ? v : min), list[0]);
 
     const restore = await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/versions/${v1.id}/restore?locale=en`, headers: authHeaders(editor) });
@@ -100,7 +100,7 @@ describe("Content-management features", () => {
 
     // Shows up in trash, then restores.
     const trash = await s.app.inject({ method: "GET", url: "/api/v1/manage/content/trash", headers: authHeaders(editor) });
-    expect((trash.json() as Array<{ documentId: string }>).some((t) => t.documentId === id)).toBe(true);
+    expect(trash.json<Array<{ documentId: string }>>().some((t) => t.documentId === id)).toBe(true);
     const restore = await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/restore`, headers: authHeaders(editor) });
     expect(restore.statusCode).toBe(200);
     expect((await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(editor) })).statusCode).toBe(200);
@@ -164,13 +164,13 @@ describe("Content-management features", () => {
     expect((await s.app.inject({ method: "GET", url: `/api/v1/delivery/content/${s.ids.homeId}?locale=en`, headers: { authorization: `Bearer ${key}` } })).statusCode).toBe(200);
 
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/delivery-keys", headers: authHeaders(admin) });
-    const rows = list.json() as Array<{ id: number; name: string }>;
+    const rows = list.json<Array<{ id: number; name: string }>>();
     const row = rows.find((r) => r.name === "temp")!;
     // Rename it.
     const renamed = await s.app.inject({ method: "PUT", url: `/api/v1/manage/delivery-keys/${row.id}`, headers: authHeaders(admin), payload: { name: "Production public" } });
     expect(renamed.statusCode).toBe(200);
     const list2 = await s.app.inject({ method: "GET", url: "/api/v1/manage/delivery-keys", headers: authHeaders(admin) });
-    expect((list2.json() as Array<{ id: number; name: string }>).find((r) => r.id === row.id)?.name).toBe("Production public");
+    expect(list2.json<Array<{ id: number; name: string }>>().find((r) => r.id === row.id)?.name).toBe("Production public");
 
     const revoke = await s.app.inject({ method: "POST", url: `/api/v1/manage/delivery-keys/${row.id}/revoke`, headers: authHeaders(admin) });
     expect(revoke.statusCode).toBe(200);
@@ -183,7 +183,7 @@ describe("Content-management features", () => {
     // A publish above wrote audit rows; admin can read them.
     const res = await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=50", headers: authHeaders(admin) });
     expect(res.statusCode).toBe(200);
-    const rows = res.json() as Array<{ action: string }>;
+    const rows = res.json<Array<{ action: string }>>();
     expect(rows.some((r) => r.action === "content.publish")).toBe(true);
     // Editor lacks audit.read.
     expect((await s.app.inject({ method: "GET", url: "/api/v1/manage/audit", headers: authHeaders(editor) })).statusCode).toBe(403);

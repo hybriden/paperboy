@@ -24,7 +24,7 @@ describe("agent review: Approve works on a published (draft-less) flagged versio
     ed = await login(s.app, "editor@paperboy.test", "Editor!Passw0rd");
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
     const users = await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: authHeaders(admin) });
-    editorUserId = (users.json() as Array<{ id: string; email: string }>).find(
+    editorUserId = users.json<Array<{ id: string; email: string }>>().find(
       (u) => u.email === "editor@paperboy.test",
     )!.id;
   });

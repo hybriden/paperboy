@@ -2,7 +2,9 @@ import { asc, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { Database } from "./client.js";
 import { Errors } from "./errors.js";
+import { must } from "./narrow.js";
 import { type AccessContext, requirePermission } from "./scope.js";
+import { removeSiteRoles } from "./site-roles.access.js";
 import { DEFAULT_SITE_ID, asset, contentItem, contentReference, contentType, contentVersion, deliveryKey, folder, formSubmission, locale, mcpToken, site, userRole, userScope, webhook, webhookDelivery } from "./schema.js";
 
 /**
@@ -78,7 +80,7 @@ export async function createSite(
 
   const id = `site_${nanoid(16)}`;
   await db.insert(site).values({ id, slug, name, defaultLocale: input.defaultLocale, active: true });
-  return (await getSiteById(db, id))!;
+  return must(await getSiteById(db, id), `the site '${id}'`);
 }
 
 /**
@@ -113,7 +115,7 @@ export async function renameSite(
   }
   if (Object.keys(patch).length === 0) return existing; // nothing to change
   await db.update(site).set(patch).where(eq(site.id, siteId));
-  return (await getSiteById(db, siteId))!;
+  return must(await getSiteById(db, siteId), `the site '${siteId}'`);
 }
 
 /**
@@ -169,7 +171,7 @@ export async function deleteSite(
     await tx.delete(folder).where(eq(folder.siteId, siteId));
     keys = (await tx.delete(deliveryKey).where(eq(deliveryKey.siteId, siteId)).returning({ id: deliveryKey.id })).length;
     await tx.delete(userScope).where(eq(userScope.siteId, siteId));
-    await tx.delete(userRole).where(eq(userRole.siteId, siteId)); // one-site roles only; every-site (NULL) roles stay
+    await removeSiteRoles(tx, ctx, siteId); // one-site roles only; every-site (NULL) roles stay
     await tx.delete(mcpToken).where(eq(mcpToken.siteId, siteId)); // tokens scoped to it; every-site (NULL) tokens stay
     await tx.delete(formSubmission).where(eq(formSubmission.siteId, siteId));
     await tx.delete(contentType).where(eq(contentType.siteId, siteId)); // its own types; its content is gone above

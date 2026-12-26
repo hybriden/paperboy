@@ -15,7 +15,7 @@ describe("delivery's content type cache sees a write from another connection on 
   const siteSettings = async () => {
     const res = await s.app.inject({ url: "/api/v1/delivery/globals/SiteSettings?locale=en", headers: { authorization: `Bearer ${PUBLIC_KEY}` } });
     expect(res.statusCode).toBe(200);
-    return res.json() as { data: Record<string, unknown>; fieldTypes: Record<string, string> };
+    return res.json<{ data: Record<string, unknown>; fieldTypes: Record<string, string> }>();
   };
 
   beforeAll(async () => {

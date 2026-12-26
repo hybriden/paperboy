@@ -12,7 +12,7 @@ describe("createDeliveryKey enforces deliverykey.manage in the query layer", () 
   let s: Suite;
   const userId = async (email: string): Promise<string> => {
     const admin = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json() as Array<{ id: string; email: string }>;
+    const users = (await s.app.inject({ method: "GET", url: "/api/v1/manage/users", headers: { cookie: admin.cookie } })).json<Array<{ id: string; email: string }>>();
     return users.find((u) => u.email === email)!.id;
   };
 

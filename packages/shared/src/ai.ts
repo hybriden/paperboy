@@ -1,5 +1,6 @@
 import { AiSchemaFieldSuggestions } from "./schema-catalog.js";
 import { trimTrailingSlashes } from "./url.js";
+import { isRecord } from "./values.js";
 
 /**
  * AI editorial assistant. Real editorial use-cases the editor needs help with:
@@ -125,6 +126,46 @@ function errExcerpt(body: string): string {
   return flat ? ` — ${flat.slice(0, 200)}` : "";
 }
 
+interface ProviderFailure {
+  ok: false;
+  status: number;
+  text: string;
+}
+type ProviderReply = { ok: true; data: Record<string, unknown> } | ProviderFailure;
+
+async function postJson(url: string, headers: Record<string, string>, body: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<ProviderReply> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+      signal: signal ? AbortSignal.any([ac.signal, signal]) : ac.signal,
+    });
+    if (!res.ok) return { ok: false, status: res.status, text: await res.text().catch(() => "") };
+    const data: unknown = await res.json();
+    if (!isRecord(data)) throw new Error("The AI provider's reply is not a JSON object");
+    return { ok: true, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function firstAccepted(
+  attempt: (body: Record<string, unknown>) => Promise<ProviderReply>,
+  preferred: Record<string, unknown>,
+  fallbacks: Array<Record<string, unknown>>,
+  rejectedPreference: RegExp,
+): Promise<ProviderReply> {
+  let reply = await attempt(preferred);
+  for (const shape of fallbacks) {
+    if (reply.ok || reply.status !== 400 || !rejectedPreference.test(reply.text)) break;
+    reply = await attempt(shape);
+  }
+  return reply;
+}
+
 /**
  * POST to the Anthropic Messages API. Exported for the content agent (tool
  * loop), which builds its own payload but must share auth/timeout/error shape.
@@ -136,46 +177,22 @@ export async function postAnthropicMessages(
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const key = requireKey(cfg);
-  const attempt = async (body: Record<string, unknown>): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; status: number; text: string }> => {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), timeoutMs);
-    try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-        body: JSON.stringify(body),
-        signal: signal ? AbortSignal.any([ac.signal, signal]) : ac.signal,
-      });
-      if (!res.ok) return { ok: false, status: res.status, text: await res.text().catch(() => "") };
-      return { ok: true, data: (await res.json()) as Record<string, unknown> };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  const attempt = (body: Record<string, unknown>) =>
+    postJson("https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, body, timeoutMs, signal);
   // The effort preference degrades like the openai dialect's: a model that
   // rejects effort or adaptive thinking (an older one) costs the preference,
   // never the task. Thinking tokens count against max_tokens, so a thinking
   // request gets room for the answer too.
   const effort = cfg.reasoningEffort;
   const thinks = effort === "medium" || effort === "high";
-  const shapes: Array<Record<string, unknown>> = effort
-    ? [
-        {
-          ...payload,
-          output_config: { effort: effort === "minimal" ? "low" : effort },
-          ...(thinks ? { thinking: { type: "adaptive" }, max_tokens: Math.max(Number(payload.max_tokens) || 0, 4096) } : {}),
-        },
-        payload,
-      ]
-    : [payload];
-  let last: { status: number; text: string } | null = null;
-  for (const shape of shapes) {
-    const res = await attempt(shape);
-    if (res.ok) return res.data;
-    last = res;
-    if (!(res.status === 400 && /effort|output_config|thinking/i.test(res.text))) break;
-  }
-  throw new Error(`Anthropic ${last!.status}${errExcerpt(last!.text)}`);
+  const withEffort = {
+    ...payload,
+    output_config: { effort: effort === "minimal" ? "low" : effort },
+    ...(thinks ? { thinking: { type: "adaptive" }, max_tokens: Math.max(Number(payload.max_tokens) || 0, 4096) } : {}),
+  };
+  const res = effort ? await firstAccepted(attempt, withEffort, [payload], /effort|output_config|thinking/i) : await attempt(payload);
+  if (!res.ok) throw new Error(`Anthropic ${res.status}${errExcerpt(res.text)}`);
+  return res.data;
 }
 
 /**
@@ -194,65 +211,46 @@ export async function postOpenAiChat(
   const base = trimTrailingSlashes(cfg.baseUrl?.trim() || DEFAULT_OPENAI_BASE_URL);
   const url = `${base}/chat/completions`;
   const key = requireKey(cfg);
-  const attempt = async (body: Record<string, unknown>): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; status: number; text: string }> => {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), timeoutMs);
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-        body: JSON.stringify(body),
-        signal: signal ? AbortSignal.any([ac.signal, signal]) : ac.signal,
-      });
-      if (!res.ok) return { ok: false, status: res.status, text: await res.text().catch(() => "") };
-      return { ok: true, data: (await res.json()) as Record<string, unknown> };
-    } finally {
-      clearTimeout(timer);
-    }
+  const attempt = async (body: Record<string, unknown>): Promise<ProviderReply> => {
+    const post = (shape: Record<string, unknown>) => postJson(url, { authorization: `Bearer ${key}` }, shape, timeoutMs, signal);
+    const res = await post(body);
+    if (res.ok || res.status !== 400 || !/max_tokens/.test(res.text) || !("max_tokens" in body)) return res;
+    const { max_tokens, ...rest } = body;
+    return post({ ...rest, max_completion_tokens: max_tokens });
   };
   // The reasoning preference degrades per endpoint: OpenAI's `reasoning_effort`
   // first, GLM-style `thinking:{type}` when that name is rejected, then none —
   // a strict server may cost the preference, never the task (same contract as
   // the max_tokens rename below).
   const effort = cfg.reasoningEffort;
-  const shapes: Array<Record<string, unknown>> = effort
-    ? [
-        { ...payload, reasoning_effort: effort },
-        { ...payload, thinking: { type: effort === "minimal" || effort === "low" ? "disabled" : "enabled" } },
-        payload,
-      ]
-    : [payload];
-  let last: { status: number; text: string } | null = null;
-  for (const shape of shapes) {
-    let res = await attempt(shape);
-    if (!res.ok && res.status === 400 && /max_tokens/.test(res.text) && "max_tokens" in shape) {
-      const { max_tokens, ...rest } = shape;
-      res = await attempt({ ...rest, max_completion_tokens: max_tokens });
-    }
-    if (res.ok) return res.data;
-    last = res;
-    if (!(res.status === 400 && /reasoning_effort|thinking/i.test(res.text))) break;
-  }
-  throw new Error(`OpenAI-compatible ${last!.status}${errExcerpt(last!.text)}`);
+  const thinking = { type: effort === "minimal" || effort === "low" ? "disabled" : "enabled" };
+  const res = effort
+    ? await firstAccepted(attempt, { ...payload, reasoning_effort: effort }, [{ ...payload, thinking }, payload], /reasoning_effort|thinking/i)
+    : await attempt(payload);
+  if (!res.ok) throw new Error(`OpenAI-compatible ${res.status}${errExcerpt(res.text)}`);
+  return res.data;
 }
 
 /** Extract the text of an OpenAI chat response (string or content-part array). */
 export function openAiMessageText(data: Record<string, unknown>): string {
-  const choice = (data.choices as Array<{ message?: { content?: unknown } }> | undefined)?.[0];
-  const content = choice?.message?.content;
+  const choice: unknown = Array.isArray(data.choices) ? data.choices[0] : undefined;
+  const message = isRecord(choice) ? choice.message : undefined;
+  const content = isRecord(message) ? message.content : undefined;
   if (typeof content === "string") return content.trim();
-  if (Array.isArray(content)) {
-    return content
-      .map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : ""))
-      .join("")
-      .trim();
-  }
-  return "";
+  return Array.isArray(content) ? joinPartTexts(content) : "";
+}
+
+function joinPartTexts(parts: unknown[]): string {
+  return parts
+    .filter(isRecord)
+    .map((p) => (typeof p.text === "string" ? p.text : ""))
+    .join("")
+    .trim();
 }
 
 function anthropicMessageText(data: Record<string, unknown>): string {
-  const content = (data.content ?? []) as Array<{ type: string; text?: string }>;
-  return content.filter((b) => b.type === "text").map((b) => b.text ?? "").join("").trim();
+  const content: unknown[] = Array.isArray(data.content) ? data.content : [];
+  return joinPartTexts(content.filter((b) => isRecord(b) && b.type === "text"));
 }
 
 /**
@@ -275,9 +273,11 @@ export async function listAiModels(cfg: AiConfig, timeoutMs = 10_000): Promise<s
       : { "x-api-key": requireKey(cfg), "anthropic-version": "2023-06-01" };
     const res = await fetch(url, { headers, signal: ac.signal });
     if (!res.ok) throw new Error(`${openai ? "OpenAI-compatible" : "Anthropic"} ${res.status}${errExcerpt(await res.text().catch(() => ""))}`);
-    const data = (await res.json()) as { data?: Array<{ id?: unknown }> };
-    const ids = (data.data ?? [])
-      .map((m) => (typeof m.id === "string" ? m.id : ""))
+    const body: unknown = await res.json();
+    const models = isRecord(body) ? (body.data ?? []) : body;
+    if (!Array.isArray(models)) throw new Error("The endpoint's models listing is not in the expected {data:[{id}]} shape");
+    const ids = models
+      .map((m: unknown) => (isRecord(m) && typeof m.id === "string" ? m.id : ""))
       .filter(Boolean)
       .sort((a, b) => a.localeCompare(b));
     return [...new Set(ids)];
@@ -458,6 +458,12 @@ function normalizeVariants(raw: string): string {
   return JSON.stringify([text]); // salvage: one variant, never raw fences
 }
 
+function normalizeResult(task: AiTask, result: string): string {
+  if (task === "variants") return normalizeVariants(result);
+  if (task === "schema_fields") return normalizeSchemaFields(result);
+  return result;
+}
+
 export async function aiAssist(req: AiRequest, cfg: AiConfig): Promise<AiResult> {
   // Alt text must be derived from the IMAGE, not text. /ai/assist + MCP ai_assist
   // only have the filename here; generating from it would be image-blind output
@@ -475,10 +481,7 @@ export async function aiAssist(req: AiRequest, cfg: AiConfig): Promise<AiResult>
   }
   try {
     const result = await callModel(req, cfg);
-    return {
-      result: req.task === "variants" ? normalizeVariants(result) : req.task === "schema_fields" ? normalizeSchemaFields(result) : result,
-      provider: providerOf(cfg),
-    };
+    return { result: normalizeResult(req.task, result), provider: providerOf(cfg) };
   } catch (err) {
     // Truncation tasks degrade gracefully; model-requiring tasks must surface
     // the failure — a "result" that is really the input would gaslight the

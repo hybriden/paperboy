@@ -21,7 +21,7 @@ describe("site-bound content types", () => {
   const createType = (def: Record<string, unknown>, site?: string) =>
     s.app.inject({ method: "POST", url: "/api/v1/manage/content-types", headers: as(site), payload: { displayName: def.name, fields: [], ...def } });
   const typeNames = async (site?: string) =>
-    ((await s.app.inject({ url: "/api/v1/manage/content-types", headers: as(site) })).json() as Array<{ name: string }>).map((t) => t.name);
+    (await s.app.inject({ url: "/api/v1/manage/content-types", headers: as(site) })).json<Array<{ name: string }>>().map((t) => t.name);
   const createPage = (type: string, site?: string) =>
     s.app.inject({ method: "POST", url: "/api/v1/manage/content", headers: as(site), payload: { type, parentId: null, locale: "en", name: `${type} ${Math.random().toString(36).slice(2, 7)}` } });
 
@@ -72,7 +72,7 @@ describe("site-bound content types", () => {
   it("another site's block can't be placed, at the top level or nested in a shared page", async () => {
     const block = { key: "k1", blockType: "ReviewScore", display: "automatic", ref: null, inline: { score: "5" } };
     const put = async (site: string) => {
-      const page = (await createPage("AreaPage", site)).json() as { documentId: string };
+      const page = (await createPage("AreaPage", site)).json<{ documentId: string }>();
       return s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${page.documentId}?locale=en`, headers: as(site), payload: { data: { main: [block] } } });
     };
     const refused = await put("site_default");
@@ -93,7 +93,7 @@ describe("site-bound content types", () => {
   it("binding a shared type is refused while another site holds content of it, and allowed where it is used", async () => {
     expect((await createType({ name: "Teaser", kind: "page", fields: [text("title")] })).statusCode).toBe(200);
     expect((await createPage("Teaser", "site_default")).statusCode).toBe(200);
-    const def = (await s.app.inject({ url: "/api/v1/manage/content-types/Teaser", headers: as() })).json() as Record<string, unknown>;
+    const def = (await s.app.inject({ url: "/api/v1/manage/content-types/Teaser", headers: as() })).json<Record<string, unknown>>();
     const bind = (siteId: string | null) => s.app.inject({ method: "PUT", url: "/api/v1/manage/content-types/Teaser", headers: as(), payload: { ...def, siteId } });
 
     const refused = await bind(bId);
@@ -109,10 +109,10 @@ describe("site-bound content types", () => {
 
   it("binding a block is refused while it is embedded in another site's page", async () => {
     expect((await createType({ name: "Quote", kind: "block", fields: [text("text")] })).statusCode).toBe(200);
-    const page = (await createPage("AreaPage", "site_default")).json() as { documentId: string };
+    const page = (await createPage("AreaPage", "site_default")).json<{ documentId: string }>();
     const block = { key: "q1", blockType: "Quote", display: "automatic", ref: null, inline: { text: "Hi" } };
     expect((await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${page.documentId}?locale=en`, headers: as(), payload: { data: { main: [block] } } })).statusCode).toBe(200);
-    const def = (await s.app.inject({ url: "/api/v1/manage/content-types/Quote", headers: as() })).json() as Record<string, unknown>;
+    const def = (await s.app.inject({ url: "/api/v1/manage/content-types/Quote", headers: as() })).json<Record<string, unknown>>();
     const refused = await s.app.inject({ method: "PUT", url: "/api/v1/manage/content-types/Quote", headers: as(), payload: { ...def, siteId: bId } });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().message).toMatch(/site default still holds content/);
@@ -152,7 +152,7 @@ describe("site-bound content types", () => {
     // Usage counts are instance-wide for shared types, but another site's own
     // type names (and how much content they hold) stay in that site.
     expect((await createPage("MovieReview", bId)).statusCode).toBe(200);
-    const usage = async (site: string) => (await s.app.inject({ url: "/api/v1/manage/content-types-usage", headers: as(site) })).json() as Record<string, unknown>;
+    const usage = async (site: string) => (await s.app.inject({ url: "/api/v1/manage/content-types-usage", headers: as(site) })).json<Record<string, unknown>>();
     expect(Object.keys(await usage("site_default"))).not.toContain("MovieReview");
     expect(Object.keys(await usage(bId))).toContain("MovieReview");
   });

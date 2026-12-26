@@ -13,6 +13,7 @@ import {
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { Database } from "./client.js";
+import { isRecord } from "./narrow.js";
 import { Errors } from "./errors.js";
 import { type AccessContext, requirePermission } from "./scope.js";
 import { resolveDefaultLocale } from "./content.js";
@@ -116,7 +117,8 @@ export async function loadPublishedForm(
         ),
       )
   ).filter((r) => publishWindowOpen(r, now));
-  if (rows.length === 0) return null; // an unpublished (or expired) form accepts nothing
+  const [firstVariant] = rows;
+  if (!firstVariant) return null; // an unpublished (or expired) form accepts nothing
 
   // An unrecognised locale must not select a variant by accident: a caller
   // sending a locale this form has never published in falls back to the site's
@@ -128,9 +130,9 @@ export async function loadPublishedForm(
 
   // The LABELS come from the requested locale (that is what the visitor read).
   // Everything policy-shaped is resolved across ALL published variants below.
-  const row = rows.find((r) => r.locale === locale) ?? rows[0]!;
-  const data = (row.data ?? {}) as Record<string, unknown>;
-  const variants = rows.map((r) => (r.data ?? {}) as Record<string, unknown>);
+  const row = rows.find((r) => r.locale === locale) ?? firstVariant;
+  const data = row.data ?? {};
+  const variants = rows.map((r) => r.data ?? {});
   // Prefer the requested variant's own value, then any sibling's.
   const ordered = [data, ...variants.filter((v) => v !== data)];
 
@@ -198,7 +200,7 @@ async function publishedFieldBlocks(
   const refs = [
     ...new Set(
       (Array.isArray(area) ? area : [])
-        .map((b) => (b && typeof b === "object" ? (b as { ref?: unknown }).ref : undefined))
+        .map((b) => (isRecord(b) ? b.ref : undefined))
         .filter((r): r is string => typeof r === "string" && r !== ""),
     ),
   ];
@@ -232,7 +234,9 @@ async function publishedFieldBlocks(
     // The form's locale wins; siblings fill what a translated branch left empty
     // (the key and the required flag are not localized, but are stored per
     // locale-version — the same gap loadPublishedForm closes for its settings).
-    const data = Object.assign({}, ...variants.filter((v) => v !== own).map((v) => v.data ?? {}), own.data ?? {}) as Record<string, unknown>;
+    const data: Record<string, unknown> = {};
+    for (const v of variants) if (v !== own) Object.assign(data, v.data);
+    Object.assign(data, own.data);
     blocks.set(item.documentId, { blockType: item.type, data });
   }
   return (documentId) => blocks.get(documentId);
@@ -246,8 +250,8 @@ async function instanceRetentionDays(db: Database): Promise<number | null> {
     .limit(1);
   const v = rows[0]?.value;
   if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
-  if (v && typeof v === "object" && "days" in v) {
-    const d = (v as { days?: unknown }).days;
+  if (isRecord(v)) {
+    const d = v.days;
     if (typeof d === "number" && Number.isFinite(d) && d > 0) return d;
   }
   return null;
@@ -305,7 +309,7 @@ export async function submitForm(db: Database, input: SubmitInput): Promise<Subm
       .from(formSubmission)
       .where(and(eq(formSubmission.formId, input.formId), eq(formSubmission.idempotencyKey, input.idempotencyKey)))
       .limit(1);
-    if (existing[0]) return { ok: true, submissionId: existing[0].submissionId, form, replayed: true, values: (existing[0].values ?? {}) as Record<string, unknown> };
+    if (existing[0]) return { ok: true, submissionId: existing[0].submissionId, form, replayed: true, values: existing[0].values ?? {} };
   }
 
   const retentionDays =
@@ -352,7 +356,7 @@ export async function submitForm(db: Database, input: SubmitInput): Promise<Subm
         .from(formSubmission)
         .where(and(eq(formSubmission.formId, input.formId), eq(formSubmission.idempotencyKey, input.idempotencyKey)))
         .limit(1);
-      if (raced[0]) return { ok: true, submissionId: raced[0].submissionId, form, replayed: true, values: (raced[0].values ?? {}) as Record<string, unknown> };
+      if (raced[0]) return { ok: true, submissionId: raced[0].submissionId, form, replayed: true, values: raced[0].values ?? {} };
     }
     throw err;
   }
@@ -377,9 +381,9 @@ const toRow = (r: typeof formSubmission.$inferSelect): SubmissionRow => ({
   submissionId: r.submissionId,
   formId: r.formId,
   locale: r.locale,
-  values: (r.values ?? {}) as Record<string, unknown>,
-  fieldSnapshot: (r.fieldSnapshot ?? []) as SubmissionRow["fieldSnapshot"],
-  meta: (r.meta ?? {}) as Record<string, unknown>,
+  values: r.values ?? {},
+  fieldSnapshot: r.fieldSnapshot ?? [],
+  meta: r.meta ?? {},
   createdAt: r.createdAt.toISOString(),
   expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
 });
@@ -403,6 +407,12 @@ export interface FormListRow {
   submissions: number;
   lastAt: string | null;
   notify: FormNotifyStatus;
+}
+
+function emailStatus(switchedOn: boolean, recipients: string, mailConfigured: boolean | undefined): FormNotifyStatus["email"] {
+  if (!switchedOn) return "off";
+  if (!recipients) return "no-recipients";
+  return mailConfigured === false ? "no-provider" : "on";
 }
 
 /** Forms in the active site that have a published or draft version, with counts and notification status. */
@@ -429,13 +439,13 @@ export async function listForms(db: Database, ctx: AccessContext, opts: { mailCo
     .where(and(eq(formSubmission.siteId, ctx.siteId), inArray(formSubmission.formId, live)))
     .groupBy(formSubmission.formId);
   // Each form's latest email, sent or not (a suppressed row says nothing new).
-  const lastMail = (await db.execute(sql`
+  const lastMail = await db.execute<{ formId: string; status: string; at: string; error: string | null; nextAttemptAt: string | null }>(sql`
     SELECT DISTINCT ON (form_id) form_id AS "formId", status, coalesce(sent_at, created_at) AS at, last_error AS error,
            CASE WHEN status = 'pending' THEN next_attempt_at END AS "nextAttemptAt"
     FROM mail_delivery
     WHERE site_id = ${ctx.siteId} AND form_id IN (${sql.join(live.map((id) => sql`${id}`), sql`, `)}) AND status <> 'suppressed'
     ORDER BY form_id, created_at DESC
-  `)) as unknown as { formId: string; status: string; at: string; error: string | null; nextAttemptAt: string | null }[];
+  `);
   // What a submission would do now: the PUBLISHED form's settings.
   const published = new Map(await Promise.all(live.map(async (id) => [id, await loadPublishedForm(db, ctx.siteId, id, "")] as const)));
 
@@ -451,7 +461,7 @@ export async function listForms(db: Database, ctx: AccessContext, opts: { mailCo
       lastAt: c?.lastAt ? new Date(c.lastAt).toISOString() : null,
       notify: {
         published: !!settings,
-        email: !settings?.notifyByEmail ? "off" : !recipients ? "no-recipients" : opts.mailConfigured === false ? "no-provider" : "on",
+        email: emailStatus(settings?.notifyByEmail ?? false, recipients, opts.mailConfigured),
         recipients,
         webhooks: settings?.notifyWebhooks ?? false,
         lastEmail: m
@@ -550,6 +560,13 @@ export async function eraseSubmissionsByEmail(
   return { deleted: res.length };
 }
 
+function csvText(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint") return v.toString();
+  return JSON.stringify(v);
+}
+
 /** CSV of the given submissions. Pure, so it is unit-testable without a DB. */
 export function submissionsToCsv(rows: SubmissionRow[]): string {
   // Union of every field ever answered, in first-seen order, so a column that
@@ -567,14 +584,7 @@ export function submissionsToCsv(rows: SubmissionRow[]): string {
     // Narrowed rather than String(v): a stored answer is a JSON scalar or a
     // structure, and stringifying an object through the default toString would
     // export "[object Object]" instead of the data.
-    const s =
-      v == null
-        ? ""
-        : typeof v === "string"
-          ? v
-          : typeof v === "number" || typeof v === "boolean" || typeof v === "bigint"
-            ? v.toString()
-            : JSON.stringify(v);
+    const s = csvText(v);
     // A leading =, +, - or @ makes a spreadsheet treat the cell as a formula,
     // which turns an exported answer into code someone's Excel will run.
     const guarded = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;

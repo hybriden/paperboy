@@ -4,7 +4,7 @@ import { type Suite, TEST_DB, authHeaders, login, setupApi } from "./helpers.js"
 
 /**
  * `resolveRequestedLocale` decides the locale for EVERY locale-less MCP write
- * (apps/mcp/src/server.ts `locFor`) and for the AI agent's tools. It read only
+ * (apps/mcp/src/session.ts `locFor`) and for the AI agent's tools. It read only
  * `locale.isDefault` — never `site.defaultLocale` — so on a site configured for `nb`
  * while the global default was still `en`, a write with no `locale` resolved to `en`
  * and forked a phantom `en` branch.

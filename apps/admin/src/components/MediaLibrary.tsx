@@ -3,6 +3,8 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Asset, StockSearchResult } from "@paperboy/shared";
 import { DRAG_MIME } from "@paperboycms/preview/protocol";
 import { api } from "../lib/api.js";
+import { parseDragPayload } from "../lib/drag-payload.js";
+import { errorMessage } from "../lib/narrow.js";
 import { Icon } from "../lib/icons.js";
 import { useAiEnabled } from "../lib/useAiStatus.js";
 import { FolderNav } from "./FolderNav.js";
@@ -339,16 +341,14 @@ export function ImageField({ id, value, disabled, onChange }: { id: string; valu
     // import a stock photo, drag it into an image field, end up with two).
     const raw = e.dataTransfer.getData(DRAG_MIME);
     if (raw) {
-      try {
-        const p = JSON.parse(raw) as { kind?: string; documentId?: string };
-        if ((p.kind === "media" || p.kind === "image") && p.documentId) {
-          e.preventDefault();
-          e.stopPropagation(); // handled here — don't let the content area also act on it
-          onChange(p.documentId);
-        }
-        // Block/page payloads fall through on purpose: dropping a shared block
-        // over an image field should still reach the content area.
-      } catch { /* ignore */ }
+      const p = parseDragPayload(raw);
+      if ((p?.kind === "media" || p?.kind === "image") && p.documentId) {
+        e.preventDefault();
+        e.stopPropagation(); // handled here — don't let the content area also act on it
+        onChange(p.documentId);
+      }
+      // Block/page payloads fall through on purpose: dropping a shared block
+      // over an image field should still reach the content area.
       return;
     }
 
@@ -368,7 +368,7 @@ export function ImageField({ id, value, disabled, onChange }: { id: string; valu
           void qc.invalidateQueries({ queryKey: ["assets"] });
           onChange(asset.documentId);
         },
-        (err: unknown) => toast.error("Upload failed", (err as Error).message),
+        (err: unknown) => toast.error("Upload failed", errorMessage(err)),
       );
     }
   };

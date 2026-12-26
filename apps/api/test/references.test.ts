@@ -39,7 +39,7 @@ describe('"Used on" — reverse references', () => {
       headers: authHeaders(ed),
     });
     expect(refs.statusCode).toBe(200);
-    const list = refs.json() as Array<{ documentId: string; name: string; kind: string; fields: string[] }>;
+    const list = refs.json<Array<{ documentId: string; name: string; kind: string; fields: string[] }>>();
     const hit = list.find((r) => r.documentId === pageId);
     expect(hit).toBeTruthy();
     expect(hit!.name).toBe("Uses The Card");
@@ -107,7 +107,7 @@ describe('"Used on" — reverse references', () => {
     const referrers = async () => {
       const refs = await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${targetId}/references`, headers: authHeaders(ed) });
       expect(refs.statusCode).toBe(200);
-      return refs.json() as Array<{ documentId: string; fields: string[] }>;
+      return refs.json<Array<{ documentId: string; fields: string[] }>>();
     };
 
     it("lists a page whose INLINE block links here, with the nested field path", async () => {

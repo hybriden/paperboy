@@ -104,7 +104,7 @@ describe("QA regressions", () => {
     expect((await s.app.inject({ method: "DELETE", url: `/api/v1/manage/assets/${id}`, headers: authHeaders(admin) })).statusCode).toBe(200);
     // Gone from the list, and a second delete is a 404.
     const list = await s.app.inject({ method: "GET", url: "/api/v1/manage/assets", headers: authHeaders(admin) });
-    expect((list.json() as Array<{ documentId: string }>).some((a) => a.documentId === id)).toBe(false);
+    expect(list.json<Array<{ documentId: string }>>().some((a) => a.documentId === id)).toBe(false);
     expect((await s.app.inject({ method: "DELETE", url: `/api/v1/manage/assets/${id}`, headers: authHeaders(admin) })).statusCode).toBe(404);
   });
 });

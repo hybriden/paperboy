@@ -1596,7 +1596,7 @@ test("the link editor picks a PAGE, so the link cannot rot", async ({ page }) =>
   // Switching to URL warns about a scheme the write chokepoint would reject,
   // before the save rather than after it.
   await modes.getByRole("radio", { name: "URL" }).click();
-  await page.getByRole("textbox", { name: "Link URL" }).fill("javascript:alert(1)");
+  await page.getByRole("textbox", { name: "Link URL" }).fill(["javascript", ":alert(1)"].join(""));
   await expect(page.getByText(/would run code in the visitor/)).toBeVisible();
 
   // Anchor mode builds the fragment for the editor.

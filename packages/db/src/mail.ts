@@ -13,6 +13,7 @@ import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import nodemailer from "nodemailer";
 import type { Database, Queryable } from "./client.js";
+import { isRecord, must } from "./narrow.js";
 import { formSubmission, mailDelivery, site } from "./schema.js";
 
 /**
@@ -66,11 +67,12 @@ export function resolveMailConfig(env: MailEnv, adminUrl: string): MailConfig | 
   }
   const base = { from, adminUrl: submissionsUrl(adminUrl), maxPerFormPerHour: env.MAIL_MAX_PER_FORM_PER_HOUR ?? 20 };
   if (provider === "smtp") {
-    const url = env.SMTP_URL && URL.canParse(env.SMTP_URL) ? new URL(env.SMTP_URL) : null;
+    const smtpUrl = env.SMTP_URL ?? "";
+    const url = URL.canParse(smtpUrl) ? new URL(smtpUrl) : null;
     if (!url || (url.protocol !== "smtp:" && url.protocol !== "smtps:") || !url.hostname) {
       throw new Error("Refusing to start: MAIL_PROVIDER=smtp needs SMTP_URL, e.g. smtps://user:password@smtp.example.com:465 (TLS) or smtp://user:password@smtp.example.com:587 (STARTTLS).");
     }
-    return { ...base, transport: { kind: "smtp", url: env.SMTP_URL! } };
+    return { ...base, transport: { kind: "smtp", url: smtpUrl } };
   }
   if (provider === "resend") {
     if (!env.RESEND_API_KEY) throw new Error("Refusing to start: MAIL_PROVIDER=resend needs RESEND_API_KEY.");
@@ -106,15 +108,16 @@ export async function sendMail(transport: MailTransport, msg: MailMessage, timeo
     });
     const body = await res.text();
     if (!res.ok) throw new Error(`Resend answered ${res.status}: ${body.slice(0, 300)}`);
-    const id: unknown = (JSON.parse(body || "{}") as { id?: unknown }).id;
-    return typeof id === "string" ? { id } : {};
+    const answer: unknown = JSON.parse(body || "{}");
+    return isRecord(answer) && typeof answer.id === "string" ? { id: answer.id } : {};
   }
 
   const url = new URL(transport.url);
   const secure = url.protocol === "smtps:";
+  const defaultPort = secure ? 465 : 587;
   const smtp = nodemailer.createTransport({
     host: url.hostname,
-    port: url.port ? Number(url.port) : secure ? 465 : 587,
+    port: url.port ? Number(url.port) : defaultPort,
     secure,
     // Credentials never cross the network in clear: without implicit TLS the
     // server must offer STARTTLS (a local relay on loopback is exempt).
@@ -148,11 +151,11 @@ export async function queueFormMail(
   row: { submissionId: string; siteId: string; formId: string; formName: string; recipients: string },
   maxPerFormPerHour: number,
 ): Promise<void> {
-  const sentThisHour = (await tx.execute(sql`
+  const sentThisHour = await tx.execute<{ n: number }>(sql`
     SELECT count(*)::int AS n FROM mail_delivery
     WHERE form_id = ${row.formId} AND kind = 'submission' AND status <> 'suppressed'
       AND created_at >= date_trunc('hour', now())
-  `)) as unknown as { n: number }[];
+  `);
   const overCap = (sentThisHour[0]?.n ?? 0) >= maxPerFormPerHour;
   await tx.insert(mailDelivery).values({ id: `mail_${nanoid(18)}`, kind: "submission", ...row, status: overCap ? "suppressed" : "pending" });
   if (overCap) {
@@ -166,6 +169,7 @@ export async function queueFormMail(
 }
 
 type Claimed = typeof mailDelivery.$inferSelect;
+type ClaimedRow = Pick<Claimed, "id" | "kind" | "submissionId" | "siteId" | "formId" | "formName" | "recipients" | "attempts" | "digestHour">;
 
 /**
  * Send what is due: pending rows whose time has come, and sends whose lease ran
@@ -185,7 +189,7 @@ export async function sendDueMail(
   const out = { sent: 0, failed: 0, retrying: 0 };
   for (let n = 0; n < (opts.limit ?? 50); n++) {
     const row = (
-      (await db.execute(sql`
+      await db.execute<ClaimedRow>(sql`
         UPDATE mail_delivery SET status = 'sending', lease_until = now() + ${opts.leaseMs ?? LEASE_MS} * interval '1 millisecond', attempts = attempts + 1
         WHERE id = (
           SELECT id FROM mail_delivery
@@ -197,7 +201,7 @@ export async function sendDueMail(
         )
         RETURNING id, kind, submission_id AS "submissionId", site_id AS "siteId", form_id AS "formId", form_name AS "formName",
                   recipients, attempts, digest_hour AS "digestHour"
-      `)) as unknown as Pick<Claimed, "id" | "kind" | "submissionId" | "siteId" | "formId" | "formName" | "recipients" | "attempts" | "digestHour">[]
+      `)
     )[0];
     if (!row) break;
     const r = await sendClaimed(db, cfg, row);
@@ -210,7 +214,7 @@ export async function sendDueMail(
 async function sendClaimed(
   db: Database,
   cfg: MailConfig,
-  row: Pick<Claimed, "id" | "kind" | "submissionId" | "siteId" | "formId" | "formName" | "recipients" | "attempts" | "digestHour">,
+  row: ClaimedRow,
 ): Promise<"sent" | "failed" | "retrying"> {
   const done = (set: Partial<Claimed>) =>
     db
@@ -280,20 +284,20 @@ async function composeMessage(
 ): Promise<Omit<MailMessage, "to"> | null> {
   const siteName = (await db.select({ name: site.name }).from(site).where(eq(site.id, row.siteId)).limit(1))[0]?.name ?? row.siteId;
   if (row.kind === "digest") {
-    const hourStart = new Date(row.digestHour!); // a raw RETURNING gives the timestamp as text
-    const counted = await db.execute(sql`
+    const hourStart = new Date(must(row.digestHour, "a digest's hour")); // a raw RETURNING gives the timestamp as text
+    const counted = await db.execute<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM mail_delivery
       WHERE form_id = ${row.formId} AND kind = 'submission' AND status = 'suppressed'
         AND created_at >= ${hourStart.toISOString()}::timestamptz AND created_at < ${hourStart.toISOString()}::timestamptz + interval '1 hour'
-    `) as unknown as { n: number }[];
+    `);
     const count = counted[0]?.n ?? 0;
     if (count === 0) return null; // all erased since
     return { from: cfg.from, ...renderDigestMail({ formName: row.formName, siteName, count, hourStart, adminUrl: formLink(cfg, row.formId) }) };
   }
-  const sub = (await db.select().from(formSubmission).where(eq(formSubmission.submissionId, row.submissionId!)).limit(1))[0];
+  const sub = (await db.select().from(formSubmission).where(eq(formSubmission.submissionId, must(row.submissionId, "a submission mail's submission id"))).limit(1))[0];
   if (!sub) throw new Error("The submission is gone."); // unreachable: the row cascades with it
-  const fields = (sub.fieldSnapshot ?? []) as { name: string; label: string; kind: string }[];
-  const values = (sub.values ?? {}) as Record<string, unknown>;
+  const fields = sub.fieldSnapshot ?? [];
+  const values = sub.values ?? {};
   // Reply-To is visitor input: only exactly one valid address, else none.
   const emailField = fields.find((f) => f.kind === "email");
   const replyTo = emailField ? mailAddress(values[emailField.name]) : null;

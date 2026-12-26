@@ -61,11 +61,13 @@ export function assignArm(experimentId: number | string, visitorKey: string | nu
   if (!visitorKey || total <= 0) return control;
   const bucket = (fnv1a(`${experimentId}:${visitorKey}`) % 10_000) / 10_000;
   let edge = 0;
+  let last = control;
   for (const a of arms) {
     edge += Math.max(0, a.weight) / total;
     if (bucket < edge) return a.key;
+    last = a.key;
   }
-  return arms[arms.length - 1]!.key;
+  return last;
 }
 
 /* ------------------------------- statistics ------------------------------- */
@@ -130,7 +132,7 @@ export function sampleRatioPValue(observed: number[], weights: number[]): number
   if (n === 0 || w <= 0 || observed.length < 2) return 1;
   let chi2 = 0;
   observed.forEach((o, i) => {
-    const e = (n * weights[i]!) / w;
+    const e = (n * (weights[i] ?? 0)) / w;
     if (e > 0) chi2 += ((o - e) * (o - e)) / e;
   });
   // χ² survival function for 1–3 degrees of freedom (2–4 versions), in closed form.
@@ -178,6 +180,14 @@ export interface ExperimentVerdict {
   needed: number | null;
 }
 
+const isSignificant = (r: ArmResult): boolean => r.comparison !== null && r.comparison.pValue < 0.05;
+
+function completeSummary(winner: ArmResult | undefined, results: ArmResult[]): string {
+  if (winner?.comparison) return `Version ${winner.key.toUpperCase()} converts better than A (p = ${winner.comparison.pValue.toFixed(3)}).`;
+  const losersOnly = results.every((r) => !r.comparison || r.comparison.diffHigh < 0 || r.comparison.pValue >= 0.05);
+  return losersOnly && results.some(isSignificant) ? "A converts better than the alternatives." : "No significant difference at the planned sample size.";
+}
+
 /**
  * The verdict an editor (or an agent) reads. Never names a winner before every
  * version has reached the planned sample size: stopping at the first
@@ -217,13 +227,8 @@ export function experimentVerdict(
       results,
     };
   }
-  const winners = results.filter((r) => r.comparison && r.comparison.pValue < 0.05 && r.comparison.diffLow > 0).sort((x, y) => (y.rate ?? 0) - (x.rate ?? 0));
-  const losersOnly = results.every((r) => !r.comparison || r.comparison.diffHigh < 0 || r.comparison.pValue >= 0.05);
-  const leader = winners[0]?.key ?? null;
-  const summary = leader
-    ? `Version ${leader.toUpperCase()} converts better than A (p = ${winners[0]!.comparison!.pValue.toFixed(3)}).`
-    : losersOnly && results.some((r) => r.comparison && r.comparison.pValue < 0.05)
-      ? "A converts better than the alternatives."
-      : "No significant difference at the planned sample size.";
-  return { verdict: { summary, complete: true, leader, srmWarning, needed }, results };
+  const [winner] = results
+    .filter((r) => isSignificant(r) && r.comparison !== null && r.comparison.diffLow > 0)
+    .sort((x, y) => (y.rate ?? 0) - (x.rate ?? 0));
+  return { verdict: { summary: completeSummary(winner, results), complete: true, leader: winner?.key ?? null, srmWarning, needed }, results };
 }

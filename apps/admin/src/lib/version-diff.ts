@@ -1,5 +1,6 @@
 import type { ContentTypeDef } from "@paperboy/shared";
 import type { VersionDetail } from "./api.js";
+import { inputText, isRecord, isString, itemAt } from "./narrow.js";
 
 /**
  * Field-by-field comparison of two content versions, with an inline word diff
@@ -15,11 +16,10 @@ import type { VersionDetail } from "./api.js";
 
 /** Plain text of a TipTap doc: block nodes on their own lines, inline text run together. */
 export function docToText(doc: unknown): string {
-  const node = doc as { text?: string; content?: unknown[] } | null | undefined;
-  if (!node) return "";
-  if (typeof node.text === "string") return node.text;
-  const children = node.content ?? [];
-  const inline = children.some((c) => typeof (c as { text?: unknown } | null)?.text === "string");
+  if (!isRecord(doc)) return "";
+  if (typeof doc.text === "string") return doc.text;
+  const children: unknown[] = Array.isArray(doc.content) ? doc.content : [];
+  const inline = children.some((c) => isRecord(c) && typeof c.text === "string");
   return children.map(docToText).filter(Boolean).join(inline ? "" : "\n");
 }
 
@@ -44,6 +44,23 @@ function deepEq(a: unknown, b: unknown): boolean {
   }
 }
 
+function linkText(value: unknown): string {
+  return isRecord(value) ? [value.text, value.href].filter(Boolean).join(" — ") : "";
+}
+
+function referenceText(value: unknown): string {
+  if (!isRecord(value) || !value.documentId) return "";
+  const type = isString(value.type) ? value.type : "ref";
+  return `${type}:${inputText(value.documentId)}`;
+}
+
+function contentAreaText(value: unknown): string {
+  if (!Array.isArray(value) || value.length === 0) return "";
+  const blocks: unknown[] = value;
+  const types = blocks.map((block) => (isRecord(block) && isString(block.blockType) ? block.blockType : "block")).join(", ");
+  return `${types} (${blocks.length} block${blocks.length === 1 ? "" : "s"})`;
+}
+
 /** Render any field value as comparable plain text (uniform word-diff input). */
 function textOf(fieldType: string, value: unknown): string {
   if (value == null) return "";
@@ -52,22 +69,14 @@ function textOf(fieldType: string, value: unknown): string {
       return docToText(value);
     case "boolean":
       return value ? "Yes" : "No";
-    case "link": {
-      const v = value as { href?: string; text?: string };
-      return [v.text, v.href].filter(Boolean).join(" — ");
-    }
-    case "reference": {
-      const v = value as { documentId?: string; type?: string };
-      return v.documentId ? `${v.type ?? "ref"}:${v.documentId}` : "";
-    }
-    case "contentArea": {
-      if (!Array.isArray(value)) return "";
-      const blocks = value as Array<{ blockType?: string }>;
-      const types = blocks.map((bl) => bl.blockType ?? "block").join(", ");
-      return blocks.length ? `${types} (${blocks.length} block${blocks.length === 1 ? "" : "s"})` : "";
-    }
+    case "link":
+      return linkText(value);
+    case "reference":
+      return referenceText(value);
+    case "contentArea":
+      return contentAreaText(value);
     case "select":
-      if (Array.isArray(value)) return (value as string[]).join(", ");
+      if (Array.isArray(value)) return value.join(", ");
       break;
   }
   return typeof value === "string" ? value : JSON.stringify(value);
@@ -98,9 +107,10 @@ function lcsDiff(a: string[], b: string[]): DiffSegment[] | null {
   if (n * m > DIFF_CELL_CAP) return null;
   const w = m + 1;
   const dp = new Uint32Array((n + 1) * w);
+  const cell = (row: number, column: number): number => itemAt(dp, row * w + column);
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      dp[i * w + j] = a[i] === b[j] ? dp[(i + 1) * w + j + 1]! + 1 : Math.max(dp[(i + 1) * w + j]!, dp[i * w + j + 1]!);
+      dp[i * w + j] = a[i] === b[j] ? cell(i + 1, j + 1) + 1 : Math.max(cell(i + 1, j), cell(i, j + 1));
     }
   }
   const out: DiffSegment[] = [];
@@ -108,19 +118,19 @@ function lcsDiff(a: string[], b: string[]): DiffSegment[] | null {
   let j = 0;
   while (i < n && j < m) {
     if (a[i] === b[j]) {
-      out.push({ t: "eq", s: a[i]! });
+      out.push({ t: "eq", s: itemAt(a, i) });
       i++;
       j++;
-    } else if (dp[(i + 1) * w + j]! >= dp[i * w + j + 1]!) {
-      out.push({ t: "del", s: a[i]! });
+    } else if (cell(i + 1, j) >= cell(i, j + 1)) {
+      out.push({ t: "del", s: itemAt(a, i) });
       i++;
     } else {
-      out.push({ t: "ins", s: b[j]! });
+      out.push({ t: "ins", s: itemAt(b, j) });
       j++;
     }
   }
-  while (i < n) out.push({ t: "del", s: a[i++]! });
-  while (j < m) out.push({ t: "ins", s: b[j++]! });
+  while (i < n) out.push({ t: "del", s: itemAt(a, i++) });
+  while (j < m) out.push({ t: "ins", s: itemAt(b, j++) });
   return out;
 }
 
@@ -144,7 +154,7 @@ export function wordDiff(aText: string, bText: string): DiffSegment[] | null {
   const flush = (): boolean => {
     const pairs = Math.min(dels.length, inss.length);
     for (let k = 0; k < pairs; k++) {
-      const inner = lcsDiff(tokens(dels[k]!), tokens(inss[k]!));
+      const inner = lcsDiff(tokens(itemAt(dels, k)), tokens(itemAt(inss, k)));
       if (!inner) return false;
       out.push(...inner);
     }

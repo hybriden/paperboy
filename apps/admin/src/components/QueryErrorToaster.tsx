@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isString } from "../lib/narrow.js";
 import { useToast } from "./ui/toast.js";
 
 /** DOM event the query cache in main.tsx dispatches for every failed query
@@ -17,7 +18,8 @@ export function QueryErrorToaster() {
 
   useEffect(() => {
     const onError = (e: Event) => {
-      const message = String((e as CustomEvent).detail ?? "Request failed");
+      const detail: unknown = e instanceof CustomEvent ? e.detail : null;
+      const message = isString(detail) ? detail : "Request failed";
       const now = Date.now();
       const last = lastRef.current;
       if (last.message === message && now - last.at < COALESCE_MS) return;

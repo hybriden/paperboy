@@ -113,7 +113,7 @@ beforeAll(async () => {
     payload: { type: "Form", locale: "en", name: "Contact us" },
   });
   if (created.statusCode >= 400) throw new Error(`create form: ${created.statusCode} ${created.body}`);
-  formId = (created.json() as { documentId: string }).documentId;
+  formId = created.json<{ documentId: string }>().documentId;
 
   const updated = await s.app.inject({
     method: "PUT",
@@ -152,7 +152,7 @@ describe("the form definition reaches the frontend as a schema", () => {
       headers: { authorization: `Bearer ${PUBLIC_KEY}` },
     });
     expect(res.statusCode).toBe(200);
-    const body = res.json() as { form?: { fields: { name: string; kind: string; required: boolean }[]; submitLabel: string; honeypotField: string } };
+    const body = res.json<{ form?: { fields: { name: string; kind: string; required: boolean }[]; submitLabel: string; honeypotField: string } }>();
     expect(body.form).toBeTruthy();
     expect(body.form!.submitLabel).toBe("Send message");
     // The honeypot's NAME is public on purpose: the frontend has to render it.
@@ -171,7 +171,7 @@ describe("the form definition reaches the frontend as a schema", () => {
       url: `/api/v1/delivery/content/${formId}`,
       headers: { authorization: `Bearer ${PUBLIC_KEY}` },
     });
-    const body = res.json() as { data: Record<string, unknown>; fieldTypes: Record<string, string> };
+    const body = res.json<{ data: Record<string, unknown>; fieldTypes: Record<string, string> }>();
     for (const secret of ["retentionDays", "captureMetadata", "notifyWebhooks", "notifyEmail"]) {
       expect(body.data[secret], secret).toBeUndefined();
       expect(body.fieldTypes[secret], secret).toBeUndefined();
@@ -199,7 +199,7 @@ describe("accepting a submission", () => {
       url: `/api/v1/manage/forms/submissions?formId=${formId}`,
       headers: { cookie: admin.cookie },
     });
-    const items = (list.json() as { items: { values: Record<string, unknown> }[] }).items;
+    const items = list.json<{ items: { values: Record<string, unknown> }[] }>().items;
     const stored = items.find((i) => i.values.email === "grace@example.com");
     expect(stored?.values.fullName).toBe("Grace"); // trimmed
     expect(stored?.values.consent).toBe(true); // "on" → true
@@ -211,7 +211,7 @@ describe("accepting a submission", () => {
       url: `/api/v1/manage/forms/submissions?formId=${formId}`,
       headers: { cookie: admin.cookie },
     });
-    const first = (list.json() as { items: { fieldSnapshot: { name: string; label: string }[] }[] }).items[0];
+    const first = list.json<{ items: { fieldSnapshot: { name: string; label: string }[] }[] }>().items[0];
     const consent = first.fieldSnapshot.find((f) => f.name === "consent");
     // The consent WORDING is the evidence — it must survive a later edit.
     expect(consent?.label).toContain("stored so you can reply");
@@ -223,7 +223,7 @@ describe("accepting a submission", () => {
       url: `/api/v1/manage/forms/submissions?formId=${formId}`,
       headers: { cookie: admin.cookie },
     });
-    const first = (list.json() as { items: { createdAt: string; expiresAt: string | null }[] }).items[0];
+    const first = list.json<{ items: { createdAt: string; expiresAt: string | null }[] }>().items[0];
     expect(first.expiresAt).toBeTruthy();
     const days = (Date.parse(first.expiresAt!) - Date.parse(first.createdAt)) / 86_400_000;
     expect(Math.round(days)).toBe(30);
@@ -235,7 +235,7 @@ describe("accepting a submission", () => {
       url: `/api/v1/manage/forms/submissions?formId=${formId}`,
       headers: { cookie: admin.cookie },
     });
-    for (const row of (list.json() as { items: { meta: Record<string, unknown> }[] }).items) {
+    for (const row of list.json<{ items: { meta: Record<string, unknown> }[] }>().items) {
       expect(row.meta).toEqual({});
     }
   });
@@ -374,7 +374,7 @@ describe("the trust boundary", () => {
       headers: authHeaders(admin),
       payload: { type: "Form", locale: "en", name: "Draft only" },
     });
-    const draftId = (created.json() as { documentId: string }).documentId;
+    const draftId = created.json<{ documentId: string }>().documentId;
     const res = await submit(good({}), { id: draftId });
     expect(res.statusCode).toBe(404);
   });
@@ -388,7 +388,7 @@ describe("the trust boundary", () => {
       headers: authHeaders(admin),
       payload: { type: "Form", locale: "en", name: "Expired form" },
     });
-    const expiredId = (created.json() as { documentId: string }).documentId;
+    const expiredId = created.json<{ documentId: string }>().documentId;
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${expiredId}?locale=en`,
@@ -425,7 +425,7 @@ describe("two fields, one key", () => {
       headers: authHeaders(admin),
       payload: { type: "Form", locale: "en", name },
     });
-    const id = (created.json() as { documentId: string }).documentId;
+    const id = created.json<{ documentId: string }>().documentId;
     const saved = await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${id}?locale=en`,
@@ -480,7 +480,7 @@ describe("two fields, one key", () => {
       headers: authHeaders(admin),
       payload: { type: "Form", locale: "en", name: "Static twice" },
     });
-    const id = (created.json() as { documentId: string }).documentId;
+    const id = created.json<{ documentId: string }>().documentId;
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${id}?locale=en`,
@@ -562,7 +562,7 @@ describe("management access", () => {
       payload: { email: "ERASE@example.com" }, // case-insensitive
     });
     expect(res.statusCode).toBe(200);
-    expect((res.json() as { deleted: number }).deleted).toBeGreaterThanOrEqual(2);
+    expect(res.json<{ deleted: number }>().deleted).toBeGreaterThanOrEqual(2);
     const after = await s.app.inject({
       method: "GET",
       url: `/api/v1/manage/forms/submissions?formId=${formId}&limit=200`,
@@ -624,7 +624,7 @@ describe("management access", () => {
       headers: { cookie: admin.cookie },
     });
     expect(res.statusCode).toBe(200);
-    const rows = res.json() as { formId: string; submissions: number }[];
+    const rows = res.json<{ formId: string; submissions: number }[]>();
     expect(rows.find((r) => r.formId === formId)?.submissions).toBeGreaterThan(0);
   });
 });
@@ -653,7 +653,7 @@ async function countSubmissions(): Promise<number> {
     url: `/api/v1/manage/forms/submissions?formId=${formId}&limit=1`,
     headers: { cookie: admin.cookie },
   });
-  return (res.json() as { total: number }).total;
+  return res.json<{ total: number }>().total;
 }
 
 describe("the enforced definition cannot be chosen by the caller", () => {
@@ -675,7 +675,7 @@ describe("the enforced definition cannot be chosen by the caller", () => {
       headers: authHeaders(admin),
       payload: { type: "Form", locale: "en", name: "Locale hardening" },
     });
-    hardenedId = (created.json() as { documentId: string }).documentId;
+    hardenedId = created.json<{ documentId: string }>().documentId;
 
     // en: the real policy — a Turnstile challenge and a 5-day retention.
     await s.app.inject({
@@ -771,7 +771,7 @@ describe("blank optional answers", () => {
       url: `/api/v1/manage/forms/submissions?formId=${formId}`,
       headers: { cookie: admin.cookie },
     });
-    const items = (list.json() as { items: { values: Record<string, unknown> }[] }).items;
+    const items = list.json<{ items: { values: Record<string, unknown> }[] }>().items;
     const stored = items.find((i) => i.values.fullName === "Blank Optionals")?.values;
     expect(stored, "the submission should have been stored").toBeTruthy();
     // A skipped optional field is unanswered, not answered with "": an empty
