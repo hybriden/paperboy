@@ -194,11 +194,10 @@ export async function applyContentTypeUpdate(
 
 export function deliveryFlagDelta(prev: ContentTypeDef, next: ContentTypeDef): Record<string, string> {
   const prevMap = new Map(prev.fields.map((f) => [f.name, f.delivery]));
-  const delta: Record<string, string> = {};
+  const delta = new Map<string, string>();
   for (const f of next.fields) {
     const before = prevMap.get(f.name);
-    if (before && before !== f.delivery) delta[f.name] = `${before}→${f.delivery}`;
-    else if (!before) delta[f.name] = `new:${f.delivery}`;
+    if (before !== f.delivery) delta.set(f.name, before ? `${before}→${f.delivery}` : `new:${f.delivery}`);
   }
-  return delta;
+  return Object.fromEntries(delta);
 }

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Suite, authHeaders, login, setupApi } from "./helpers.js";
+import { hostOf } from "./request-host.js";
 
 describe("AI routes — no provider key", () => {
   let s: Suite;
@@ -85,7 +86,7 @@ describe("AI routes — no provider key", () => {
     s.app.aiEnv.ANTHROPIC_API_KEY = "sk-test";
     let modelCalls = 0;
     globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (String(url instanceof Request ? url.url : url).includes("api.anthropic.com")) {
+      if (hostOf(url) === "api.anthropic.com") {
         modelCalls++;
         return new Response(JSON.stringify({ content: [{ type: "text", text: "never" }] }), { status: 200, headers: { "content-type": "application/json" } });
       }
