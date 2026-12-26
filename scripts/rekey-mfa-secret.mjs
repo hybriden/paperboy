@@ -41,6 +41,11 @@ const encryptWith = (secret, plain, purpose) => {
 
 const rekey = (cipher, purpose) => encryptWith(NEW_MFA_SECRET, decryptWith(OLD_MFA_SECRET, cipher, purpose), purpose);
 
+const CIPHER_SETTINGS = [
+  { key: "aiApiKey", purpose: "ai.key" },
+  { key: "mailSecret", purpose: "mail.secret" },
+];
+
 const sql = postgres(DATABASE_URL, { max: 1 });
 
 try {
@@ -52,14 +57,11 @@ try {
     plan.push({ kind: "user", id: u.id, what: `users.totp_secret (${u.email})`, next: rekey(u.totp_secret, "totp") });
   }
 
-  const ai = await sql`SELECT value FROM site_setting WHERE key = 'aiApiKey'`;
-  if (ai[0]?.value?.cipher) {
-    plan.push({
-      kind: "setting",
-      key: "aiApiKey",
-      what: "site_setting.aiApiKey",
-      next: { ...ai[0].value, cipher: rekey(ai[0].value.cipher, "ai.key") },
-    });
+  for (const { key, purpose } of CIPHER_SETTINGS) {
+    const [row] = await sql`SELECT value FROM site_setting WHERE key = ${key}`;
+    if (row?.value?.cipher) {
+      plan.push({ kind: "cipher", key, purpose, what: `site_setting.${key}`, next: { ...row.value, cipher: rekey(row.value.cipher, purpose) } });
+    }
   }
 
   const stock = await sql`SELECT value FROM site_setting WHERE key = 'stockImageProvider'`;
@@ -100,9 +102,9 @@ try {
     if (p.kind === "user") {
       const [row] = await sql`SELECT totp_secret FROM users WHERE id = ${p.id}`;
       decryptWith(NEW_MFA_SECRET, row.totp_secret, "totp");
-    } else if (p.key === "aiApiKey") {
-      const [row] = await sql`SELECT value FROM site_setting WHERE key = 'aiApiKey'`;
-      decryptWith(NEW_MFA_SECRET, row.value.cipher, "ai.key");
+    } else if (p.kind === "cipher") {
+      const [row] = await sql`SELECT value FROM site_setting WHERE key = ${p.key}`;
+      decryptWith(NEW_MFA_SECRET, row.value.cipher, p.purpose);
     } else {
       const [row] = await sql`SELECT value FROM site_setting WHERE key = 'stockImageProvider'`;
       decryptWith(NEW_MFA_SECRET, row.value.apiKey.cipher, "stock.key");
