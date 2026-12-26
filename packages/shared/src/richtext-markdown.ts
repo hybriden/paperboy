@@ -50,7 +50,7 @@ function headingText(node: RichTextNode, md: boolean): string {
   if (!md) return text;
   const level = Number(attr(node, "level"));
   const lvl = Math.min(Math.max(Number.isFinite(level) ? level : 2, 1), 6);
-  return `${"#".repeat(lvl)} ${text}`;
+  return `${"######".slice(0, lvl)} ${text}`;
 }
 
 function listText(node: RichTextNode, md: boolean): string {
@@ -146,13 +146,13 @@ export const MD_PATTERNS = {
   blockStart: /^(#{1,6}\s|```|>\s?|\s*[-*+]\s+|\s*\d+\.\s+)/,
   whitespace: /\s+/g,
   thematicBreak: /^(?:-{3,}|\*{3,}|_{3,})$/,
-  heading: /^(#{1,6})\s+(.*)$/,
+  heading: /^(#{1,6})\s+(\S.*|)$/,
   quote: /^>\s?/,
   bullet: /^\s*[-*+]\s+/,
   ordered: /^\s*\d+\.\s+/,
   // Why: Without the word boundaries around underscores, snake_case_name loses its underscores and turns italic.
-  inline: /(`[^`]+`)|(\[[^\]]+\]\([^)\s]+\))|(\*\*[^*]+\*\*|(?<!\w)__[^_]+__(?!\w))|(\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))/,
-  link: /\[([^\]]+)\]\(([^)\s]+)\)/,
+  inline: /(`[^`]+`)|(\[[^[\]]+\]\([^)\s]{1,2048}\))|(\*\*[^*]+\*\*|(?<!\w)__[^_]+__(?!\w))|(\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))/,
+  link: /^\[([^[\]]+)\]\(([^)\s]+)\)$/,
   boldOpen: /^(\*\*|__)/,
   boldClose: /(\*\*|__)$/,
   italicOpen: /^[*_]/,
