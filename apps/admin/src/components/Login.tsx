@@ -113,18 +113,15 @@ export function Login({ onLogin }: { onLogin: (u: SessionUser) => void }) {
 
         <div className="animate-slide-up">
           <div className="mb-4 border-t border-chrome-border pt-5 text-[11px] uppercase tracking-[0.3em] text-chrome-fg/65">
-            The editor’s desk
+            Content management
           </div>
           <h1 className="font-display text-6xl font-semibold leading-[0.95] tracking-[-0.02em] lg:text-7xl">
             Paperboy
           </h1>
-          <p className="mt-5 max-w-sm border-t border-chrome-border pt-5 font-display text-lg leading-snug text-chrome-fg/80">
-            All the content that’s fit to publish.
-          </p>
         </div>
 
         <div className="text-[11px] uppercase tracking-[0.22em] text-chrome-fg/65">
-          Headless CMS · Newsroom edition
+          Headless CMS
         </div>
       </aside>
 
