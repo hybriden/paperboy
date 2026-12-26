@@ -67,7 +67,7 @@ describe("documented quickstart produces a bootable configuration", () => {
     for (const key of ["SESSION_SECRET", "CSRF_SECRET", "MFA_SECRET", "PREVIEW_SECRET"]) {
       expect(generated[key], `${key} missing from generated .env`).toBeTruthy();
       expect(generated[key]).not.toMatch(/change-me|please-override/i);
-      expect(generated[key]!.length).toBeGreaterThanOrEqual(16);
+      expect(generated[key].length).toBeGreaterThanOrEqual(16);
     }
   });
 
@@ -81,8 +81,8 @@ describe("documented quickstart produces a bootable configuration", () => {
         MFA_SECRET: generated.MFA_SECRET,
         // The generated .env targets localhost, where a Secure cookie would be
         // dropped — so it opts into the documented insecure-cookie escape hatch.
-        COOKIE_SECURE: generated.COOKIE_SECURE as "false",
-        ALLOW_INSECURE_COOKIES: generated.ALLOW_INSECURE_COOKIES as "true",
+        COOKIE_SECURE: generated.COOKIE_SECURE,
+        ALLOW_INSECURE_COOKIES: generated.ALLOW_INSECURE_COOKIES,
       }),
     ).not.toThrow();
   });

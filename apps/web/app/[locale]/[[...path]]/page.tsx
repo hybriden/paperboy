@@ -140,7 +140,7 @@ export default async function ContentPage({
   // the content model, never from the URL or from this file.
   let posts: Awaited<ReturnType<typeof fetchList>> | undefined;
   if (content && content.type === "ListPage") {
-    const cfg = content.data as Record<string, unknown>;
+    const cfg = content.data;
     const listedType = typeof cfg.listedType === "string" && cfg.listedType ? cfg.listedType : "BlogPost";
     const pageSize = typeof cfg.pageSize === "number" && cfg.pageSize > 0 ? cfg.pageSize : 20;
     posts = (await fetchList(listedType, locale, preview, content.documentId)).slice(0, pageSize);

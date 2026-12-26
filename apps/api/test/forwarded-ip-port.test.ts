@@ -20,7 +20,7 @@ describe("a forwarded address with a port is the address", () => {
     });
     expect(res.statusCode).toBe(401);
     const rows = (await sql`select ip from audit_log where action = 'auth.login_failed' order by id desc limit 1`) as Array<{ ip: string }>;
-    return rows[0]!.ip;
+    return rows[0].ip;
   };
 
   beforeAll(async () => {

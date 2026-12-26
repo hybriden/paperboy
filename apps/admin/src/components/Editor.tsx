@@ -548,7 +548,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
         return;
       }
       const inline = applyFieldErrors(e);
-      toast.error("Couldn’t save", inline ? "Some fields need attention — see the highlighted fields." : (e as Error).message);
+      toast.error("Couldn’t save", inline ? "Some fields need attention — see the highlighted fields." : (e).message);
     },
   });
 
@@ -635,7 +635,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
     },
     onError: (e) => {
       const inline = applyFieldErrors(e);
-      toast.error("Publish failed", inline ? "Some fields need attention — see the highlighted fields." : (e as Error).message);
+      toast.error("Publish failed", inline ? "Some fields need attention — see the highlighted fields." : (e).message);
     },
   });
 
@@ -651,7 +651,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
       void qc.invalidateQueries({ queryKey: ["pages"] }); // …and re-badges every teaser pointing here
       toast.success("Unpublished", `Removed from the public delivery API.`);
     },
-    onError: (e) => toast.error("Couldn’t unpublish", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t unpublish", (e).message),
   });
 
   const discard = useMutation({
@@ -668,7 +668,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success("Draft discarded");
     },
-    onError: (e) => toast.error("Couldn’t discard draft", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t discard draft", (e).message),
   });
 
   const canDelete = user.permissions.includes("content.delete");
@@ -682,7 +682,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
       toast.success("Duplicated", `Created “${created.name}”.`);
       void navigate(editPath(created.documentId, locale));
     },
-    onError: (e) => toast.error("Couldn’t duplicate", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t duplicate", (e).message),
   });
 
   // Human approval of an agent-written draft (clears the needs-review flag).
@@ -696,7 +696,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
       void qc.invalidateQueries({ queryKey: ["dashboard"] }); // approval clears needs-review → dashboard review count
       toast.success("Draft approved", "The agent-written draft is marked as reviewed.");
     },
-    onError: (e) => toast.error("Couldn’t approve", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t approve", (e).message),
   });
 
   const trash = useMutation({
@@ -708,7 +708,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
       toast.success("Moved to trash", "Restore it from Trash in the side bar.");
       void navigate("/edit");
     },
-    onError: (e) => toast.error("Couldn’t delete", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
 
   // ----- AI editorial assistant (SEO meta generation from the page content) -----
@@ -746,7 +746,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
       if (r.provider === "fallback") toast.success("Draft suggestion added", AI_OFF_HINT);
       else toast.success("Suggestion applied");
     },
-    onError: (e) => toast.error("Writing assistant failed", (e as Error).message),
+    onError: (e) => toast.error("Writing assistant failed", (e).message),
   });
   async function aiSeoBoth() {
     if (hasField("metaTitle")) await ai.mutateAsync({ task: "meta_title", field: "metaTitle" });
@@ -825,7 +825,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
           : "Review the AI translation, then publish.",
       );
     },
-    onError: (e) => toast.error("Couldn’t translate", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t translate", (e).message),
   });
 
   // Field types that get an anchored on-page overlay in edit mode; structural
@@ -2047,7 +2047,7 @@ export function Editor({ documentId, locale, setLocale, locales, types, user, on
                 const targetField = blockScope.def.name;
                 if (blockScope.path) {
                   patch((prev) => {
-                    const nextData = updateBlockAtPath(prev.data, blockScope.path!, (x) => ({
+                    const nextData = updateBlockAtPath(prev.data, blockScope.path, (x) => ({
                       ...x,
                       inline: { ...x.inline, [targetField]: v },
                     }));
@@ -2330,7 +2330,7 @@ function VersionsDialog({
       onRestored(updated);
       onOpenChange(false);
     },
-    onError: (e) => toast.error("Couldn’t restore", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t restore", (e).message),
   });
   const rows = useMemo(() => versions.data ?? [], [versions.data]);
 
@@ -2377,8 +2377,8 @@ function VersionsDialog({
             documentId={documentId}
             locale={locale}
             type={type}
-            aId={selA!}
-            bId={selB!}
+            aId={selA}
+            bId={selB}
             onBack={() => setComparing(false)}
           />
         ) : (
@@ -2499,7 +2499,7 @@ function ScheduleDialog({
       onDone(updated);
       onOpenChange(false);
     },
-    onError: (e) => toast.error("Couldn’t update schedule", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t update schedule", (e).message),
   });
 
   return (

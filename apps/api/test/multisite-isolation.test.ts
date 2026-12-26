@@ -31,7 +31,7 @@ describe("multisite phase 2 — authz isolation across sites", () => {
   beforeAll(async () => {
     s = await setupApi();
     const adminRows = (await raw.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test' LIMIT 1`) as Array<{ id: string }>;
-    const adminId = adminRows[0]!.id;
+    const adminId = adminRows[0].id;
 
     ctxA = await getAccessContext(s.app.db, adminId); // Default site
     const siteB = await createSite(s.app.db, ctxA, { slug: "brand-b", name: "Brand B", defaultLocale: "en" });

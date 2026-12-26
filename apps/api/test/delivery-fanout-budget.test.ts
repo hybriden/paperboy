@@ -35,8 +35,8 @@ describe("delivery resolve graph has a per-request node budget", () => {
     expect(res.statusCode).toBe(200);
     const area = res.json().data.mainArea as Array<{ content?: { data?: unknown; documentId?: string } }>;
     expect(area.length).toBe(600);
-    expect(area[0]!.content?.data).toBeDefined(); // early blocks fully resolved
-    expect(area[599]!.content?.data).toBeUndefined(); // past the budget → shallow
-    expect(area[599]!.content?.documentId).toBeTruthy(); // still a usable ref
+    expect(area[0].content?.data).toBeDefined(); // early blocks fully resolved
+    expect(area[599].content?.data).toBeUndefined(); // past the budget → shallow
+    expect(area[599].content?.documentId).toBeTruthy(); // still a usable ref
   });
 });

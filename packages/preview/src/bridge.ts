@@ -237,7 +237,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
       field: el.getAttribute(ATTR.field) ?? checkAreaValue(el),
       blockIndex: isArea ? null : (bi != null ? Number(bi) : null),
       blockType: isArea ? null : (blockEl?.getAttribute(ATTR.blockType) ?? null),
-      rect: { x: r.x, y: r.y, w: r.width, h: r.height } as Rect,
+      rect: { x: r.x, y: r.y, w: r.width, h: r.height },
       ...(path ? { path } : {}),
     };
   };
@@ -512,7 +512,7 @@ export function initPreviewBridge(options: PreviewBridgeOptions = {}): () => voi
     post({
       type: "paperboy:add-block",
       field: checkAreaValue(hoveredArea),
-      rect: { x: r.x, y: r.y, w: r.width, h: anchorHeight } as Rect,
+      rect: { x: r.x, y: r.y, w: r.width, h: anchorHeight },
       ...(addBlockIndex != null ? { index: addBlockIndex } : {}),
       ...(path ? { path } : {}),
     });

@@ -103,7 +103,7 @@ export function FormSubmissions({ formId, canManage }: { formId: string; canMana
       toast.success("Submission deleted", "The answers are gone for good.");
       refresh();
     },
-    onError: (e) => toast.error("Couldn’t delete the submission", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete the submission", (e).message),
   });
 
   const erase = useMutation({
@@ -117,7 +117,7 @@ export function FormSubmissions({ formId, canManage }: { formId: string; canMana
       );
       refresh();
     },
-    onError: (e) => toast.error("Couldn’t erase the submissions", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t erase the submissions", (e).message),
   });
 
   const exportCsv = useMutation({
@@ -130,7 +130,7 @@ export function FormSubmissions({ formId, canManage }: { formId: string; canMana
       a.click();
       URL.revokeObjectURL(url);
     },
-    onError: (e) => toast.error("Couldn’t export", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t export", (e).message),
   });
 
   if (list.isError) return <SubmissionsLoadError error={list.error} subject="form" />;

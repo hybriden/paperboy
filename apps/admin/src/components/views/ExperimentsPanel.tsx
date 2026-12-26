@@ -92,7 +92,7 @@ function PrivacySettings() {
       qc.setQueryData(["experiment-settings"], next);
       toast.success("Experiment settings saved");
     },
-    onError: (e) => toast.error("Couldn’t save", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save", (e).message),
   });
   if (!s) return null;
   return (

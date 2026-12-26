@@ -29,8 +29,8 @@ export async function getSetting<T>(db: Database, key: string): Promise<T | null
 export async function putSetting(db: Database, key: string, value: unknown): Promise<void> {
   await db
     .insert(siteSetting)
-    .values({ key, value: value as object, updatedAt: new Date() })
-    .onConflictDoUpdate({ target: siteSetting.key, set: { value: value as object, updatedAt: new Date() } });
+    .values({ key, value: value, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: siteSetting.key, set: { value: value, updatedAt: new Date() } });
 }
 
 /** The documentId of the page served at "/" for a site (or null if unset). */

@@ -780,7 +780,7 @@ export async function importRedirects(db: Database, ctx: AccessContext, csv: str
       results.push({ line, source, target: targetRaw, action });
       if (opts.dryRun || action === "unchanged") {
         // Later rows in the same file see this one, as they would after a real import.
-        if (!existing) rules.push({ ...values, id: -line, siteId: ctx.siteId, origin: "import", hits: 0, lastHitAt: null, createdBy: null, createdAt: new Date(), updatedAt: new Date() } as RedirectRow);
+        if (!existing) rules.push({ ...values, id: -line, siteId: ctx.siteId, origin: "import", hits: 0, lastHitAt: null, createdBy: null, createdAt: new Date(), updatedAt: new Date() });
         continue;
       }
       if (existing) {

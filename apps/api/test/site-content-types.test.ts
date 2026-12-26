@@ -41,7 +41,7 @@ describe("site-bound content types", () => {
 
   it("existing types are shared: every site lists them, as before", async () => {
     const shared = (await raw.sql`SELECT count(*)::int AS n FROM content_type WHERE site_id IS NULL AND name NOT IN ('AreaPage')`) as Array<{ n: number }>;
-    expect(shared[0]!.n).toBeGreaterThan(5);
+    expect(shared[0].n).toBeGreaterThan(5);
     const def = await typeNames("site_default");
     const movies = await typeNames(bId);
     expect(def).toContain("AreaPage");
@@ -58,7 +58,7 @@ describe("site-bound content types", () => {
     expect(other.statusCode).toBe(404);
     // The scope lives in its column, not in the stored definition.
     const stored = (await raw.sql`SELECT definition ? 'siteId' AS has FROM content_type WHERE name = 'MovieReview'`) as Array<{ has: boolean }>;
-    expect(stored[0]!.has).toBe(false);
+    expect(stored[0].has).toBe(false);
   });
 
   it("content of another site's type is refused; in its own site it is created", async () => {

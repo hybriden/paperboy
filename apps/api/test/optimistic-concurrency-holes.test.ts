@@ -87,7 +87,7 @@ describe("revision is enforced on every draft-writing path", () => {
     });
     expect(versions.statusCode, versions.body).toBe(200);
     const list = versions.json() as { id: number; versionNumber: number }[];
-    const target = [...list].sort((x, y) => x.versionNumber - y.versionNumber)[0]!;
+    const target = [...list].sort((x, y) => x.versionNumber - y.versionNumber)[0];
     const restored = await s.app.inject({
       method: "POST",
       url: `/api/v1/manage/content/${id}/versions/${target.id}/restore?locale=en`,

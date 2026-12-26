@@ -41,7 +41,7 @@ describe("POST /manage/content with initial data", () => {
     const audit = await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?documentId=${res.json().documentId}`, headers: { cookie: admin.cookie } });
     const rows = audit.json() as Array<{ action: string; detail?: { withData?: boolean } }>;
     expect(rows.map((a) => a.action)).toEqual(["content.create"]);
-    expect(rows[0]!.detail?.withData).toBe(true);
+    expect(rows[0].detail?.withData).toBe(true);
   });
 
   it("refuses invalid data exactly like PUT would (a URL in an image field → 422 naming the field)", async () => {

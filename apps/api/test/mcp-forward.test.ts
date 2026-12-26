@@ -71,7 +71,7 @@ describe("/mcp forwarding", () => {
     expect(res.headers.get("mcp-session-id")).toBe("sess-1");
     expect(await res.json()).toEqual({ echoed: rpc });
     expect(seen).toHaveLength(1);
-    const got = seen[0]!;
+    const got = seen[0];
     expect(got.method).toBe("POST");
     expect(got.url).toBe("/mcp?x=1");
     expect(got.body).toBe(rpc);

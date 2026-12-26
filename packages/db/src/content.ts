@@ -512,7 +512,7 @@ async function variantStatesBatch(
       ...(withLive
         ? {
             live: r.hasPublished
-              ? { publishedAt: asDate(r.livePublishedAt), firstPublishedAt: asDate(r.liveFirstPublishedAt), data: (r.liveData ?? {}) as Record<string, unknown> }
+              ? { publishedAt: asDate(r.livePublishedAt), firstPublishedAt: asDate(r.liveFirstPublishedAt), data: (r.liveData ?? {}) }
               : null,
           }
         : {}),
@@ -1488,7 +1488,7 @@ function assertPlacement(
     // placement guard sends to create it (2026-06-07 incident).
     if (f.optionsFromContentTypes) {
       for (const val of (Array.isArray(v) ? v : [v]).filter((x) => typeof x === "string")) {
-        if (!reg.installed.includes(val as string)) {
+        if (!reg.installed.includes(val)) {
           throw Errors.validation(
             `Field "${f.name}" must be an installed content type, but "${String(val)}" does not exist. ` +
               `Available: ${reg.installed.join(", ")}. (Create that content type first, or pick one of these.)`,
@@ -2255,7 +2255,7 @@ function branchLanguageMismatch(
   }
   const detected = detectContentLanguage(parts.join("\n\n"));
   if (detected === "unknown" || expected === "unknown" || detected === expected) return null;
-  return { detected: detected as "en" | "nb", expected: expected as "en" | "nb" };
+  return { detected: detected, expected: expected };
 }
 
 /**

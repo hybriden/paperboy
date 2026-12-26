@@ -98,7 +98,7 @@ describe("globals are per-site singletons", () => {
       .from(contentItem)
       .where(and(eq(contentItem.type, "SiteSettings"), eq(contentItem.siteId, "site_default"), isNull(contentItem.deletedAt)))
       .limit(1);
-    return rows[0]!.documentId;
+    return rows[0].documentId;
   };
 
   it("refuses to DUPLICATE a global — the copy would be a second singleton (409)", async () => {

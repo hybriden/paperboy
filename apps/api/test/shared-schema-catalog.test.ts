@@ -114,8 +114,8 @@ describe("normalizeSchemaFields: the AI schema_fields reply contract", () => {
   it("validated AI suggestions resolve through the same gap machinery as the catalog", () => {
     const suggestions = JSON.parse(normalizeSchemaFields(valid));
     const gaps = resolveSchemaSuggestions(suggestions, [f("datePosted", "datetime")]);
-    expect(gaps[0]!.coveredBy).toBeNull();
-    expect(gaps[0]!.tagField).toBe("datePosted"); // tags the existing field instead of duplicating
+    expect(gaps[0].coveredBy).toBeNull();
+    expect(gaps[0].tagField).toBe("datePosted"); // tags the existing field instead of duplicating
   });
 });
 

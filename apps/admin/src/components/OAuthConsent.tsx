@@ -70,7 +70,7 @@ export function OAuthConsent() {
 
         {request.isError && (
           <p role="alert" className="rounded-(--radius) border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
-            This connection request can't be used: {(request.error as Error).message}
+            This connection request can't be used: {(request.error).message}
           </p>
         )}
 

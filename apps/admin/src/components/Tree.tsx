@@ -169,7 +169,7 @@ export function Tree({ selectedId, onSelect, canCreate, canDelete, types, locale
     },
     onError: (e) => {
       void qc.invalidateQueries({ queryKey: ["tree"] });
-      toast.error("Couldn’t move", (e as Error).message);
+      toast.error("Couldn’t move", (e).message);
     },
   });
 
@@ -421,7 +421,7 @@ function Row(props: LevelProps & { node: TreeNode }) {
       toast.success("Duplicated", `Created “${created.name}”.`);
       onSelect(created.documentId);
     },
-    onError: (e) => toast.error("Couldn’t duplicate", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t duplicate", (e).message),
   });
   const trash = useMutation({
     mutationFn: () => api.trash(node.documentId),
@@ -432,7 +432,7 @@ function Row(props: LevelProps & { node: TreeNode }) {
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success("Moved to trash", "Restore it from Trash in the side bar.");
     },
-    onError: (e) => toast.error("Couldn’t delete", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
   // Delete just THIS language variant (not the whole document). Confirmed —
   // it's permanent and not recoverable from Trash. Used to re-translate: delete
@@ -450,7 +450,7 @@ function Row(props: LevelProps & { node: TreeNode }) {
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success(`Deleted ${locale.toUpperCase()} version`, `“${node.name}” keeps its other languages.`);
     },
-    onError: (e) => toast.error("Couldn’t delete version", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete version", (e).message),
   });
   const setStart = useMutation({
     mutationFn: (id: string | null) => api.setStartPage(id),
@@ -458,7 +458,7 @@ function Row(props: LevelProps & { node: TreeNode }) {
       void qc.invalidateQueries({ queryKey: ["site"] });
       toast.success(id ? "Start page set" : "Start page cleared", id ? `“${node.name}” is now served at /` : undefined);
     },
-    onError: (e) => toast.error("Couldn’t set start page", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t set start page", (e).message),
   });
   const isStartPage = props.startPageId === node.documentId;
   const isOpen = expanded.has(node.documentId);
@@ -716,7 +716,7 @@ function MoveDialog({ node, onClose }: { node: { documentId: string; name: strin
       toast.success("Page moved", node.name);
       onClose();
     },
-    onError: (e) => toast.error("Couldn’t move", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t move", (e).message),
   });
 
   return (
@@ -778,7 +778,7 @@ function SortChildrenDialog({ node, onClose }: { node: { documentId: string; nam
       toast.success("Child order updated", rule === "manual" ? "Back to manual drag & drop order." : `Children now sort by ${rule}.`);
       onClose();
     },
-    onError: (e) => toast.error("Couldn’t set child order", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t set child order", (e).message),
   });
 
   return (
@@ -881,7 +881,7 @@ function CreateDialog(props: {
         <TypePicker id="ctype" label="Content type" types={props.types} value={type} onChange={setChosenType} />
         <label className="field-label" htmlFor="cname">Name</label>
         <input ref={nameRef} id="cname" aria-label="Name" className="field-input mb-4" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. About us" />
-        {create.isError && <p role="alert" className="mb-3 text-sm text-danger">{(create.error as Error).message}</p>}
+        {create.isError && <p role="alert" className="mb-3 text-sm text-danger">{(create.error).message}</p>}
         <div className="flex justify-end gap-2">
           <button className="btn-ghost" onClick={props.onClose}>Cancel</button>
           <button className="btn-primary" disabled={!name || !type || create.isPending} onClick={() => create.mutate()}>

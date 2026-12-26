@@ -47,7 +47,7 @@ describe("account lockout", () => {
     expect(unlocked.statusCode, unlocked.body).toBe(200);
     expect((await attempt(PASSWORD)).statusCode).toBe(200);
     const [row] = (await sql`select count(*)::int as n from audit_log where action = 'user.unlock'`) as Array<{ n: number }>;
-    expect(row!.n).toBe(1);
+    expect(row.n).toBe(1);
   });
 
   it("only an Admin can", async () => {

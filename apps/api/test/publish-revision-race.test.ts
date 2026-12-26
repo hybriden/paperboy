@@ -41,12 +41,12 @@ describe("publish promotes the draft it checked, not a later one", () => {
     const [live] = (await sql`select id from content_version where document_id = ${id} and is_current_published`) as Array<{ id: number }>;
     let publish: Awaited<ReturnType<typeof s.app.inject>> | undefined;
     await sql.begin(async (tx) => {
-      await tx`select id from content_version where id = ${live!.id} for update`;
+      await tx`select id from content_version where id = ${live.id} for update`;
       const pending = s.app.inject({ method: "POST", url: `/api/v1/manage/content/${id}/publish?locale=en`, headers: authHeaders(ed) }).then((r) => (publish = r));
       // Publish has passed its checks once it waits on the live row.
       for (let i = 0; i < 100; i++) {
         const [w] = (await sql`select count(*)::int as n from pg_locks where not granted`) as Array<{ n: number }>;
-        if (w!.n > 0) break;
+        if (w.n > 0) break;
         await new Promise((r) => setTimeout(r, 20));
       }
       const late = await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${id}?locale=en`, headers: authHeaders(ed), payload: { merge: true, data: { title: "" } } });

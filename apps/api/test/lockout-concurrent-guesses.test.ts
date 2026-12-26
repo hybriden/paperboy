@@ -24,7 +24,7 @@ describe("the lockout caps CONCURRENT guesses, not only the counter", () => {
     secret = setup.json().secret as string;
     const enable = await s.app.inject({ method: "POST", url: "/api/v1/auth/2fa/enable", headers: authHeaders(editor), payload: { code: currentCode(secret), password: "Editor!Passw0rd" } });
     expect(enable.statusCode).toBe(200);
-    editorId = ((await raw.sql`SELECT id FROM users WHERE email = 'editor@paperboy.test'`) as Array<{ id: string }>)[0]!.id;
+    editorId = ((await raw.sql`SELECT id FROM users WHERE email = 'editor@paperboy.test'`) as Array<{ id: string }>)[0].id;
     await createUser(s.app.db, { email: pwEmail, name: "Burst", password: "Correct!Passw0rd", roles: ["Viewer"], sections: [] });
   });
   afterAll(async () => {
@@ -39,7 +39,7 @@ describe("the lockout caps CONCURRENT guesses, not only the counter", () => {
   const failedAttempts = async (where: { id?: string; email?: string }) =>
     ((where.id
       ? await raw.sql`SELECT failed_attempts FROM users WHERE id = ${where.id}`
-      : await raw.sql`SELECT failed_attempts FROM users WHERE email = ${where.email!}`) as Array<{ failed_attempts: number }>)[0]!.failed_attempts;
+      : await raw.sql`SELECT failed_attempts FROM users WHERE email = ${where.email!}`) as Array<{ failed_attempts: number }>)[0].failed_attempts;
 
   it("with one attempt left, a burst of wrong 2FA codes gets exactly one checked", async () => {
     await raw.sql`UPDATE users SET failed_attempts = 4, locked_until = NULL WHERE id = ${editorId}`;

@@ -162,7 +162,7 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
     const { createDb } = await import("@paperboy/db");
     const { sql } = createDb(TEST_DB);
     try {
-      const count = async () => Number(((await sql`select count(*)::int as c from audit_log where action = 'auth.login_failed'`) as Array<{ c: number }>)[0]!.c);
+      const count = async () => Number(((await sql`select count(*)::int as c from audit_log where action = 'auth.login_failed'`) as Array<{ c: number }>)[0].c);
       const before = await count();
       const res = await s.app.inject({
         method: "POST",
@@ -172,10 +172,10 @@ describe("Secure login (Argon2id, generic errors, lockout, sessions)", () => {
       expect(res.statusCode).toBe(401);
       expect(await count()).toBe(before + 1);
       const rows = (await sql`select actor_user_id, ip, detail::text as detail from audit_log where action = 'auth.login_failed' order by id desc limit 1`) as Array<{ actor_user_id: string | null; ip: string | null; detail: string | null }>;
-      expect(rows[0]!.ip).toBeTruthy();
+      expect(rows[0].ip).toBeTruthy();
       // Credential stuffing must be visible in Settings → Audit, but the log must
       // not become a list of tried emails (or, worse, passwords).
-      expect(rows[0]!.actor_user_id).toBeNull();
+      expect(rows[0].actor_user_id).toBeNull();
       expect(JSON.stringify(rows[0])).not.toContain("editor@paperboy.test");
       expect(JSON.stringify(rows[0])).not.toContain("definitely-wrong");
     } finally {

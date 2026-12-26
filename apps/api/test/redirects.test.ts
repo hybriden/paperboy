@@ -203,7 +203,7 @@ describe("redirects", () => {
     // Once a rule answers the path, the 404 entry says so.
     await create({ source: "/missing-page", target: "/en/blog" });
     const covered = (await s.app.inject({ method: "GET", url: "/api/v1/manage/redirects/not-found", headers: { cookie: admin.cookie } })).json() as { coveredBy: number | null }[];
-    expect(covered[0]!.coveredBy).not.toBeNull();
+    expect(covered[0].coveredBy).not.toBeNull();
 
     expect((await s.app.inject({ method: "POST", url: "/api/v1/delivery/traffic", headers: { authorization: `Bearer ${PREVIEW_KEY}` }, payload: { notFound: ["/x"] } })).statusCode).toBe(403);
     // A session cookie is not a credential here.

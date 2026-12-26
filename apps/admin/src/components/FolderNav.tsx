@@ -47,12 +47,12 @@ export function FolderNav({
   const create = useMutation({
     mutationFn: (name: string) => api.createFolder({ kind, parentId: currentFolderId, name }),
     onSuccess: () => invalidate(),
-    onError: (e) => toast.error("Couldn’t create folder", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t create folder", (e).message),
   });
   const rename = useMutation({
     mutationFn: (v: { id: string; name: string }) => api.updateFolder(v.id, { name: v.name }),
     onSuccess: () => invalidate(),
-    onError: (e) => toast.error("Couldn’t rename folder", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t rename folder", (e).message),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteFolder(id),
@@ -61,7 +61,7 @@ export function FolderNav({
       if (currentFolderId === id) onNavigate(byId.get(id)?.parentId ?? null);
       toast.success("Folder deleted", "Its contents moved up one level.");
     },
-    onError: (e) => toast.error("Couldn’t delete folder", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete folder", (e).message),
   });
 
   // Accept a drop only if the dragged item belongs to this tree's kind.

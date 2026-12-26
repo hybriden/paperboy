@@ -127,7 +127,7 @@ describe("MCP authorization — delivery tools and token revocation", () => {
       env: { ...process.env, DATABASE_URL: TEST_DB, MCP_TOKEN: authorToken, MCP_HTTP_PORT: String(port) },
       stdio: ["ignore", "ignore", "pipe"],
     });
-    proc.stderr!.on("data", (c: Buffer) => {
+    proc.stderr.on("data", (c: Buffer) => {
       stderr += c.toString();
     });
     proc.on("error", (err) => {

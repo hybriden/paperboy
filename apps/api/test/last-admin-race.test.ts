@@ -17,13 +17,13 @@ describe("the last-Admin guard holds under concurrent requests", () => {
   let bId: string;
   const PW = "SecondAdmin!Passw0rd";
 
-  const everySiteAdmins = async () => ((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE role = 'Admin' AND site_id IS NULL`) as Array<{ n: number }>)[0]!.n;
+  const everySiteAdmins = async () => ((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE role = 'Admin' AND site_id IS NULL`) as Array<{ n: number }>)[0].n;
   const demote = (who: AuthCtx, id: string) => s.app.inject({ method: "PUT", url: `/api/v1/manage/users/${id}`, headers: authHeaders(who), payload: { roles: ["Editor"] } });
 
   beforeAll(async () => {
     s = await setupApi();
     a = await login(s.app, "admin@paperboy.test", "Admin!Passw0rd");
-    aId = ((await raw.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test'`) as Array<{ id: string }>)[0]!.id;
+    aId = ((await raw.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test'`) as Array<{ id: string }>)[0].id;
     const made = await s.app.inject({ method: "POST", url: "/api/v1/manage/users", headers: authHeaders(a), payload: { email: "admin2@paperboy.test", name: "Second Admin", password: PW, roles: ["Admin"] } });
     expect(made.statusCode, made.body).toBe(200);
     bId = made.json().id as string;

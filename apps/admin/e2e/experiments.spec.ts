@@ -118,7 +118,7 @@ test("an editor runs an A/B experiment on a content area, end to end", async ({ 
 
   // Counts arrive while it runs; then the verdict is complete and B leads.
   const list = await page.request.get(`/api/v1/manage/experiments?documentId=${documentId}`);
-  const experimentId = ((await list.json()) as { id: number }[])[0]!.id;
+  const experimentId = ((await list.json()) as { id: number }[])[0].id;
   await dialog.getByRole("button", { name: "Resume" }).click();
   await page.getByRole("dialog", { name: "Resume the experiment?" }).getByRole("button", { name: "Resume experiment" }).click();
   await expect(dialog.getByRole("status").first()).toHaveText("Experiment running · not conclusive");
@@ -228,5 +228,5 @@ test("ending with a winner first saves the edits still pending in the editor (#1
   await expect(page.getByTestId("content-area-mainArea")).toContainText("Flush B card");
   const saved = (await (await page.request.get(`/api/v1/manage/content/${documentId}?locale=en`)).json()) as { data: { heading: string; mainArea: Array<{ inline: { title: string } }> } };
   expect(saved.data.heading).toBe("Typed just before ending");
-  expect(saved.data.mainArea[0]!.inline.title).toBe("Flush B card");
+  expect(saved.data.mainArea[0].inline.title).toBe("Flush B card");
 });

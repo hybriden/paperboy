@@ -414,7 +414,7 @@ export function submissionSchemaFor(spec: FormSpec): z.ZodType<Record<string, un
       shape[f.name] = s.optional().nullable();
     }
   }
-  return z.object(shape).strict() as unknown as z.ZodType<Record<string, unknown>>;
+  return z.object(shape).strict();
 }
 
 /** Field-keyed errors, the shape the endpoint returns and a frontend renders

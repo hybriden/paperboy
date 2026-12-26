@@ -109,7 +109,7 @@ describe("fieldFormatHint: each field type names its expected shape + a copyable
     const h = fieldFormatHint(f("contentArea"));
     expect(h.format).toContain("ARRAY");
     expect(Array.isArray(h.example)).toBe(true);
-    expect((h.example as Array<{ blockType: string }>)[0]!.blockType).toBeTruthy();
+    expect((h.example as Array<{ blockType: string }>)[0].blockType).toBeTruthy();
   });
 
   it("every field type produces a non-empty format and a defined example (the agent contract)", () => {

@@ -48,7 +48,7 @@ describe("audit log filters + paging", () => {
   it("pages with the before cursor (no overlap, descending ids)", async () => {
     const page1 = (await s.app.inject({ method: "GET", url: "/api/v1/manage/audit?limit=2", headers: authHeaders(admin) })).json() as Array<{ id: number }>;
     expect(page1).toHaveLength(2);
-    const page2 = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?limit=2&before=${page1[1]!.id}`, headers: authHeaders(admin) })).json() as Array<{ id: number }>;
+    const page2 = (await s.app.inject({ method: "GET", url: `/api/v1/manage/audit?limit=2&before=${page1[1].id}`, headers: authHeaders(admin) })).json() as Array<{ id: number }>;
     const ids = [...page1, ...page2].map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length); // no overlap
     expect([...ids].sort((a, b) => b - a)).toEqual(ids); // newest first

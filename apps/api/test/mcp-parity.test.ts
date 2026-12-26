@@ -244,7 +244,7 @@ describe("MCP parity: real stdio server vs the API", () => {
     expect(allTypes.length).toBeGreaterThan(1);
     const one = (await mcp.call("list_content_types", { name: "BlogPost" })).json as { name: string; fields: Array<{ valueFormat: string }> };
     expect(one.name).toBe("BlogPost");
-    expect(one.fields[0]!.valueFormat).toBeTruthy();
+    expect(one.fields[0].valueFormat).toBeTruthy();
 
     const template = (await mcp.call("list_type_templates", { name: "FaqPage" })).json as { name: string };
     expect(template.name).toBe("FaqPage");

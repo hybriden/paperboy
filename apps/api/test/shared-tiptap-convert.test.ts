@@ -46,7 +46,7 @@ const text = (t: string, marks?: Array<{ type: string; attrs?: Record<string, un
 describe("Markdown → tiptap: intraword underscores are not emphasis (CommonMark)", () => {
   type Inline = { type: string; text?: string; marks?: Array<{ type: string }> };
   const inlineOf = (markdown: string): Inline[] =>
-    (coerceFieldValue(field("richtext"), markdown) as { content: Array<{ content: Inline[] }> }).content[0]!.content;
+    (coerceFieldValue(field("richtext"), markdown) as { content: Array<{ content: Inline[] }> }).content[0].content;
 
   it("keeps snake_case_name as one text node with no italic mark", () => {
     const nodes = inlineOf("use snake_case_name here");
@@ -57,7 +57,7 @@ describe("Markdown → tiptap: intraword underscores are not emphasis (CommonMar
   it("still italicises _a phrase_ that stands on its own", () => {
     const nodes = inlineOf("an _emphasised_ word");
     expect(nodes.map((n) => n.text)).toEqual(["an ", "emphasised", " word"]);
-    expect(nodes[1]!.marks).toEqual([{ type: "italic" }]);
+    expect(nodes[1].marks).toEqual([{ type: "italic" }]);
   });
 });
 

@@ -42,7 +42,7 @@ describe("resolveRequestedLocale honours the document's own site default", () =>
     const users = (await raw.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test'`) as unknown as {
       id: string;
     }[];
-    return { ...(await getAccessContext(raw.db, users[0]!.id, nbSiteId)), via: "mcp" as const };
+    return { ...(await getAccessContext(raw.db, users[0].id, nbSiteId)), via: "mcp" as const };
   }
 
   /**

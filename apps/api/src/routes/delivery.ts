@@ -86,7 +86,7 @@ function deliverItem<T extends { cv: number }>(
   cache.conditional(req);
   if (notModified(req, perspective, result.cv)) {
     cache.store(req, reply, result);
-    return reply.code(304 as 200).send(undefined as never);
+    return reply.code(304 as 200).send(undefined);
   }
   return result;
 }

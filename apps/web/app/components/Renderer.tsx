@@ -111,7 +111,7 @@ async function ListBlockTeasers({ d, locale, preview, edit }: { d: Record<string
       ) : (
         <ul className="post-list">
           {items.map((p) => {
-            const pd = p.data as Record<string, unknown>;
+            const pd = p.data;
             const date = fmtDate(pd.publishDate);
             return (
               <li key={p.documentId} className="card post-card">
@@ -224,7 +224,7 @@ function fmtDate(v: unknown): string | null {
 
 /** A single BlogPost: title, date, summary lead, and the rich-text body. */
 function BlogPostView({ content }: { content: DeliveryContent }) {
-  const d = content.data as Record<string, unknown>;
+  const d = content.data;
   const date = fmtDate(d.publishDate);
   return (
     <main className="wrap" data-document-id={content.documentId}>
@@ -244,7 +244,7 @@ function PostList({ posts, locale, basePath }: { posts: DeliveryContent[]; local
   return (
     <ul className="post-list">
       {posts.map((p) => {
-        const d = p.data as Record<string, unknown>;
+        const d = p.data;
         const date = fmtDate(d.publishDate);
         return (
           <li key={p.documentId} className="card post-card">
@@ -263,7 +263,7 @@ function PostList({ posts, locale, basePath }: { posts: DeliveryContent[]; local
 export function Renderer({ content, posts, locale = DEFAULT_LOCALE, basePath = "", preview = false, experiments }: { content: DeliveryContent; posts?: DeliveryContent[]; locale?: string; basePath?: string; preview?: boolean; experiments?: ExperimentExposure[] }) {
   if (content.type === "BlogPost") return <BlogPostView content={content} />;
 
-  const data = content.data as Record<string, unknown>;
+  const data = content.data;
   // Content areas, identified from the SCHEMA (fieldTypes) — the same discipline
   // the "applies" comment below describes. Passing fieldTypes is what makes an
   // area named anything (and an area that is currently empty) discoverable.

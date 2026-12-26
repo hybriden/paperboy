@@ -793,7 +793,7 @@ async function applySchemaProps(
   loc: string,
   depth: number,
 ): Promise<void> {
-  for (const f of def.fields as FieldDef[]) {
+  for (const f of def.fields) {
     if (!f.schemaProp) continue;
     const [head, leaf] = f.schemaProp.split(".") as [string, string?];
     const value =

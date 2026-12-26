@@ -28,7 +28,7 @@ describe("log retention (P5)", () => {
 
   it("audit retention: days=0 keeps everything, a positive window prunes the old row", async () => {
     expect((await runAuditRetention(s.app.db, 0, now)).deleted).toBe(0);
-    const cnt = async () => Number(((await raw.sql`select count(*)::int as c from audit_log where action like 'test.%'`) as Array<{ c: number }>)[0]!.c);
+    const cnt = async () => Number(((await raw.sql`select count(*)::int as c from audit_log where action like 'test.%'`) as Array<{ c: number }>)[0].c);
     expect(await cnt()).toBe(2);
     const { deleted } = await runAuditRetention(s.app.db, 90, now); // 90d < 212d, so the old row goes
     expect(deleted).toBe(1);
@@ -57,6 +57,6 @@ describe("log retention (P5)", () => {
     const { deleted } = await runWebhookDeliveryRetention(s.app.db, 90, now);
     expect(deleted).toBe(1);
     const rows = (await raw.sql`select count(*)::int as c from webhook_delivery where webhook_id = 1`) as Array<{ c: number }>;
-    expect(rows[0]!.c).toBe(1);
+    expect(rows[0].c).toBe(1);
   });
 });

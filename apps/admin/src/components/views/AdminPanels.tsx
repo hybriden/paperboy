@@ -57,17 +57,17 @@ export function TwoFactorPanel() {
   const setup = useMutation({
     mutationFn: () => api.mfaSetup(),
     onSuccess: (r) => { setSecret(r.secret); setUri(r.uri); setStep("qr"); },
-    onError: (e) => toast.error("Couldn’t start setup", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t start setup", (e).message),
   });
   const enable = useMutation({
     mutationFn: () => api.mfaEnable(code.trim(), enablePw),
     onSuccess: (r) => { setBackupCodes(r.backupCodes); setStep("backup"); setCode(""); setEnablePw(""); void qc.invalidateQueries({ queryKey: ["mfa-status"] }); },
-    onError: (e) => { toast.error("Couldn’t enable 2FA", (e as Error).message); setCode(""); },
+    onError: (e) => { toast.error("Couldn’t enable 2FA", (e).message); setCode(""); },
   });
   const disable = useMutation({
     mutationFn: () => api.mfaDisable(disablePw),
     onSuccess: () => { setDisablePw(""); void qc.invalidateQueries({ queryKey: ["mfa-status"] }); toast.success("Two-factor disabled"); },
-    onError: (e) => toast.error("Couldn’t disable", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t disable", (e).message),
   });
 
   const enabled = status.data?.enabled;
@@ -305,7 +305,7 @@ function SaveTemplateDialog({ type, onClose }: { type: ContentTypeDef; onClose: 
     },
     onError: (e) => {
       if (e instanceof ApiError && e.status === 409 && !confirmOverwrite) setConfirmOverwrite(true);
-      else setError((e as Error).message);
+      else setError((e).message);
     },
   });
   return (
@@ -430,7 +430,7 @@ export function TypeTemplatesPanel() {
       toast.success("Template deleted", `“${name}” removed. Instantiated types are not affected.`);
       setDeleting(null);
     },
-    onError: (e) => toast.error("Couldn’t delete template", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete template", (e).message),
   });
   const doImport = useMutation({
     mutationFn: (v: { templates: unknown[]; overwrite?: boolean; version?: number }) => api.importTypeTemplates(v),
@@ -438,7 +438,7 @@ export function TypeTemplatesPanel() {
       void qc.invalidateQueries({ queryKey: ["type-templates"] });
       setImportResult(r);
     },
-    onError: (e) => toast.error("Couldn’t import templates", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t import templates", (e).message),
   });
   const doExport = useMutation({
     mutationFn: () => api.exportTypeTemplates(),
@@ -452,7 +452,7 @@ export function TypeTemplatesPanel() {
       URL.revokeObjectURL(url);
       toast.success("Templates exported", `${doc.templates.length} templates in the download.`);
     },
-    onError: (e) => toast.error("Couldn’t export templates", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t export templates", (e).message),
   });
 
   async function onImportFile(file: File | undefined) {
@@ -670,7 +670,7 @@ function InstantiateDialog({ template, allTypes, onClose }: { template: ContentT
     },
     onError: (e) => {
       if (e instanceof ApiError && e.status === 409 && !overwrite) setOverwrite(true);
-      else toast.error("Couldn’t instantiate", (e as Error).message);
+      else toast.error("Couldn’t instantiate", (e).message);
     },
   });
 
@@ -735,18 +735,18 @@ export function LanguagesPanel() {
   const create = useMutation({
     mutationFn: () => api.createLocale({ code: code.trim(), displayName: displayName.trim(), fallbackLocaleCode: fallback || null }),
     onSuccess: () => { setCode(""); setDisplayName(""); setFallback(""); void invalidate(); toast.success("Language added"); },
-    onError: (e) => toast.error("Couldn’t add language", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t add language", (e).message),
   });
   const update = useMutation({
     mutationFn: (v: { code: string; patch: { displayName?: string; fallbackLocaleCode?: string | null; enabled?: boolean; isDefault?: true } }) =>
       api.updateLocale(v.code, v.patch),
     onSuccess: () => { void invalidate(); setEditing(null); toast.success("Language updated"); },
-    onError: (e) => toast.error("Couldn’t update", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t update", (e).message),
   });
   const del = useMutation({
     mutationFn: (c: string) => api.deleteLocale(c),
     onSuccess: () => { void invalidate(); toast.success("Language deleted"); },
-    onError: (e) => toast.error("Couldn’t delete", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
 
   return (
@@ -881,7 +881,7 @@ function CreateSiteWizard({ defaultLocale, onClose }: { defaultLocale: string; o
       toast.success("Site created", `“${site.name}” is ready — make it active to add content.`);
       onClose();
     },
-    onError: (e) => toast.error("Couldn’t create site", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t create site", (e).message),
   });
 
   return (
@@ -978,7 +978,7 @@ function SiteIdentityRow({ site, active }: { site: SiteRow; active: boolean }) {
       void qc.invalidateQueries({ queryKey: ["site"] });
       toast.success("Site saved", name.trim());
     },
-    onError: (e) => toast.error("Couldn’t save site", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save site", (e).message),
   });
 
   return (
@@ -1072,7 +1072,7 @@ function SiteSettingsForm({ site }: { site: SiteRow }) {
       void qc.invalidateQueries({ queryKey: ["site"] });
       toast.success("Site saved", site.name);
     },
-    onError: (e) => toast.error("Couldn’t save site", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save site", (e).message),
   });
 
   return (
@@ -1208,7 +1208,7 @@ function DeleteSiteDialog({ site, active, onClose }: { site: SiteRow; active: bo
       toast.success("Site deleted", `“${site.name}” removed (${r.contentItems} content items, ${r.assets} media files).`);
       onClose();
     },
-    onError: (e) => toast.error("Couldn’t delete site", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete site", (e).message),
   });
 
   return (
@@ -1278,7 +1278,7 @@ export function AiPanel() {
       setEffort(null);
       toast.success("AI settings saved", s.configured ? "The assistant is enabled." : "No key set — AI runs in basic mode.");
     },
-    onError: (e) => toast.error("Couldn’t save", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save", (e).message),
   });
   const clearKey = useMutation({
     mutationFn: () => api.setAiConfig({ apiKey: null }),
@@ -1286,7 +1286,7 @@ export function AiPanel() {
       qc.setQueryData(["ai-config"], s);
       toast.success("Key cleared", s.source === "env" ? "Falling back to the environment key." : "AI now runs in basic mode.");
     },
-    onError: (e) => toast.error("Couldn’t clear", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t clear", (e).message),
   });
   // A REAL model roundtrip through the saved config — key presence alone can't
   // catch a wrong base URL or model name (the usual OpenAI-compatible misconfigs).
@@ -1296,7 +1296,7 @@ export function AiPanel() {
       r.ok
         ? toast.success("AI is live", `${PROVIDER_LABELS[r.provider]} answered using ${r.model}.`)
         : toast.error("AI test failed", r.message ?? "Unknown error"),
-    onError: (e) => toast.error("Couldn’t check", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t check", (e).message),
   });
   // Probe the endpoint's model catalog (through the SAVED config, like Test) and
   // feed it into a datalist under the Model field — typing filters the list, so
@@ -1313,7 +1313,7 @@ export function AiPanel() {
         toast.error("Couldn’t list models", r.message ?? "Unknown error");
       }
     },
-    onError: (e) => toast.error("Couldn’t list models", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t list models", (e).message),
   });
 
   const endpointHost = (() => {
@@ -1462,7 +1462,7 @@ export function AgentReviewPanel() {
       qc.setQueryData(["agent-review"], r);
       toast.success(r.required ? "Agent review required" : "Agent review optional", r.required ? "Agents can no longer publish their own unreviewed drafts." : "Agents may publish their own drafts again.");
     },
-    onError: (e) => toast.error("Couldn’t save", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save", (e).message),
   });
 
   return (
@@ -1555,7 +1555,7 @@ export function MailPanel() {
       reset();
       toast.success("Email settings saved", s.problem ?? (s.source === "db" ? "Send a test email to check them." : undefined));
     },
-    onError: (e) => toast.error("Couldn’t save", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save", (e).message),
   });
   const remove = useMutation({
     mutationFn: () => api.setMailConfig({ provider: null }),
@@ -1565,12 +1565,12 @@ export function MailPanel() {
       reset();
       toast.success("Saved settings removed", s.source === "env" ? "Form email uses the environment settings." : "No email provider: forms send no email.");
     },
-    onError: (e) => toast.error("Couldn’t remove", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t remove", (e).message),
   });
   const test = useMutation({
     mutationFn: () => api.mailTest(),
     onSuccess: (r) => (r.ok ? toast.success("Test email sent", `Check the inbox of ${r.to}.`) : toast.error("Test email failed", r.message ?? "Unknown error")),
-    onError: (e) => toast.error("Couldn’t send", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t send", (e).message),
   });
 
   const statusText = !status
@@ -1696,7 +1696,7 @@ export function StockImagesPanel() {
       setKeyInput("");
       toast.success("Stock image settings saved", s.configured ? "Stock search is enabled in the image picker." : "No key set — stock search is disabled.");
     },
-    onError: (e) => toast.error("Couldn’t save", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save", (e).message),
   });
   const clearKey = useMutation({
     mutationFn: () => api.setStockConfig({ apiKey: null }),
@@ -1704,12 +1704,12 @@ export function StockImagesPanel() {
       qc.setQueryData(["stock-config"], s);
       toast.success("Key cleared", s.source === "env" ? "Falling back to the environment key." : "Stock search is now disabled.");
     },
-    onError: (e) => toast.error("Couldn’t clear", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t clear", (e).message),
   });
   const test = useMutation({
     mutationFn: () => api.stockSearch("nature"),
     onSuccess: (r) => toast.success("Stock search is live", `Unsplash returned ${r.length} results.`),
-    onError: (e) => toast.error("Stock search failed", (e as Error).message),
+    onError: (e) => toast.error("Stock search failed", (e).message),
   });
 
   const statusText =
@@ -1773,7 +1773,7 @@ export function PasswordPanel() {
       // All sessions were invalidated server-side; reload to the login screen.
       setTimeout(() => window.location.reload(), 1200);
     },
-    onError: (e) => toast.error("Couldn’t change password", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t change password", (e).message),
   });
   return (
     <PanelShell title="Password" hint="Changing your password signs you out of all sessions.">
@@ -1815,12 +1815,12 @@ export function UsersPanel() {
   const del = useMutation({
     mutationFn: (id: string) => api.deleteUser(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["users"] }); toast.success("User deleted"); },
-    onError: (e) => toast.error("Couldn’t delete", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
   const unlock = useMutation({
     mutationFn: (id: string) => api.unlockUser(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["users"] }); toast.success("Account unlocked", "They can sign in again."); },
-    onError: (e) => toast.error("Couldn’t unlock", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t unlock", (e).message),
   });
 
   return (
@@ -1929,7 +1929,7 @@ function UserDialog({
       else await api.createUser({ email, name, password: password || undefined, roles, ...(everySite ? { siteRoles } : {}), sections });
     },
     onSuccess: () => { toast.success(editing ? "User updated" : everySite ? "User created" : "User added"); onSaved(); },
-    onError: (e) => toast.error("Couldn’t save user", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save user", (e).message),
   });
   const canSave = everySite ? roles.length + siteRoles.length > 0 : roles.length > 0 || Boolean(editing);
   const passwordOk = editing ? true : everySite ? password.length >= 10 : password.length === 0 || password.length >= 10;
@@ -2009,17 +2009,17 @@ export function DeliveryKeysPanel() {
   const create = useMutation({
     mutationFn: () => api.createDeliveryKey(name || `${type} key`, type),
     onSuccess: (r) => { setCreated(r.key); setName(""); void qc.invalidateQueries({ queryKey: ["delivery-keys"] }); },
-    onError: (e) => toast.error("Couldn’t create key", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t create key", (e).message),
   });
   const rename = useMutation({
     mutationFn: (v: { id: number; name: string }) => api.renameDeliveryKey(v.id, v.name),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["delivery-keys"] }); setEditing(null); toast.success("Key renamed"); },
-    onError: (e) => toast.error("Couldn’t rename", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t rename", (e).message),
   });
   const revoke = useMutation({
     mutationFn: (id: number) => api.revokeDeliveryKey(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["delivery-keys"] }); toast.success("Key revoked"); },
-    onError: (e) => toast.error("Couldn’t revoke", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t revoke", (e).message),
   });
 
   return (
@@ -2094,12 +2094,12 @@ export function McpTokensPanel() {
   const create = useMutation({
     mutationFn: () => api.createMcpToken(name || "MCP token", allSites),
     onSuccess: (r) => { setCreated(r.token); setName(""); void qc.invalidateQueries({ queryKey: ["mcp-tokens"] }); },
-    onError: (e) => toast.error("Couldn’t create token", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t create token", (e).message),
   });
   const revoke = useMutation({
     mutationFn: (id: number) => api.revokeMcpToken(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["mcp-tokens"] }); toast.success("Token revoked"); },
-    onError: (e) => toast.error("Couldn’t revoke", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t revoke", (e).message),
   });
   return (
     <PanelShell
@@ -2166,7 +2166,7 @@ export function McpConnectionsPanel({ everyone = false }: { everyone?: boolean }
       void qc.invalidateQueries({ queryKey: ["oauth-grants"] });
       toast.success("Disconnected");
     },
-    onError: (e) => toast.error("Couldn’t disconnect", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t disconnect", (e).message),
   });
   // The API returns everyone's to a user manager; the personal view keeps only yours.
   const active = (grants.data ?? []).filter((g) => !g.revokedAt && (everyone || g.userId === user.id));
@@ -2216,12 +2216,12 @@ export function WebhooksPanel() {
   const create = useMutation({
     mutationFn: () => api.createWebhook({ name, url, events: sendSubmissions ? ["content.published", "content.unpublished", "delivery.changed", "form.submitted"] : undefined }),
     onSuccess: (r) => { setCreated(r.secret); setName(""); setUrl(""); setSendSubmissions(false); void qc.invalidateQueries({ queryKey: ["webhooks"] }); },
-    onError: (e) => toast.error("Couldn’t create webhook", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t create webhook", (e).message),
   });
   const del = useMutation({
     mutationFn: (id: number) => api.deleteWebhook(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["webhooks"] }); toast.success("Webhook removed"); },
-    onError: (e) => toast.error("Couldn’t delete", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
 
   return (
@@ -2370,7 +2370,7 @@ export function TrashPanel() {
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success("Restored", "Re-publish to make it live again.");
     },
-    onError: (e) => toast.error("Couldn’t restore", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t restore", (e).message),
   });
   const empty = useMutation({
     mutationFn: () => api.emptyTrash(),
@@ -2379,7 +2379,7 @@ export function TrashPanel() {
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success("Trash emptied", `Permanently deleted ${r.purged} item${r.purged === 1 ? "" : "s"}.`);
     },
-    onError: (e) => toast.error("Couldn’t empty trash", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t empty trash", (e).message),
   });
   const count = trash.data?.length ?? 0;
   return (

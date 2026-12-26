@@ -32,7 +32,7 @@ describe("multisite phase 4 — delivery isolation by per-site key", () => {
   beforeAll(async () => {
     s = await setupApi();
     const adminRows = (await raw.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test' LIMIT 1`) as Array<{ id: string }>;
-    const adminId = adminRows[0]!.id;
+    const adminId = adminRows[0].id;
     const ctxA = await getAccessContext(s.app.db, adminId);
     const siteB = await createSite(s.app.db, ctxA, { slug: "brand-b", name: "Brand B", defaultLocale: "en" });
     bSiteId = siteB.id;

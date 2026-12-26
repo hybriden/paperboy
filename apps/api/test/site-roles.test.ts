@@ -17,7 +17,7 @@ describe("per-site roles", () => {
   const PW = "SiteAdmin!Passw0rd";
 
   const as = (ctx: AuthCtx, site?: string) => (site ? { ...authHeaders(ctx), "x-paperboy-site": site } : authHeaders(ctx));
-  const userId = async (email: string) => ((await raw.sql`SELECT id FROM users WHERE email=${email}`) as Array<{ id: string }>)[0]!.id;
+  const userId = async (email: string) => ((await raw.sql`SELECT id FROM users WHERE email=${email}`) as Array<{ id: string }>)[0].id;
 
   beforeAll(async () => {
     s = await setupApi();
@@ -113,7 +113,7 @@ describe("per-site roles", () => {
   it("changes only this site's roles, never another site's or the account", async () => {
     const h = as(siteAdmin);
     const viewerId = await userId("viewer@paperboy.test");
-    const { name } = ((await raw.sql`SELECT name FROM users WHERE id=${viewerId}`) as Array<{ name: string }>)[0]!;
+    const { name } = ((await raw.sql`SELECT name FROM users WHERE id=${viewerId}`) as Array<{ name: string }>)[0];
     // The edit form sends the unchanged name and email back: not an account change.
     const ok = await s.app.inject({ method: "PUT", url: `/api/v1/manage/users/${viewerId}`, headers: h, payload: { name, email: "viewer@paperboy.test", roles: ["Editor"] } });
     expect(ok.statusCode, ok.body).toBe(200);
@@ -157,7 +157,7 @@ describe("per-site roles", () => {
     const before = (await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id IS NULL`) as Array<{ n: number }>;
     const del = await s.app.inject({ method: "DELETE", url: `/api/v1/manage/sites/${bId}?confirm=brand-b`, headers: as(admin) });
     expect(del.statusCode, del.body).toBe(200);
-    expect(((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id = ${bId}`) as Array<{ n: number }>)[0]!.n).toBe(0);
-    expect(((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id IS NULL`) as Array<{ n: number }>)[0]!.n).toBe(before[0]!.n);
+    expect(((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id = ${bId}`) as Array<{ n: number }>)[0].n).toBe(0);
+    expect(((await raw.sql`SELECT count(*)::int AS n FROM user_role WHERE site_id IS NULL`) as Array<{ n: number }>)[0].n).toBe(before[0].n);
   });
 });

@@ -60,7 +60,7 @@ describe("unknown top-level data keys", () => {
     expect(full.json().data.legacy).toBe("old");
     // copy_variant (MCP) carries only declared fields, so the stray key can't fail the copy.
     const [editor] = await raw`select id from users where email = 'editor@paperboy.test'`;
-    const copied = await copyVariant(s.app.db, await getAccessContext(s.app.db, editor!.id as string), pageId, "en", "nb");
+    const copied = await copyVariant(s.app.db, await getAccessContext(s.app.db, editor.id as string), pageId, "en", "nb");
     expect(copied.data).toEqual({ heading: "Full" });
   });
 });

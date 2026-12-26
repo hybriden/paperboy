@@ -17,7 +17,7 @@ describe("write-path query budgets", () => {
   beforeAll(async () => {
     s = await setupApi();
     const users = (await counted.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test'`) as unknown as { id: string }[];
-    ctx = await getAccessContext(counted.db, users[0]!.id);
+    ctx = await getAccessContext(counted.db, users[0].id);
   });
   afterAll(async () => {
     await s.app.close();

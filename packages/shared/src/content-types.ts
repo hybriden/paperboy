@@ -764,13 +764,13 @@ function ttBlocks(nodes: TtNode[] | undefined, md: boolean): string[] {
 /** TipTap doc → Markdown (structure preserved: headings, lists, marks, links). */
 function tiptapToMarkdown(doc: unknown): string {
   const d = doc as TtNode;
-  return ttBlocks(Array.isArray(d?.content) ? d.content : [d as TtNode], true).join("\n\n").trim();
+  return ttBlocks(Array.isArray(d?.content) ? d.content : [d], true).join("\n\n").trim();
 }
 
 /** TipTap doc → plain text, blocks separated (single-line `text` fields). */
 export function tiptapToPlainText(doc: unknown): string {
   const d = doc as TtNode;
-  return ttBlocks(Array.isArray(d?.content) ? d.content : [d as TtNode], false).join("\n").trim();
+  return ttBlocks(Array.isArray(d?.content) ? d.content : [d], false).join("\n").trim();
 }
 /**
  * Parse inline Markdown (code, links, bold, italic) into TipTap text nodes
@@ -1288,7 +1288,7 @@ export function coerceFieldValue(f: FieldDef, value: unknown, locale?: string, k
       return looksLikeTiptapDoc(doc) ? sanitizeRichTextDoc(doc) : doc;
     }
     case "contentArea":
-      return value && typeof value === "object" && !Array.isArray(value) && "blockType" in (value as object) ? [value] : value;
+      return value && typeof value === "object" && !Array.isArray(value) && "blockType" in (value) ? [value] : value;
     case "select": {
       // Same carrier family on scalar fields — a real agent sent
       // {type:'select', value:'article'} / {type:'datetime', value:'…Z'} and

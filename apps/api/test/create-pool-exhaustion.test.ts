@@ -38,7 +38,7 @@ describe("concurrent createContent does not exhaust the connection pool", () => 
     const users = (await raw.sql`SELECT id FROM users WHERE email = 'admin@paperboy.test'`) as unknown as {
       id: string;
     }[];
-    const ctx = await getAccessContext(raw.db, users[0]!.id);
+    const ctx = await getAccessContext(raw.db, users[0].id);
 
     // All pages, so every one of them takes the autoSlug path.
     const creates = Array.from({ length: CONCURRENT }, (_, i) =>

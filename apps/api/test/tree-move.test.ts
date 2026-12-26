@@ -31,7 +31,7 @@ describe("Tree reorder (move endpoint)", () => {
     expect(res.statusCode).toBe(200);
 
     const after = await order(ed.cookie);
-    expect(after.indexOf(second!)).toBeLessThan(after.indexOf(first!));
+    expect(after.indexOf(second)).toBeLessThan(after.indexOf(first));
   });
 
   it("requires content.update (Viewer denied) and a CSRF token", async () => {

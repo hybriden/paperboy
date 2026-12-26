@@ -116,7 +116,7 @@ describe("scheduled publish honours the same gates as publish", () => {
     await setAgentReviewRequired(s.app.db, await getAccessContext(s.app.db, adminId), true);
     const id = await page("Restore Target");
     const versions = (await s.app.inject({ method: "GET", url: `/api/v1/manage/content/${id}/versions?locale=en`, headers: authHeaders(ed) })).json() as Array<{ id: number }>;
-    const restored = await restoreVersion(s.app.db, await mcpCtx(), id, "en", versions[versions.length - 1]!.id);
+    const restored = await restoreVersion(s.app.db, await mcpCtx(), id, "en", versions[versions.length - 1].id);
     expect(restored.needsReview).toBe(true);
   });
 

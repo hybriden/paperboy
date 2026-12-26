@@ -61,12 +61,12 @@ describe("@paperboycms/client against a live server", () => {
     expect(page.total).toBe(all.total);
 
     // Filter on a data field: tag one post, then find exactly it.
-    const target = all.items[0]!;
+    const target = all.items[0];
     await s.app.inject({ method: "PUT", url: `/api/v1/manage/content/${target.documentId}?locale=en`, headers: authHeaders(admin), payload: { data: { author: "SDK Fixture" }, merge: true } });
     await s.app.inject({ method: "POST", url: `/api/v1/manage/content/${target.documentId}/publish?locale=en`, headers: authHeaders(admin) });
     const filtered = await pub.list("BlogPost", { filter: { author: "SDK Fixture" } });
     expect(filtered.total).toBe(1);
-    expect(filtered.items[0]!.documentId).toBe(target.documentId);
+    expect(filtered.items[0].documentId).toBe(target.documentId);
   });
 
   it("search finds published text and stays draft-blind under the public key", async () => {

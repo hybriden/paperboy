@@ -82,9 +82,9 @@ describe("created, published and modified: one definition for the tree, delivery
     parent = await create("Dates", null, "PlainPost");
     await publish(parent);
     for (const n of ["A", "B", "C"]) ids[n] = await create(n, parent, "PlainPost"); // created A, B, C
-    for (const n of ["C", "A", "B"]) await publish(ids[n]!); // first published C, A, B
-    await edit(ids.A!, { body: "fixed a typo" });
-    await publish(ids.A!); // A changes last
+    for (const n of ["C", "A", "B"]) await publish(ids[n]); // first published C, A, B
+    await edit(ids.A, { body: "fixed a typo" });
+    await publish(ids.A); // A changes last
 
     await setRule(parent, "-createdAt");
     expect(await both(parent)).toEqual(["C", "B", "A"]);
@@ -118,9 +118,9 @@ describe("created, published and modified: one definition for the tree, delivery
     const res = await s.app.inject({ url: `/api/v1/delivery/content/${ids.A}?locale=en`, headers: pub });
     expect(res.statusCode, res.body).toBe(200);
     const ld = res.json().seo.jsonLd as { datePublished?: string; dateModified?: string };
-    const [row] = (await raw.sql`SELECT first_published_at, published_at FROM content_version WHERE document_id = ${ids.A!} AND is_current_published`) as Array<{ first_published_at: string; published_at: string }>;
-    const firstAt = new Date(row!.first_published_at);
-    const lastAt = new Date(row!.published_at);
+    const [row] = (await raw.sql`SELECT first_published_at, published_at FROM content_version WHERE document_id = ${ids.A} AND is_current_published`) as Array<{ first_published_at: string; published_at: string }>;
+    const firstAt = new Date(row.first_published_at);
+    const lastAt = new Date(row.published_at);
     expect(ld.datePublished).toBe(firstAt.toISOString());
     expect(ld.dateModified).toBe(lastAt.toISOString());
     expect(firstAt.getTime()).toBeLessThan(lastAt.getTime());
@@ -134,26 +134,26 @@ describe("created, published and modified: one definition for the tree, delivery
     const sqlFile = readFileSync(new URL("../../../packages/db/migrations/0037_version_published_at.sql", import.meta.url), "utf8");
     const backfill = sqlFile.slice(sqlFile.indexOf("UPDATE"));
     // A page as an older install left it: live, no recorded times, two manual publishes in the audit log.
-    const doc = ids.B!;
+    const doc = ids.B;
     await raw.sql`UPDATE content_version SET published_at = NULL, first_published_at = NULL WHERE document_id = ${doc}`;
     const [live] = (await raw.sql`SELECT created_at FROM content_version WHERE document_id = ${doc} AND is_current_published`) as Array<{ created_at: string }>;
-    const made = new Date(live!.created_at).getTime();
+    const made = new Date(live.created_at).getTime();
     const first = new Date(made + 1000);
     const last = new Date(made + 5000);
     await raw.sql`DELETE FROM audit_log WHERE document_id = ${doc}`;
     await raw.sql`INSERT INTO audit_log (action, document_id, locale, ts) VALUES ('content.publish', ${doc}, 'en', ${first.toISOString()}), ('content.publish', ${doc}, 'en', ${last.toISOString()})`;
     await raw.sql.unsafe(backfill);
     const [after] = (await raw.sql`SELECT first_published_at, published_at FROM content_version WHERE document_id = ${doc} AND is_current_published`) as Array<{ first_published_at: string; published_at: string }>;
-    expect(new Date(after!.first_published_at).toISOString()).toBe(first.toISOString());
-    expect(new Date(after!.published_at).toISOString()).toBe(last.toISOString());
+    expect(new Date(after.first_published_at).toISOString()).toBe(first.toISOString());
+    expect(new Date(after.published_at).toISOString()).toBe(last.toISOString());
 
     // No audit trail (seeded, imported, scheduled): the version's own date.
-    const lone = ids.C!;
+    const lone = ids.C;
     await raw.sql`UPDATE content_version SET published_at = NULL, first_published_at = NULL WHERE document_id = ${lone}`;
     await raw.sql`DELETE FROM audit_log WHERE document_id = ${lone}`;
     await raw.sql.unsafe(backfill);
     const [c] = (await raw.sql`SELECT created_at, first_published_at, published_at FROM content_version WHERE document_id = ${lone} AND is_current_published`) as Array<{ created_at: string; first_published_at: string; published_at: string }>;
-    expect(new Date(c!.published_at).getTime()).toBe(new Date(c!.created_at).getTime());
-    expect(new Date(c!.first_published_at).getTime()).toBe(new Date(c!.created_at).getTime());
+    expect(new Date(c.published_at).getTime()).toBe(new Date(c.created_at).getTime());
+    expect(new Date(c.first_published_at).getTime()).toBe(new Date(c.created_at).getTime());
   });
 });

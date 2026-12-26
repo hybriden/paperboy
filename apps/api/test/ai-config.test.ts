@@ -166,8 +166,8 @@ describe("AI provider key — in-CMS config (encrypted, write-only, Admin-only)"
       vi.stubGlobal("fetch", fetchMock);
       const ok = await s.app.inject({ method: "POST", url: "/api/v1/manage/site/ai/test", headers: authHeaders(admin), payload: {} });
       expect(ok.json()).toMatchObject({ ok: true, provider: "openai", model: "gpt-test" });
-      expect(fetchMock.mock.calls[0]![0]).toBe("https://llm.test/v1/chat/completions");
-      expect((fetchMock.mock.calls[0]![1] as { headers: Record<string, string> }).headers.authorization).toBe("Bearer sk-oai-test-1");
+      expect(fetchMock.mock.calls[0][0]).toBe("https://llm.test/v1/chat/completions");
+      expect((fetchMock.mock.calls[0][1] as { headers: Record<string, string> }).headers.authorization).toBe("Bearer sk-oai-test-1");
 
       // A wrong model/baseUrl surfaces the provider's message — key presence alone can't catch this.
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404, text: async () => 'model "gpt-test" not found' }));
@@ -200,7 +200,7 @@ describe("AI provider key — in-CMS config (encrypted, write-only, Admin-only)"
       vi.stubGlobal("fetch", fetchMock);
       const ok = await s.app.inject({ method: "GET", url: "/api/v1/manage/site/ai/models", headers: authHeaders(admin) });
       expect(ok.json()).toMatchObject({ ok: true, provider: "openai", models: ["anthropic/claude-x", "meta/llama-3"] });
-      expect(fetchMock.mock.calls[0]![0]).toBe("https://router.test/v1/models");
+      expect(fetchMock.mock.calls[0][0]).toBe("https://router.test/v1/models");
 
       // A proxy without /models is reported honestly, steering to manual entry.
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404, text: async () => "not found" }));

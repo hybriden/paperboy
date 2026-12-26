@@ -48,7 +48,7 @@ describe("PGlite socket server", () => {
     const order: string[] = [];
     await a.begin(async (tx) => {
       await tx`insert into t values (1, 'in tx')`;
-      const other = b`select count(*)::int as n from t`.then((r) => order.push(`read ${r[0]!.n}`));
+      const other = b`select count(*)::int as n from t`.then((r) => order.push(`read ${r[0].n}`));
       await new Promise((r) => setTimeout(r, 100));
       order.push("commit");
       void other;

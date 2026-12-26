@@ -42,7 +42,7 @@ function mockUnsplashFetch(): typeof globalThis.fetch {
     }
     if (url.startsWith("https://images.unsplash.com/")) return new Response(PNG, { status: 200, headers: { "content-type": "image/png" } });
     throw new Error(`unexpected fetch in test: ${url}`);
-  }) as typeof globalThis.fetch;
+  });
 }
 
 describe("Stock import is idempotent per provider photo (no duplicate assets)", () => {

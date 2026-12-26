@@ -100,8 +100,8 @@ describe("Stock images: config (encrypted, write-only), search, import", () => {
       description: "Misty fjord at dawn",
       credit: "Jane Doe",
     });
-    expect(hit!.creditUrl).toBe("https://unsplash.com/@janedoe?utm_source=paperboy&utm_medium=referral");
-    expect(hit!.sourceUrl).toBe("https://unsplash.com/photos/abc123?utm_source=paperboy&utm_medium=referral");
+    expect(hit.creditUrl).toBe("https://unsplash.com/@janedoe?utm_source=paperboy&utm_medium=referral");
+    expect(hit.sourceUrl).toBe("https://unsplash.com/photos/abc123?utm_source=paperboy&utm_medium=referral");
   });
 
   it("import downloads the photo into the asset library with alt + sourceMeta, fires download tracking, audits", async () => {

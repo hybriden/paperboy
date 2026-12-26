@@ -60,8 +60,8 @@ describe("delivery query count does not grow with the number of images and share
     const deliver = (slug: string) => deliveryGetByPath(counting.db, "published", "site_default", [slug], "en", 2);
     const delivered = (await deliver(large)) as { data: { mainArea: Array<{ data?: { heroImage?: { url?: string } }; content?: { data?: { title?: string } } }> } };
     expect(delivered.data.mainArea).toHaveLength(50);
-    expect(delivered.data.mainArea[0]!.data!.heroImage!.url).toMatch(/\/uploads\//);
-    expect(delivered.data.mainArea[25]!.content!.data!.title).toBe("Card 0");
+    expect(delivered.data.mainArea[0].data!.heroImage!.url).toMatch(/\/uploads\//);
+    expect(delivered.data.mainArea[25].content!.data!.title).toBe("Card 0");
     const qSmall = await count(() => deliver(small));
     const qLarge = await count(() => deliver(large));
     expect(qLarge).toBe(qSmall);

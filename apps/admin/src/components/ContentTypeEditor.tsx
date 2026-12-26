@@ -160,7 +160,7 @@ function DeleteTypeButton({ name, usage, onDeleted }: { name: string; usage?: { 
     },
     onError: (e) => {
       if (e instanceof ApiError && e.status === 403) toast.error("Admins only", "You need the content-type permission.");
-      else toast.error("Couldn’t delete", (e as Error).message);
+      else toast.error("Couldn’t delete", (e).message);
     },
   });
 
@@ -262,7 +262,7 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
       return JSON.parse(r.result) as SchemaFieldSuggestion[]; // server-validated (normalizeSchemaFields)
     },
     onSuccess: setAiSuggestions,
-    onError: (e) => toast.error("Couldn’t suggest fields", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t suggest fields", (e).message),
   });
   const catalogGaps = useMemo(
     () => (kind === "page" && schemaType.trim() ? schemaFieldGaps(schemaType.trim(), fields) : null),
@@ -321,7 +321,7 @@ export function ContentTypeEditor({ mode, initial, allTypes, usage, open, onOpen
     },
     onError: (e) => {
       if (e instanceof ApiError && e.status === 403) toast.error("Admins only", "You need the content-type permission.");
-      else setErrors([(e as Error).message]);
+      else setErrors([(e).message]);
     },
   });
 
@@ -719,7 +719,7 @@ function ValidationEditor({
     const next = { ...v, ...p };
     // Drop empties so we don't persist an all-undefined object.
     const cleaned = Object.fromEntries(Object.entries(next).filter(([, x]) => x !== undefined && x !== "" && !Number.isNaN(x)));
-    onChange(Object.keys(cleaned).length ? (cleaned as FieldValidation) : undefined);
+    onChange(Object.keys(cleaned).length ? (cleaned) : undefined);
   };
   const num = (s: string) => (s === "" ? undefined : Number(s));
   return (

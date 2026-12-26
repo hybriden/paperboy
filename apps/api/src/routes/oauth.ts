@@ -231,8 +231,8 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
     { preHandler: requireAuth, schema: { tags: ["oauth"], summary: "Validate an MCP authorization request and list the sites the user may connect", querystring: AuthorizeQuery } },
     async (req, reply) => {
       try {
-        const v = await validateAuthorizeRequest(app.db, req.query as AuthorizeParams, resource);
-        const q = req.query as AuthorizeParams;
+        const v = await validateAuthorizeRequest(app.db, req.query, resource);
+        const q = req.query;
         if (v.redirectError) {
           return { errorRedirect: clientRedirect(v.redirectUri, { error: v.redirectError.error, error_description: v.redirectError.description, state: q.state }) };
         }
@@ -296,7 +296,7 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
     "/api/v1/manage/oauth-grants/:id/revoke",
     { preHandler: requireCsrf, schema: { tags: ["oauth"], summary: "Revoke an MCP connection (takes effect immediately)", params: z.object({ id: z.coerce.number().int() }) } },
     async (req) => {
-      const { id } = req.params as { id: number };
+      const { id } = req.params;
       await revokeOAuthGrant(app.db, req.accessCtx!, id);
       await audit(app.db, { actorUserId: req.user!.id, action: "mcp.oauth.revoke", ip: req.ip, detail: { grantId: id } });
       return { ok: true };

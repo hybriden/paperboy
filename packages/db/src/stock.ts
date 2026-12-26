@@ -65,7 +65,7 @@ export async function setStockConfig(
   input: { provider?: string; apiKey?: string | null },
 ): Promise<void> {
   requirePermission(ctx, "user.manage");
-  const current = (await getStoredStockConfigRaw(db)) ?? { provider: "unsplash" as StockProviderName };
+  const current = (await getStoredStockConfigRaw(db)) ?? { provider: "unsplash" };
   if (input.provider !== undefined) {
     if (!STOCK_PROVIDERS.includes(input.provider as StockProviderName)) {
       throw Errors.badRequest(`Unknown stock provider "${input.provider}" — supported: ${STOCK_PROVIDERS.join(", ")}`);

@@ -85,7 +85,7 @@ describe("Webhooks (HMAC-signed publish events)", () => {
       await new Promise((r) => setTimeout(r, 50));
     }
     expect(stub.received.length).toBeGreaterThan(before);
-    const hit = stub.received[stub.received.length - 1]!;
+    const hit = stub.received[stub.received.length - 1];
     expect(hit.event).toBe("content.published");
 
     // Signature verifies with the subscription secret.

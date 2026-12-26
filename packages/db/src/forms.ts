@@ -244,7 +244,7 @@ async function instanceRetentionDays(db: Database): Promise<number | null> {
     .from(siteSetting)
     .where(eq(siteSetting.key, DEFAULT_RETENTION_SETTING_KEY))
     .limit(1);
-  const v = rows[0]?.value as unknown;
+  const v = rows[0]?.value;
   if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
   if (v && typeof v === "object" && "days" in v) {
     const d = (v as { days?: unknown }).days;
@@ -339,7 +339,7 @@ export async function submitForm(db: Database, input: SubmitInput): Promise<Subm
         await queueFormMail(
           tx,
           { submissionId, siteId: input.siteId, formId: input.formId, formName: form.name, recipients: form.settings.notifyEmail },
-          mail!.maxPerFormPerHour,
+          mail.maxPerFormPerHour,
         );
       }
     });

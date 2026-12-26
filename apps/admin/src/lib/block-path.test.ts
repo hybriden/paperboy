@@ -77,7 +77,7 @@ describe("updateBlockAtPath", () => {
 
     const nextArr = next.mainArea as BlockInstance[];
     expect(nextArr[0]?.inline?.title).toBe("New");
-    expect((data.mainArea as BlockInstance[])[0]?.inline?.title).toBe("Old");
+    expect((data.mainArea)[0]?.inline?.title).toBe("Old");
   });
 
   it("immutably updates a nested block two levels deep", () => {

@@ -48,7 +48,7 @@ describe("LinkValue.href scheme allowlist", () => {
   it("the refusal is self-teaching: it names the allowed schemes and gives an example", () => {
     const res = LinkValue.safeParse({ href: "javascript:alert(1)" });
     expect(res.success).toBe(false);
-    const message = res.success ? "" : res.error.issues[0]!.message;
+    const message = res.success ? "" : res.error.issues[0].message;
     expect(message).toMatch(/https?:\/\//);
     expect(message).toMatch(/javascript/i);
     expect(message).toMatch(/"href"/);

@@ -22,7 +22,7 @@ describe("the 404 log stays under its cap between sweeps", () => {
 
   const report = (paths: string[]) =>
     s.app.inject({ method: "POST", url: "/api/v1/delivery/traffic", headers: { authorization: `Bearer ${PUBLIC_KEY}` }, payload: { notFound: paths } });
-  const stored = async () => ((await sql`select count(*)::int as n from not_found_path where site_id = 'site_default'`) as Array<{ n: number }>)[0]!.n;
+  const stored = async () => ((await sql`select count(*)::int as n from not_found_path where site_id = 'site_default'`) as Array<{ n: number }>)[0].n;
 
   it("refuses new paths at the cap and keeps counting known ones", async () => {
     const batches = Math.ceil(NOT_FOUND_CAP / 100) + 2;
@@ -35,6 +35,6 @@ describe("the 404 log stays under its cap between sweeps", () => {
     const [before] = (await sql`select hits from not_found_path where site_id = 'site_default' and path = '/missing/0/0'`) as Array<{ hits: number }>;
     await report(["/missing/0/0"]);
     const [after] = (await sql`select hits from not_found_path where site_id = 'site_default' and path = '/missing/0/0'`) as Array<{ hits: number }>;
-    expect(after!.hits).toBe(before!.hits + 1);
+    expect(after.hits).toBe(before.hits + 1);
   });
 });

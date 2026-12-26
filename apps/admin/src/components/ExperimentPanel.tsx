@@ -62,7 +62,7 @@ export function ExperimentPanel({
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent size="xl" title={id === null ? `A/B test: ${area.displayName}` : (detail.data?.name ?? "Experiment")} description="Test this area of the page against up to three other versions.">
         {id !== null && !detail.data ? (
-          <p className="text-sm text-muted">{detail.isError ? (detail.error as Error).message : "Loading…"}</p>
+          <p className="text-sm text-muted">{detail.isError ? (detail.error).message : "Loading…"}</p>
         ) : (
           <ExperimentForm
             key={id ?? "new"}
@@ -442,7 +442,7 @@ function EndDialog({ exp, beforeEnd, onDone, onClose }: { exp: ExperimentView; b
       void qc.invalidateQueries({ queryKey: ["tree"] });
       toast.success("Experiment ended", r.applied === "draft" ? `${versionName(winner)} is now the area’s draft. Review it and publish.` : r.applied === "publish" ? `${versionName(winner)} is published.` : "The page shows version A.");
     },
-    onError: (e) => toast.error("Couldn’t end the experiment", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t end the experiment", (e).message),
   });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>

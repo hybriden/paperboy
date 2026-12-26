@@ -31,7 +31,7 @@ async function spawnOAuthMcp(): Promise<ChildProcess> {
   delete env.MCP_EMAIL;
   delete env.MCP_PASSWORD;
   const proc = spawn(process.execPath, [tsxCli, "src/server.ts"], { cwd: MCP_DIR, env, stdio: ["ignore", "ignore", "pipe"] });
-  proc.stderr!.on("data", (c: Buffer) => {
+  proc.stderr.on("data", (c: Buffer) => {
     stderr += c.toString();
   });
   const deadline = Date.now() + 60_000;

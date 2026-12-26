@@ -18,10 +18,10 @@ describe("assignArm", () => {
   it("splits visitors by weight", () => {
     const arms = [{ key: "a", weight: 70 }, { key: "b", weight: 20 }, { key: "c", weight: 10 }];
     const counts: Record<string, number> = { a: 0, b: 0, c: 0 };
-    for (let i = 0; i < 20_000; i++) counts[assignArm(42, `v${i}`, arms)]!++;
-    expect(counts.a! / 20_000).toBeCloseTo(0.7, 1);
-    expect(counts.b! / 20_000).toBeCloseTo(0.2, 1);
-    expect(counts.c! / 20_000).toBeCloseTo(0.1, 1);
+    for (let i = 0; i < 20_000; i++) counts[assignArm(42, `v${i}`, arms)]++;
+    expect(counts.a / 20_000).toBeCloseTo(0.7, 1);
+    expect(counts.b / 20_000).toBeCloseTo(0.2, 1);
+    expect(counts.c / 20_000).toBeCloseTo(0.1, 1);
   });
 
   it("assigns independently per experiment", () => {
@@ -75,7 +75,7 @@ describe("experimentVerdict never names a winner early", () => {
   it("names the leader once complete and significant", () => {
     const { verdict, results } = experimentVerdict([{ key: "a", weight: 50, exposures: 2000, conversions: 200 }, { key: "b", weight: 50, exposures: 2000, conversions: 280 }], plan);
     expect(verdict).toMatchObject({ complete: true, leader: "b", srmWarning: false });
-    expect(results[1]!.comparison!.lift).toBeCloseTo(0.4, 5);
+    expect(results[1].comparison!.lift).toBeCloseTo(0.4, 5);
   });
 
   it("reports no difference honestly", () => {

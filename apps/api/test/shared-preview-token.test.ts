@@ -46,13 +46,13 @@ describe("preview tokens", () => {
   it("refuses a tampered signature", () => {
     const { token } = mintPreviewToken(SECRET);
     const [exp, sig] = token.split(".");
-    const flipped = `${sig!.slice(0, -1)}${sig!.endsWith("a") ? "b" : "a"}`;
+    const flipped = `${sig.slice(0, -1)}${sig.endsWith("a") ? "b" : "a"}`;
     expect(verifyPreviewToken(SECRET, `${exp}.${flipped}`)).toBe(false);
   });
 
   it("fails closed on malformed input", () => {
     for (const bad of ["", ".", "abc", "abc.def", "123", "123.", ".deadbeef", "12x.deadbeef", null, undefined]) {
-      expect(verifyPreviewToken(SECRET, bad as string | null | undefined)).toBe(false);
+      expect(verifyPreviewToken(SECRET, bad)).toBe(false);
     }
   });
 

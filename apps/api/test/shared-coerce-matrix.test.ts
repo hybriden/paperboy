@@ -351,9 +351,9 @@ describe("coerceFieldValue: richtext from plain string + out-of-schema normaliza
     const types = doc.content.map((n) => n.type);
     expect(types).toEqual(["heading", "paragraph", "bulletList"]);
 
-    const heading = doc.content[0]!;
+    const heading = doc.content[0];
     expect(heading.attrs?.level).toBe(2);
-    expect((heading.content as Array<{ text: string }>)[0]!.text).toBe("Title");
+    expect((heading.content as Array<{ text: string }>)[0].text).toBe("Title");
 
     // The bold word carries a bold mark — not literal asterisks.
     const para = JSON.stringify(doc.content[1]);
@@ -361,7 +361,7 @@ describe("coerceFieldValue: richtext from plain string + out-of-schema normaliza
     expect(para).toContain('"bold"');
     expect(para).not.toContain("**");
 
-    const list = doc.content[2]!;
+    const list = doc.content[2];
     expect((list.content as unknown[]).length).toBe(2); // two listItems
   });
 
@@ -369,14 +369,14 @@ describe("coerceFieldValue: richtext from plain string + out-of-schema normaliza
     const doc = coerceFieldValue(f("richtext"), "See [the docs](https://example.com/x).") as {
       content: Array<{ content?: Array<{ text?: string; marks?: Array<{ type: string; attrs?: { href?: string } }> }> }>;
     };
-    const linkNode = doc.content[0]!.content!.find((n) => n.marks?.some((m) => m.type === "link"));
+    const linkNode = doc.content[0].content!.find((n) => n.marks?.some((m) => m.type === "link"));
     expect(linkNode?.text).toBe("the docs");
     expect(linkNode?.marks?.find((m) => m.type === "link")?.attrs?.href).toBe("https://example.com/x");
   });
 
   it("clamps heading level to the editor schema (2–3): a single # becomes level 2", () => {
     const doc = coerceFieldValue(f("richtext"), "# Top") as { content: Array<{ attrs?: { level?: number } }> };
-    expect(doc.content[0]!.attrs?.level).toBe(2);
+    expect(doc.content[0].attrs?.level).toBe(2);
   });
 });
 

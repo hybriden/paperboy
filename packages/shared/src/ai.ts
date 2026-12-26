@@ -556,7 +556,7 @@ async function callModelTranslate(texts: string[], targetLocale: string, cfg: Ai
     throw new AiUnavailableError("The model did not return a JSON array of translations — try again, or check the model in Settings → AI provider.");
   }
   if (!Array.isArray(arr) || !arr.every((x) => typeof x === "string")) throw new Error("Bad translate response");
-  return arr as string[];
+  return arr;
 }
 
 /**

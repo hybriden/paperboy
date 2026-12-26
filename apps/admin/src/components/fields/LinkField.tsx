@@ -42,7 +42,7 @@ interface LinkVal {
 /** A retyped text field can still hold a bare string; treat it as the href. */
 function asLink(value: unknown): LinkVal {
   if (typeof value === "string") return value.trim() ? { href: value.trim() } : {};
-  if (value && typeof value === "object" && !Array.isArray(value)) return value as LinkVal;
+  if (value && typeof value === "object" && !Array.isArray(value)) return value;
   return {};
 }
 

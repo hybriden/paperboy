@@ -85,13 +85,13 @@ describe("initPreviewBridge", () => {
       new MessageEvent("message", { data: { type: "paperboy:patch", field: "title", text: "X", blockIndex: 1 }, source: target }),
     );
     const [a, b] = Array.from(document.querySelectorAll("[data-pb-field='title']"));
-    expect(a!.textContent).toBe("A");
-    expect(b!.textContent).toBe("X");
+    expect(a.textContent).toBe("A");
+    expect(b.textContent).toBe("X");
     // Without blockIndex the first page-wide match is patched (pre-0.3 behavior).
     window.dispatchEvent(
       new MessageEvent("message", { data: { type: "paperboy:patch", field: "title", text: "Y" }, source: target }),
     );
-    expect(a!.textContent).toBe("Y");
+    expect(a.textContent).toBe("Y");
     teardown();
   });
 
@@ -106,8 +106,8 @@ describe("initPreviewBridge", () => {
       new MessageEvent("message", { data: { type: "paperboy:focus", field: "title", blockIndex: 1 }, source: target }),
     );
     const [a, b] = Array.from(document.querySelectorAll("[data-pb-field='title']"));
-    expect(a!.classList.contains("pb-focus")).toBe(false);
-    expect(b!.classList.contains("pb-focus")).toBe(true);
+    expect(a.classList.contains("pb-focus")).toBe(false);
+    expect(b.classList.contains("pb-focus")).toBe(true);
     // A field the markup doesn't tag → the block root itself flashes.
     window.dispatchEvent(
       new MessageEvent("message", { data: { type: "paperboy:focus", field: "intro", blockIndex: 2 }, source: target }),
@@ -162,7 +162,7 @@ describe("initPreviewBridge", () => {
     const teardown = initPreviewBridge({ target, badge: false });
     // The injected stylesheet must draw the area's extent — a dotted outline,
     // distinct from the dashed field outline — so editors see start/end.
-    const css = document.querySelector("style[data-pb-bridge]")!.textContent!;
+    const css = document.querySelector("style[data-pb-bridge]")!.textContent;
     expect(css).toMatch(/\[data-pb-area\][^{]*\{[^}]*dotted/);
     teardown();
   });
@@ -858,7 +858,7 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
     try {
       initPreviewBridge({ target: makeTarget(), badge: false })();
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]![0])).toMatch(/parentOrigin/);
+      expect(String(warn.mock.calls[0][0])).toMatch(/parentOrigin/);
       warn.mockClear();
       initPreviewBridge({ target: makeTarget(), badge: false, parentOrigin: "https://admin.example" })();
       expect(warn).not.toHaveBeenCalled();
@@ -884,7 +884,7 @@ describe("initPreviewBridge — only the embedding parent may drive the bridge",
     const target = makeTarget();
     const teardown = initPreviewBridge({ target });
     expect(document.querySelector(".pb-edit-badge")).not.toBeNull();
-    const css = document.querySelector("style[data-pb-bridge]")!.textContent!;
+    const css = document.querySelector("style[data-pb-bridge]")!.textContent;
     const badgeRule = /\.pb-edit-badge\{[^}]*\}/.exec(css)?.[0] ?? "";
     expect(badgeRule).toContain("pointer-events:none");
     expect(badgeRule).toMatch(/animation:pb-badge-out/);

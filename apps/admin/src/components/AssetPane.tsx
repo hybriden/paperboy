@@ -54,7 +54,7 @@ export function AssetPane({
   const move = useMutation({
     mutationFn: (v: { id: string; folderId: string | null }) => api.setBlockFolder(v.id, v.folderId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["blocks"] }),
-    onError: (e) => toast.error("Couldn’t move block", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t move block", (e).message),
   });
   const trash = useMutation({
     mutationFn: (id: string) => api.trash(id),
@@ -65,7 +65,7 @@ export function AssetPane({
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
       toast.success("Moved to trash", "Restore it from Trash in the side bar.");
     },
-    onError: (e) => toast.error("Couldn’t delete block", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete block", (e).message),
   });
 
   // Only the shared blocks in the current folder (null = root/unfiled),
@@ -271,7 +271,7 @@ function CreateBlockDialog({
         />
         <label className="field-label" htmlFor="nb-name">Name</label>
         <input id="nb-name" ref={nameRef} aria-label="Name" className="field-input mb-4" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Campaign banner" />
-        {create.isError && <p role="alert" className="mb-3 text-sm text-danger">{(create.error as Error).message}</p>}
+        {create.isError && <p role="alert" className="mb-3 text-sm text-danger">{(create.error).message}</p>}
         <div className="flex justify-end gap-2">
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn-primary" disabled={!name || !type || create.isPending} onClick={() => create.mutate()}>

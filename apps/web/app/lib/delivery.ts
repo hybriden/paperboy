@@ -74,7 +74,7 @@ export async function submitForm(input: {
     visitorIp: input.visitorIp,
   });
   return res.ok
-    ? { ok: true, submissionId: res.submissionId, confirmation: res.confirmation as { type: "message" | "redirect"; text?: unknown } }
+    ? { ok: true, submissionId: res.submissionId, confirmation: res.confirmation }
     : res;
 }
 

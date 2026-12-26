@@ -81,7 +81,7 @@ describe("public files (robots/sitemap/llms/security) + /delivery/pages", () => 
     // Mark one published page noIndex — it must drop from the sitemap but stay
     // in /pages (flagged), since /pages is the raw inventory.
     const posts = await s.app.inject({ method: "GET", url: "/api/v1/delivery/content?type=BlogPost", headers: pub });
-    const target = (posts.json() as { items: Array<{ documentId: string; urlPath: string }> }).items[0]!;
+    const target = (posts.json() as { items: Array<{ documentId: string; urlPath: string }> }).items[0];
     await s.app.inject({
       method: "PUT",
       url: `/api/v1/manage/content/${target.documentId}?locale=en`,
@@ -172,7 +172,7 @@ describe("public files (robots/sitemap/llms/security) + /delivery/pages", () => 
     expect(res.body).toContain("Policy: https://www.example.com/security");
     expect(res.body).toContain("Preferred-Languages: en, no");
     expect(res.body).toContain("Canonical: https://www.example.com/.well-known/security.txt");
-    const expires = /Expires: (.+)/.exec(res.body)![1]!;
+    const expires = /Expires: (.+)/.exec(res.body)![1];
     const ms = new Date(expires).getTime() - Date.now();
     expect(ms).toBeGreaterThan(0);
     expect(ms).toBeLessThan(366 * 24 * 60 * 60 * 1000); // RFC 9116: < 1 year

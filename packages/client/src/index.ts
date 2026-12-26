@@ -829,7 +829,7 @@ function rtRenderNode(node: RtNode): string {
  */
 export function renderRichText(doc: unknown): string {
   if (!doc || typeof doc !== "object") return "";
-  return rtRenderNode(doc as RtNode);
+  return rtRenderNode(doc);
 }
 
 /** True if a value looks like a richtext document (vs a plain string/markdown). */

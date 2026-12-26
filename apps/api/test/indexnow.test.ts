@@ -71,7 +71,7 @@ describe("IndexNow", () => {
     const bodies = await sent();
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toMatchObject({ host: "www.example.com", key, keyLocation: "https://www.example.com/indexnow.txt" });
-    expect(bodies[0]!.urlList).toEqual(
+    expect(bodies[0].urlList).toEqual(
       expect.arrayContaining([
         "https://www.example.com/en/blog",
         "https://www.example.com/en/news",
@@ -83,12 +83,12 @@ describe("IndexNow", () => {
 
   it("unpublish and trash announce the URLs that went away", async () => {
     expect((await manage("POST", `${postId}/unpublish?locale=en`)).statusCode).toBe(200);
-    expect((await sent())[0]!.urlList).toEqual(["https://www.example.com/en/news/hello-paperboy"]);
+    expect((await sent())[0].urlList).toEqual(["https://www.example.com/en/news/hello-paperboy"]);
     expect((await manage("POST", `${postId}/publish?locale=en`)).statusCode).toBe(200);
     await sent();
     const trash = await s.app.inject({ method: "DELETE", url: `/api/v1/manage/content/${postId}`, headers: authHeaders(admin) });
     expect(trash.statusCode).toBeLessThan(300);
-    expect((await sent())[0]!.urlList).toContain("https://www.example.com/en/news/hello-paperboy");
+    expect((await sent())[0].urlList).toContain("https://www.example.com/en/news/hello-paperboy");
   });
 
   it("a noIndex page is not announced", async () => {

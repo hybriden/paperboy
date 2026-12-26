@@ -69,7 +69,7 @@ describe("content-area inline block data goes through the coercion chokepoint", 
     expect(res.statusCode, res.body).toBe(200);
 
     const data = await read(id);
-    const inline = (data.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (data.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(typeof inline.body, `body persisted as a raw string: ${JSON.stringify(inline.body)}`).toBe("object");
     expect((inline.body as { type?: string }).type).toBe("doc");
     // Meaning preserved, not glued together: the heading text survives.
@@ -95,7 +95,7 @@ describe("content-area inline block data goes through the coercion chokepoint", 
     expect(res.statusCode, res.body).toBe(200);
 
     const data = await read(id);
-    const inline = (data.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (data.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect(inline.heroImage).toBe("asset_abc");
   });
 
@@ -106,7 +106,7 @@ describe("content-area inline block data goes through the coercion chokepoint", 
     expect(res.statusCode, res.body).toBe(200);
 
     const data = await read(id);
-    const inline = (data.mainArea as Array<{ inline: Record<string, unknown> }>)[0]!.inline;
+    const inline = (data.mainArea as Array<{ inline: Record<string, unknown> }>)[0].inline;
     expect((data.intro as { type?: string })?.type).toBe("doc");
     expect((inline.body as { type?: string })?.type).toBe("doc");
   });

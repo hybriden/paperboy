@@ -41,7 +41,7 @@ describe("MCP OAuth (authorization server)", () => {
     const site = await s.app.inject({ method: "POST", url: "/api/v1/manage/sites", headers: authHeaders(admin), payload: { slug: "brand-b", name: "Brand B", defaultLocale: "en" } });
     expect(site.statusCode, site.body).toBe(200);
     otherSiteId = site.json().id as string;
-    defaultSiteId = ((await raw.sql`SELECT id FROM site WHERE id = 'site_default'`) as Array<{ id: string }>)[0]!.id;
+    defaultSiteId = ((await raw.sql`SELECT id FROM site WHERE id = 'site_default'`) as Array<{ id: string }>)[0].id;
     const reg = await s.app.inject({ method: "POST", url: "/api/v1/oauth/register", payload: { client_name: "Test Agent", redirect_uris: [REDIRECT] } });
     expect(reg.statusCode, reg.body).toBe(201);
     clientId = reg.json().client_id as string;
@@ -145,7 +145,7 @@ describe("MCP OAuth (authorization server)", () => {
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).toMatchObject({ token_type: "Bearer", expires_in: 3600 });
     const who = await verifyOAuthAccessToken(s.app.db, res.json().access_token as string, MCP_URL);
-    const editorId = ((await raw.sql`SELECT id FROM users WHERE email = 'editor@paperboy.test'`) as Array<{ id: string }>)[0]!.id;
+    const editorId = ((await raw.sql`SELECT id FROM users WHERE email = 'editor@paperboy.test'`) as Array<{ id: string }>)[0].id;
     expect(who).toMatchObject({ userId: editorId, siteId: otherSiteId });
   });
 

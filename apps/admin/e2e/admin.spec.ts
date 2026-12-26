@@ -44,7 +44,7 @@ async function login(page: Page, email = "admin@paperboy.test", password = "Admi
     const res = await page.request.post("/api/v1/auth/login", { data: { email, password } });
     if (!res.ok()) throw new Error(`login failed ${res.status()}`);
     const setCookie = res.headersArray().find((h) => h.name.toLowerCase() === "set-cookie" && h.value.includes("paperboy_sid"));
-    const pair = setCookie!.value.split(";")[0]!;
+    const pair = setCookie!.value.split(";")[0];
     const eq = pair.indexOf("=");
     cookie = { name: pair.slice(0, eq), value: pair.slice(eq + 1) };
     sessionCache.set(email, cookie);

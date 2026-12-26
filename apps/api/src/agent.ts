@@ -315,7 +315,7 @@ async function callAnthropicModel(cfg: AiConfig, transcript: NeutralTurn[], sign
     text: content.filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n").trim(),
     toolCalls: content
       .filter((b) => b.type === "tool_use")
-      .map((b) => ({ id: b.id ?? "", name: b.name ?? "", input: (b.input ?? {}) as Record<string, unknown> })),
+      .map((b) => ({ id: b.id ?? "", name: b.name ?? "", input: (b.input ?? {}) })),
   };
 }
 

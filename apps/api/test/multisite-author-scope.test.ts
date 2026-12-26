@@ -29,7 +29,7 @@ describe("multisite — Author section scopes land on the section's own site (S2
   beforeAll(async () => {
     s = await setupApi();
     const rows = (await raw.sql`SELECT id FROM users WHERE email='admin@paperboy.test' LIMIT 1`) as Array<{ id: string }>;
-    const adminId = rows[0]!.id;
+    const adminId = rows[0].id;
     ctxA = await getAccessContext(s.app.db, adminId);
     const siteB = await createSite(s.app.db, ctxA, { slug: "scope-brand-b", name: "Scope Brand B", defaultLocale: "en" });
     siteBId = siteB.id;

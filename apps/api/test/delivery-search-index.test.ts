@@ -34,7 +34,7 @@ describe("delivery search index is usable by the query", () => {
       WHERE table_name = 'content_version' AND column_name = 'fts'
     `) as unknown as { data_type: string }[];
     expect(cols[0], "content_version.fts is missing — did migrations 0017/0018 run?").toBeTruthy();
-    expect(cols[0]!.data_type).toBe("tsvector");
+    expect(cols[0].data_type).toBe("tsvector");
 
     // 0017 used a GENERATED column; 0018 had to move to a trigger because an
     // expression cannot catch to_tsvector's 1MB overflow, which made large
@@ -45,7 +45,7 @@ describe("delivery search index is usable by the query", () => {
         AND tgname = 'content_version_fts_trg'
     `) as unknown as { tgname: string; def: string }[];
     expect(trg[0], "the fts maintenance trigger is missing").toBeTruthy();
-    expect(trg[0]!.def).toMatch(/BEFORE INSERT OR UPDATE OF name, data/i);
+    expect(trg[0].def).toMatch(/BEFORE INSERT OR UPDATE OF name, data/i);
   });
 
   it("the trigger degrades instead of failing when a document overflows the vector", async () => {
@@ -60,9 +60,9 @@ describe("delivery search index is usable by the query", () => {
     `) as unknown as { data_bytes: number; fts_bytes: number }[];
 
     // Stored complete; only the indexed vector is bounded.
-    expect(rows[0]!.data_bytes).toBeGreaterThan(600_000);
-    expect(rows[0]!.fts_bytes).toBeGreaterThan(0);
-    expect(rows[0]!.fts_bytes, "vector must stay under Postgres's cap").toBeLessThan(1_048_575);
+    expect(rows[0].data_bytes).toBeGreaterThan(600_000);
+    expect(rows[0].fts_bytes).toBeGreaterThan(0);
+    expect(rows[0].fts_bytes, "vector must stay under Postgres's cap").toBeLessThan(1_048_575);
 
     await raw.sql`DELETE FROM content_version WHERE document_id = 'fts-overflow-probe'`;
   });

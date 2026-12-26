@@ -66,12 +66,12 @@ function AltTextGaps({ images, total }: { images: DashboardData["imagesMissingAl
       setEditing(null);
       toast.success("Alt text saved");
     },
-    onError: (e) => toast.error("Couldn’t save alt text", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t save alt text", (e).message),
   });
   const describe = useMutation({
     mutationFn: (id: string) => api.aiAltText(id),
     onSuccess: (r) => setAlt(r.result),
-    onError: (e) => toast.error("Couldn’t describe the image", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t describe the image", (e).message),
   });
 
   return (

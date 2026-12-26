@@ -93,7 +93,7 @@ async function spawnHttpMcp(token: string, port: number): Promise<ChildProcess> 
     env: { ...process.env, DATABASE_URL: TEST_DB, MCP_TOKEN: token, MCP_HTTP_PORT: String(port) },
     stdio: ["ignore", "ignore", "pipe"],
   });
-  proc.stderr!.on("data", (c: Buffer) => {
+  proc.stderr.on("data", (c: Buffer) => {
     stderr += c.toString();
   });
   // Wait for the listen line.

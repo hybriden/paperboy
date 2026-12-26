@@ -280,13 +280,13 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
     expect(r1.created).toEqual(["ImportA"]);
     expect(r1.skipped).toHaveLength(1);
     expect(r1.skipped[0]).toMatchObject({ name: "FaqPage" });
-    expect(r1.skipped[0]!.reason).toContain("built-in");
+    expect(r1.skipped[0].reason).toContain("built-in");
 
     // Same import again: existing stored template is skipped, reason teaches overwrite.
     const second = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [importA] } });
     const r2 = second.json() as { created: string[]; skipped: Array<{ name: string; reason: string }> };
     expect(r2.created).toEqual([]);
-    expect(r2.skipped[0]!.reason).toContain("overwrite: true");
+    expect(r2.skipped[0].reason).toContain("overwrite: true");
 
     // overwrite: true updates through the same chokepoint (kind stays immutable).
     const renamed = { ...importA, displayName: "Import A v2" };
@@ -297,7 +297,7 @@ describe("Content type template collection (Admin CRUD + instantiate)", () => {
 
     const kindFlip = await s.app.inject({ method: "POST", url: "/api/v1/manage/type-templates/import", headers: authHeaders(admin), payload: { templates: [{ ...renamed, kind: "page" }], overwrite: true } });
     const r4 = kindFlip.json() as { skipped: Array<{ name: string; reason: string }> };
-    expect(r4.skipped[0]!.reason).toContain("kind");
+    expect(r4.skipped[0].reason).toContain("kind");
   });
 
   it("import: round-trips an export document verbatim, rejects wrong versions and invalid templates", async () => {

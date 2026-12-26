@@ -91,7 +91,7 @@ function TestBox() {
         <input id="redirect-test" className="field-input font-mono text-xs" placeholder="Test a URL — /old-page or https://www.example.com/old-page" value={url} onChange={(e) => setUrl(e.target.value)} />
         <button className="btn-subtle shrink-0 px-3 text-xs" disabled={run.isPending || !url.trim()}>Test</button>
       </form>
-      {run.isError && <p className="text-xs text-danger">{(run.error as Error).message}</p>}
+      {run.isError && <p className="text-xs text-danger">{(run.error).message}</p>}
       {result && verdict && (
         <div className="flex flex-col gap-1.5 text-xs" aria-live="polite">
           <ol className="flex flex-wrap items-center gap-1.5">
@@ -150,7 +150,7 @@ function RuleDialog({ rule, initialSource, onClose }: { rule: RedirectRule | nul
       toast.success(rule ? "Redirect updated" : "Redirect created", extra || r.redirect.source);
       onClose();
     },
-    onError: (e) => setError((e as Error).message),
+    onError: (e) => setError((e).message),
   });
   const valid = source.trim() && (mode === "gone" || (mode === "page" ? !!documentId : !!path.trim()));
 
@@ -251,7 +251,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
       toast.success("Redirects imported", `${r.created} created, ${r.updated} updated${r.errors ? `, ${r.errors} skipped` : ""}`);
       onClose();
     },
-    onError: (e) => toast.error("Couldn’t import", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t import", (e).message),
   });
   const ready = preview && preview.created + preview.updated > 0;
   return (
@@ -366,7 +366,7 @@ export function RedirectsPanel() {
   const del = useMutation({
     mutationFn: (ids: number[]) => api.deleteRedirects(ids),
     onSuccess: (r) => { setSelected(new Set()); void qc.invalidateQueries({ queryKey: ["redirects"] }); toast.success(`${r.deleted} redirect${r.deleted === 1 ? "" : "s"} deleted`); },
-    onError: (e) => toast.error("Couldn’t delete", (e as Error).message),
+    onError: (e) => toast.error("Couldn’t delete", (e).message),
   });
   const exportCsv = async () => {
     try {

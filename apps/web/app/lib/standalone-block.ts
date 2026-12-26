@@ -22,7 +22,7 @@ export function standaloneAreaBlock(content: DeliveryContent): AreaBlock {
       kind: content.kind,
       name: content.name,
       urlPath: content.urlPath ?? null,
-      data: content.data as Record<string, unknown>,
+      data: content.data,
       fieldTypes: content.fieldTypes,
       form: content.form,
     },

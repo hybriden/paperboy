@@ -558,7 +558,7 @@ export async function findLoginMethod(db: Database, email: string): Promise<{ us
 export async function getMfaStatus(db: Database, userId: string): Promise<{ enabled: boolean; backupCodesRemaining: number }> {
   const rows = await db.select({ enabled: users.totpEnabled, codes: users.backupCodes }).from(users).where(eq(users.id, userId)).limit(1);
   const row = rows[0];
-  return { enabled: Boolean(row?.enabled), backupCodesRemaining: Array.isArray(row?.codes) ? (row!.codes as string[]).length : 0 };
+  return { enabled: Boolean(row?.enabled), backupCodesRemaining: Array.isArray(row?.codes) ? (row.codes as string[]).length : 0 };
 }
 
 /** Start enrollment: generate a secret (stored encrypted, NOT yet enabled) + return the otpauth URI. */
@@ -846,7 +846,7 @@ export async function audit(
     documentId: entry.documentId ?? null,
     locale: entry.locale ?? null,
     ip: entry.ip ?? null,
-    detail: (entry.detail ?? null) as object | null,
+    detail: (entry.detail ?? null),
   });
 }
 

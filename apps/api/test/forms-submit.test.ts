@@ -158,9 +158,9 @@ describe("the form definition reaches the frontend as a schema", () => {
     // The honeypot's NAME is public on purpose: the frontend has to render it.
     expect(body.form!.honeypotField).toBeTruthy();
     const byName = Object.fromEntries(body.form!.fields.map((f) => [f.name, f]));
-    expect(byName.fullName!.kind).toBe("text");
-    expect(byName.email!.kind).toBe("email");
-    expect(byName.consent!.required).toBe(true); // consent is required whatever the editor ticked
+    expect(byName.fullName.kind).toBe("text");
+    expect(byName.email.kind).toBe("email");
+    expect(byName.consent.required).toBe(true); // consent is required whatever the editor ticked
     // Static text is delivered as a field with no name — it collects nothing.
     expect(body.form!.fields.some((f) => f.kind === "static" && f.name === "")).toBe(true);
   });
@@ -211,7 +211,7 @@ describe("accepting a submission", () => {
       url: `/api/v1/manage/forms/submissions?formId=${formId}`,
       headers: { cookie: admin.cookie },
     });
-    const first = (list.json() as { items: { fieldSnapshot: { name: string; label: string }[] }[] }).items[0]!;
+    const first = (list.json() as { items: { fieldSnapshot: { name: string; label: string }[] }[] }).items[0];
     const consent = first.fieldSnapshot.find((f) => f.name === "consent");
     // The consent WORDING is the evidence — it must survive a later edit.
     expect(consent?.label).toContain("stored so you can reply");
@@ -223,7 +223,7 @@ describe("accepting a submission", () => {
       url: `/api/v1/manage/forms/submissions?formId=${formId}`,
       headers: { cookie: admin.cookie },
     });
-    const first = (list.json() as { items: { createdAt: string; expiresAt: string | null }[] }).items[0]!;
+    const first = (list.json() as { items: { createdAt: string; expiresAt: string | null }[] }).items[0];
     expect(first.expiresAt).toBeTruthy();
     const days = (Date.parse(first.expiresAt!) - Date.parse(first.createdAt)) / 86_400_000;
     expect(Math.round(days)).toBe(30);

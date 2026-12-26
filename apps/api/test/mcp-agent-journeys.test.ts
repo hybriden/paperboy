@@ -601,7 +601,7 @@ describe("MCP agent journeys (real production sequences)", () => {
       const all = res.json() as Array<{ action: string; detail: { fields?: Array<{ field: string; inputKind: string; input: string }> } }>;
       const rows = all.filter((r) => r.action === "content.richtext_coerced");
       expect(rows.length).toBeGreaterThanOrEqual(1);
-      const trail = rows[0]!.detail.fields!.find((f) => f.field === "intro");
+      const trail = rows[0].detail.fields!.find((f) => f.field === "intro");
       expect(trail).toBeDefined();
       expect(trail!.inputKind).toBe("markdown-string");
       expect(trail!.input).toContain("## A heading"); // the raw input is captured verbatim (truncated)
