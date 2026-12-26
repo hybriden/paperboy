@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 // Why: postgres and tsx are installed under packages/db, so a bare import does not resolve from here.
 const dbRequire = createRequire(join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "db", "package.json"));
-const postgres = dbRequire("postgres");
+const { default: postgres } = dbRequire("postgres");
 const { tsImport } = dbRequire("tsx/esm/api");
 const { encryptSecret, decryptSecret } = await tsImport("../packages/db/src/totp.ts", import.meta.url);
 

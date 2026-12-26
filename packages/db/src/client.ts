@@ -19,7 +19,7 @@ function preparedByDefault<T extends postgres.Sql | postgres.TransactionSql>(cli
   return new Proxy(client, {
     get(target, prop) {
       if (prop === "unsafe") {
-        return (query: string, params?: Parameters<postgres.Sql["unsafe"]>[1], options?: { prepare?: boolean }) =>
+        return (query: string, params?: postgres.ParameterOrJSON<never>[], options?: { prepare?: boolean }) =>
           target.unsafe(query, params, { ...options, prepare: (params?.length ?? 0) > 0 || options?.prepare === true });
       }
       if (prop === "begin" || prop === "savepoint") {

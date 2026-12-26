@@ -32,6 +32,11 @@ describe("PGlite socket server", () => {
     rows.forEach((r, i) => expect(r[0]).toEqual({ n: i, s: `s${i}` }));
   });
 
+  it("lets two connections of one pool prepare the same query inside transactions", async () => {
+    const lookup = (n: number) => a.begin(async (tx) => (await tx`select ${n}::int as n`)[0]);
+    expect(await Promise.all([1, 2, 3, 4].map(lookup))).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }]);
+  });
+
   it("keeps serving every connection after a query fails", async () => {
     const failing = Promise.all([a`select * from missing_table`, b`select 1/0`].map((p) => p.then(() => "ok", (e: unknown) => (e as { code?: string }).code)));
     expect(await failing).toEqual(["42P01", "22012"]);

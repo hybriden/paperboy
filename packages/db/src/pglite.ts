@@ -34,7 +34,7 @@ export async function startPglite(dataDir: string | undefined, port = 0): Promis
     const run = async (message: Buffer) => {
       await gate.acquire(id);
       try {
-        const out = await db.runExclusive(() => db.execProtocolRaw(new Uint8Array(message)));
+        const out = await db.runExclusive(() => db.execProtocolRaw(new Uint8Array(withOwnStatementNames(message, id))));
         if (out.length && socket.writable) socket.write(out);
         if (endsIdle(out)) gate.release(id);
       } catch {
@@ -87,6 +87,23 @@ function frameLength(buf: Buffer): number {
 
 function isUntyped(message: Buffer, code: number): boolean {
   return message.length >= 8 && message.readInt32BE(4) === code;
+}
+
+function statementNameOffset(message: Buffer): number {
+  const type = String.fromCharCode(message[0] ?? 0);
+  if (type === "P") return 5;
+  if (type === "B") return message.indexOf(0, 5) + 1;
+  return (type === "D" || type === "C") && message[5] === 0x53 ? 6 : -1;
+}
+
+// Why: Prepared statements belong to a session and PGlite has only one, so two connections using the same name would collide.
+function withOwnStatementNames(message: Buffer, id: number): Buffer {
+  const at = statementNameOffset(message);
+  if (at < 0 || message[at] === 0) return message;
+  const prefix = Buffer.from(`c${id}_`);
+  const scoped = Buffer.concat([message.subarray(0, at), prefix, message.subarray(at)]);
+  scoped.writeInt32BE(message.readInt32BE(1) + prefix.length, 1);
+  return scoped;
 }
 
 function endsIdle(out: Uint8Array): boolean {
