@@ -170,7 +170,7 @@ export async function registerOAuthRoutes(appBase: FastifyInstance, opts: { conf
           redirectUris: raw.redirect_uris,
           tokenEndpointAuthMethod: body.token_endpoint_auth_method,
         });
-        return reply.code(201).send({
+        return await reply.code(201).send({
           client_id: c.clientId,
           client_id_issued_at: Math.floor(Date.now() / 1000),
           client_name: c.clientName,

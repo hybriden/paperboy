@@ -94,7 +94,7 @@ describe("MCP publish carries publishAt/expireAt (scheduled publishing over MCP)
     // JSON-RPC error (the client rejects) — treat both as the error path.
     const res = await mcp
       .call("publish_content", { documentId: id, locale: "en", publishAt: "2026-08-04T09:00" })
-      .catch((e: Error) => ({ text: e.message, json: null, isError: true }));
+      .catch((e: unknown) => ({ text: (e as Error).message, json: null, isError: true }));
     expect(res.isError).toBe(true);
     expect(res.text).toContain("publishAt");
     expect(res.text).toMatch(/ISO 8601/);

@@ -176,6 +176,9 @@ test("the dashboard lists running experiments", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: `Dash test ${run}` });
   await expect(dialog).toBeVisible({ timeout: 20_000 });
   await dialog.getByRole("button", { name: "Close" }).click();
+  // The deep link opened it once: the parameter is gone and it stays closed.
+  await expect(dialog).toHaveCount(0);
+  await expect(page).not.toHaveURL(/experiment=/);
 
   // The preview's version picker forces version B in the framed page.
   await page.getByRole("button", { name: "Side by side" }).click();

@@ -31,12 +31,12 @@ interface Entry {
 
 export function createDeliveryCache() {
   const entries = new Map<string, Entry>();
-  const pending = new WeakMap<FastifyRequest, { key: string; token: string; conditional?: boolean }>();
-  let token: string | null = null; // what the entries were built under
+  const pending = new WeakMap<FastifyRequest, { key: string; generation: string; conditional?: boolean }>();
+  let generation: string | null = null; // what the entries were built under
   let local = 0;
   const unsubscribe = onDeliveryChange(() => {
     local++;
-    token = null;
+    generation = null;
     entries.clear();
   });
 
@@ -46,9 +46,9 @@ export function createDeliveryCache() {
      *  `epoch` is delivery_epoch as read with the request's key. */
     serve(req: FastifyRequest, reply: FastifyReply, epoch: string): boolean {
       const now = `${epoch}:${local}`;
-      if (now !== token) {
+      if (now !== generation) {
         entries.clear();
-        token = now;
+        generation = now;
       }
       const key = `${req.deliverySiteId}\n${req.url}`;
       const hit = entries.get(key);
@@ -58,7 +58,7 @@ export function createDeliveryCache() {
         else void reply.send(hit.payload);
         return true;
       }
-      pending.set(req, { key, token: now });
+      pending.set(req, { key, generation: now });
       return false;
     },
     /** The route does conditional GET: a hit may answer 304 too. (A list's
@@ -72,7 +72,7 @@ export function createDeliveryCache() {
     store(req: FastifyRequest, reply: FastifyReply, payload: unknown): void {
       const p = pending.get(req);
       pending.delete(req);
-      if (!p || p.token !== token || (reply.statusCode !== 200 && reply.statusCode !== 404)) return;
+      if (!p || p.generation !== generation || (reply.statusCode !== 200 && reply.statusCode !== 404)) return;
       if (entries.size >= MAX_ENTRIES) entries.delete(entries.keys().next().value!);
       const headers: Record<string, string> = {};
       for (const h of KEPT_HEADERS) {

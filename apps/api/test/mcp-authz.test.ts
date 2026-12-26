@@ -130,6 +130,9 @@ describe("MCP authorization — delivery tools and token revocation", () => {
     proc.stderr!.on("data", (c: Buffer) => {
       stderr += c.toString();
     });
+    proc.on("error", (err) => {
+      stderr += String(err);
+    });
     try {
       const deadline = Date.now() + 60_000;
       while (!stderr.includes("ready on http") && Date.now() < deadline) {

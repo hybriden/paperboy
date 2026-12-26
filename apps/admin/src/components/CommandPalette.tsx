@@ -124,7 +124,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               {gotos.length > 0 && (
                 <Command.Group heading={<GroupHeading>Go to</GroupHeading>}>
                   {gotos.map((c) => (
-                    <Item key={c.to} value={`go ${c.label}`} onSelect={() => run(() => navigate(c.to))} icon={c.icon}>
+                    <Item key={c.to} value={`go ${c.label}`} onSelect={() => run(() => void navigate(c.to))} icon={c.icon}>
                       <span className="truncate">{highlight(c.label, q)}</span>
                     </Item>
                   ))}
@@ -151,7 +151,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                       <Item
                         key={n.documentId}
                         value={`content ${n.documentId}`}
-                        onSelect={() => run(() => navigate(`/edit/${n.documentId}`))}
+                        onSelect={() => run(() => void navigate(`/edit/${n.documentId}`))}
                         icon={n.kind === "block" ? <Icon.Block width={15} height={15} /> : <Icon.File width={15} height={15} />}
                       >
                         <span className="min-w-0 flex-1">

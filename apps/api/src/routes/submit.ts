@@ -279,7 +279,7 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
         // transaction); try it now, and leave anything that fails to the ticker.
         // Never awaited: a mail error must not fail or delay the visitor's 202.
         if (result.mailQueued && mail) {
-          void sendDueMail(app.db, mail, { submissionId: result.submissionId }).catch((err) =>
+          void sendDueMail(app.db, mail, { submissionId: result.submissionId }).catch((err: unknown) =>
             app.log.error({ err }, "form email attempt failed"),
           );
         }
@@ -302,7 +302,7 @@ export async function registerSubmitRoutes(appBase: FastifyInstance): Promise<vo
             fields: form.spec.fields
               .filter((f) => f.kind !== "static" && f.name)
               .map((f) => ({ name: f.name, label: f.label, kind: f.kind })),
-          }).catch((err) => app.log.error({ err }, "form.submitted webhook dispatch failed"));
+          }).catch((err: unknown) => app.log.error({ err }, "form.submitted webhook dispatch failed"));
         }
       }
 

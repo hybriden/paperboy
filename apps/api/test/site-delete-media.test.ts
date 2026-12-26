@@ -64,7 +64,7 @@ describe("deleting a site removes its media from disk", () => {
     // Materialise a cached transform variant too.
     expect((await s.app.inject({ method: "GET", url: `/api/v1/media/${file}?w=48&format=webp` })).statusCode).toBe(200);
 
-    const listFiles = async () => await readdir(s.app.uploadsDir).catch(() => [] as string[]);
+    const listFiles = async () => readdir(s.app.uploadsDir).catch(() => [] as string[]);
     const listVariants = async () =>
       (await readdir(join(s.app.uploadsDir, "_variants")).catch(() => [] as string[])).filter((v) =>
         v.startsWith(`${file}.`),

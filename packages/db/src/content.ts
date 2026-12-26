@@ -1047,7 +1047,7 @@ export async function createContent(
   //    error + an allowTypeMismatch escape hatch; humans (deliberate sub-pages)
   //    are never blocked.
   const listedType = req.parentId ? await listedTypeOf(db, req.parentId) : null;
-  let typeName = req.type ?? listedType;
+  const typeName = req.type ?? listedType;
   if (!typeName) throw Errors.badRequest("A content type is required (no parent list page to infer it from)");
   if (
     req.type &&

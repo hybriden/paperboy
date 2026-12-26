@@ -436,7 +436,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     await seed();
     process.exit(0);
-  })().catch((err) => {
+  })().catch((err: unknown) => {
     console.error("Seed failed:", err);
     process.exit(1);
   });

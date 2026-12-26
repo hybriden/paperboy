@@ -8,8 +8,6 @@ import { PREVIEW_KEY, PUBLIC_KEY, type Suite, authHeaders, login, setupApi } fro
 // type. A drift in either direction breaks this file's typecheck/transform.
 const _sharedToClient: ClientDeliveryContent = {} as SharedDeliveryContent;
 const _clientToShared: SharedDeliveryContent = {} as ClientDeliveryContent;
-void _sharedToClient;
-void _clientToShared;
 
 /**
  * @paperboycms/client end-to-end: the SDK talks REAL HTTP to a listening api
@@ -100,7 +98,7 @@ describe("@paperboycms/client against a live server", () => {
 
   it("errors are typed: a bad key throws PaperboyError(401) with a helpful message", async () => {
     const bad = createClient({ baseUrl, key: "pk_live_wrong" });
-    const err = await bad.getById(s.ids.homeId).catch((e) => e as PaperboyError);
+    const err = await bad.getById(s.ids.homeId).catch((e: unknown) => e as PaperboyError);
     expect(err).toBeInstanceOf(PaperboyError);
     expect((err as PaperboyError).status).toBe(401);
     expect((err as PaperboyError).message).toContain("delivery key");

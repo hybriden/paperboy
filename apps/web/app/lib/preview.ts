@@ -46,7 +46,7 @@ export async function matchesPreviewToken(provided: string | null | undefined, s
   const secret = process.env.PREVIEW_SECRET ?? DEV_PREVIEW_SECRET;
   if (process.env.NODE_ENV === "production" && secret === DEV_PREVIEW_SECRET) return false;
   const site = process.env.PAPERBOY_SITE_ID?.trim();
-  return site ? await verifySitePreviewToken(secret, provided, siteProof, site) : await verifyPreviewToken(secret, provided);
+  return site ? verifySitePreviewToken(secret, provided, siteProof, site) : verifyPreviewToken(secret, provided);
 }
 
 /**

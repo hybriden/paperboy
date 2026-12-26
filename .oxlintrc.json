@@ -1,6 +1,15 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "import", "react", "react-hooks", "jsx-a11y"],
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "react",
+    "react-hooks",
+    "jsx-a11y",
+    "promise"
+  ],
   "categories": {
     "correctness": "error"
   },
@@ -14,13 +23,160 @@
     "apps/admin/test-results/**"
   ],
   "rules": {
-    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
     "jsx-a11y/control-has-associated-label": "error",
     "jsx-a11y/label-has-associated-control": "error",
     "jsx-a11y/no-autofocus": "error",
     "jsx-a11y/prefer-tag-over-role": "off",
     "jsx-a11y/interactive-supports-focus": "error",
     "typescript/no-floating-promises": "error",
-    "typescript/await-thenable": "error"
-  }
+    "typescript/await-thenable": "error",
+    "eqeqeq": [
+      "error",
+      "always",
+      {
+        "null": "ignore"
+      }
+    ],
+    "no-var": "error",
+    "prefer-const": "error",
+    "no-empty": "error",
+    "array-callback-return": "error",
+    "no-self-compare": "error",
+    "no-eval": "error",
+    "no-new-func": "error",
+    "typescript/no-implied-eval": "error",
+    "no-proto": "error",
+    "import/no-dynamic-require": "error",
+    "unicorn/no-new-buffer": "error",
+    "unicorn/require-post-message-target-origin": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "node:child_process",
+            "importNames": [
+              "exec",
+              "execSync"
+            ],
+            "message": "exec runs its text in a shell. Use spawn or execFile with the arguments as a list."
+          },
+          {
+            "name": "child_process",
+            "importNames": [
+              "exec",
+              "execSync"
+            ],
+            "message": "exec runs its text in a shell. Use spawn or execFile with the arguments as a list."
+          },
+          {
+            "name": "node:vm",
+            "message": "vm is not a sandbox. Never run code from text."
+          },
+          {
+            "name": "vm",
+            "message": "vm is not a sandbox. Never run code from text."
+          }
+        ]
+      }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "property": "outerHTML",
+        "message": "Text becomes HTML unchecked. Use textContent, or build the elements with createElement."
+      },
+      {
+        "property": "insertAdjacentHTML",
+        "message": "Text becomes HTML unchecked. Use textContent, or build the elements with createElement."
+      },
+      {
+        "object": "document",
+        "property": "write",
+        "message": "Text becomes HTML unchecked. Use textContent, or build the elements with createElement."
+      }
+    ],
+    "react/jsx-no-script-url": "error",
+    "react/jsx-no-target-blank": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-misused-promises": [
+      "error",
+      {
+        "checksVoidReturn": {
+          "attributes": false
+        }
+      }
+    ],
+    "typescript/switch-exhaustiveness-check": [
+      "error",
+      {
+        "considerDefaultExhaustiveForUnions": true
+      }
+    ],
+    "typescript/return-await": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+    "typescript/require-array-sort-compare": "error",
+    "typescript/restrict-plus-operands": "error",
+    "typescript/no-unsafe-enum-comparison": "error",
+    "node-security/detect-child-process": "error",
+    "node-security/detect-eval-with-expression": "error",
+    "node-security/detect-suspicious-dependencies": "error",
+    "node-security/lock-file": "error",
+    "node-security/no-buffer-overread": "error",
+    "node-security/no-cryptojs": "error",
+    "node-security/no-cryptojs-weak-random": "error",
+    "node-security/no-data-in-temp-storage": "error",
+    "node-security/no-deprecated-buffer": "error",
+    "node-security/no-deprecated-cipher-method": "error",
+    "node-security/no-dynamic-algorithm-selection": "error",
+    "node-security/no-dynamic-command-string": "error",
+    "node-security/no-dynamic-dependency-loading": "error",
+    "node-security/no-dynamic-require": "error",
+    "node-security/no-ecb-mode": "error",
+    "node-security/no-env-injection": "error",
+    "node-security/no-hardcoded-tmp-path": "error",
+    "node-security/no-insecure-http-parser": "error",
+    "node-security/no-insecure-key-derivation": "error",
+    "node-security/no-insecure-rsa-padding": "error",
+    "node-security/no-legacy-tls-version": "error",
+    "node-security/no-math-random-crypto": "error",
+    "node-security/no-modulo-biased-random": "error",
+    "node-security/no-permissive-file-mode": "error",
+    "node-security/no-self-signed-certs": "error",
+    "node-security/no-sha1-hash": "error",
+    "node-security/no-shell-injection": "error",
+    "node-security/no-short-key-size": "error",
+    "node-security/no-ssrf": "error",
+    "node-security/no-static-iv": "error",
+    "node-security/no-timing-unsafe-compare": "error",
+    "node-security/no-toctou-vulnerability": "error",
+    "node-security/no-unanchored-ws-origin-check": "error",
+    "node-security/no-unbounded-decompression": "error",
+    "node-security/no-unsafe-buffer-alloc": "error",
+    "node-security/no-unsafe-dynamic-require": "error",
+    "node-security/no-weak-cipher-algorithm": "error",
+    "node-security/no-weak-dh-parameters": "error",
+    "node-security/no-weak-hash-algorithm": "error",
+    "node-security/no-zip-slip": "error",
+    "node-security/prefer-native-crypto": "error",
+    "node-security/require-aead-tag-verification": "error",
+    "node-security/require-dependency-integrity": "error",
+    "node-security/require-emitter-error-handler": "error",
+    "node-security/require-storage-encryption": "error",
+    "node-security/require-stream-error-handler": "error",
+    "node-security/require-ws-message-authorization": "error"
+  },
+  "jsPlugins": [
+    "oxlint-plugin-node-security"
+  ]
 }

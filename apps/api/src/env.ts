@@ -248,7 +248,6 @@ export function loadEnv(overrides: Partial<NodeJS.ProcessEnv> = {}): Env {
     }
   }
   if (env.NODE_ENV === "production" && !env.COOKIE_SECURE) {
-    // eslint-disable-next-line no-console
     console.warn("[paperboy] WARNING: cookies are not Secure — only acceptable behind a trusted non-TLS boundary.");
   }
   return env;
