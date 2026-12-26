@@ -210,11 +210,15 @@ jobs:
         run: docker compose logs --no-color --tail=200
 
   pglite:
-    name: PGlite mode (suite + image boot)
+    name: PGlite tests (${{ matrix.part }}/3)
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.pglite != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -232,10 +236,19 @@ jobs:
         run: |
           pnpm --filter @paperboy/db exec tsx -e 'import("./src/pglite.ts").then((m) => m.startPglite(undefined, 54329))' &
           timeout 60 bash -c 'until (echo > /dev/tcp/127.0.0.1/54329) 2>/dev/null; do sleep 1; done'
-          pnpm --filter @paperboy/api test
+          pnpm --filter @paperboy/api exec vitest run --shard=${{ matrix.part }}/3
         env:
           TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:54329/postgres
           TEST_PGLITE: "1"
+
+  pglite-image:
+    name: PGlite image boot
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.pglite != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: The image boots from a data folder (no Postgres server)
         run: |
