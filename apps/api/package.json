@@ -37,7 +37,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "drizzle-orm": "^0.45.4",
     "fast-check": "^4.11.1",
-    "smtp-server": "3.22.1",
+    "smtp-server": "3.23.0",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
